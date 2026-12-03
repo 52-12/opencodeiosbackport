@@ -1,0 +1,78 @@
+name: macOS compat
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_swiftdump:
+        description: "Run SwiftDump on an IPA"
+        type: boolean
+        default: false
+      ipa_url:
+        description: "Direct URL to the IPA (used when run_swiftdump is true)"
+        required: false
+        default: ""
+
+jobs:
+  compat:
+    name: Build libiOS16Compat.dylib
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build
+        run: |
+          chmod +x compat/build.sh
+          compat/build.sh
+
+      - name: Upload dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: libiOS16Compat
+          path: compat/libiOS16Compat.dylib
+          if-no-files-found: error
+
+  swiftdump:
+    name: SwiftDump
+    if: ${{ inputs.run_swiftdump }}
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build SwiftDump
+        run: |
+          git clone --depth 1 https://github.com/guruhb/SwiftDump.git SwiftDump
+          cd SwiftDump
+          swift build -c release
+          find .build/release -maxdepth 1 -type f -perm -111 -print
+
+      - name: Download and unpack IPA
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          test -n "$IPA_URL"
+          curl -fL "$IPA_URL" -o app.ipa
+          unzip -q app.ipa -d ipa
+          BIN="$(find ipa -path '*/OpenCode.app/OpenCode' -type f | head -1)"
+          test -n "$BIN"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+
+      - name: Dump
+        run: |
+          TOOL="$(find SwiftDump/.build/release -maxdepth 1 -type f -perm -111 | head -1)"
+          "$TOOL" "$BIN" > swiftdump.txt
+          wc -l swiftdump.txt
+
+      - name: Upload dump
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftdump
+          path: swiftdump.txt
