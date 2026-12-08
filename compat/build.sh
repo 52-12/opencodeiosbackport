@@ -15,7 +15,7 @@ CC="$(xcrun --sdk iphoneos --find clang)"
   -framework UIKit \
   -framework Foundation \
   -o libiOS16Compat.dylib \
-  compat.c compat.m chkstk.S rr.S thunks.S
+  compat.c compat.m chkstk.S rr.S thunks.S ts5_newbuffer.c
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libiOS16Compat.dylib
@@ -36,6 +36,38 @@ if [ -n "$SWIFTC" ]; then
   if command -v ldid >/dev/null 2>&1; then
     ldid -S libswiftObservation.dylib
   fi
+
+  # SwiftUI overlay (DebugReplaceableView/LazyState/Bindable/onChange/Glass...).
+  # Must be built against the iOS 16.1 SDK swiftinterface so the declarations
+  # do not collide with the SDK's own; on the macOS runner the default SDK is
+  # iOS 18.5, whose SwiftUI already declares LazyState/Bindable/etc. Skip when
+  # the SDK interface already contains them (build on device instead).
+  if grep -q "struct LazyState" "$SDK/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64-apple-ios.swiftinterface" 2>/dev/null; then
+    echo "note: SDK already declares LazyState; skipping SwiftUI overlay (build on device with 16.1 SDK)"
+  else
+    "$SWIFTC" \
+      -target arm64-apple-ios16.0 \
+      -sdk "$SDK" \
+      -emit-module \
+      -module-name Observation \
+      -emit-module-path Observation.swiftmodule \
+      Observation.swift
+    "$SWIFTC" \
+      -target arm64-apple-ios16.0 \
+      -sdk "$SDK" \
+      -emit-library \
+      -swift-version 5 \
+      -module-name SwiftUIOverlay \
+      -module-abi-name SwiftUI \
+      -I . \
+      -Xlinker -install_name \
+      -Xlinker @executable_path/Frameworks/libswiftSwiftUI.dylib \
+      -o libswiftSwiftUI.dylib \
+      SwiftUIOverlay.swift
+    if command -v ldid >/dev/null 2>&1; then
+      ldid -S libswiftSwiftUI.dylib
+    fi
+  fi
 fi
 
-file libiOS16Compat.dylib libswiftObservation.dylib 2>/dev/null || file libiOS16Compat.dylib
+file libiOS16Compat.dylib libswiftObservation.dylib libswiftSwiftUI.dylib 2>/dev/null || file libiOS16Compat.dylib

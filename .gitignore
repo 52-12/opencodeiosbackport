@@ -3,3 +3,4 @@ work/
 *.deb
 *.log
 *.dylib
+*.swiftmodule
