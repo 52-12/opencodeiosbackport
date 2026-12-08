@@ -93,6 +93,30 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           (void)write(fd, buf, (size_t)n);
       }
     }
+    if (sig == SIGABRT) {
+      /* Abort frames are sane C frames: walk FP chain to find aborter. */
+      uint64_t f = fp;
+      for (int depth = 0; depth < 14 && f && pageMapped((void *)f); depth++) {
+        uint64_t next = *(const uint64_t *)f;
+        uint64_t r = *(const uint64_t *)(f + 8);
+        if (!r)
+          break;
+        Dl_info di;
+        if (dladdr((void *)(r & 0x0000ffffffffffffULL), &di) && di.dli_fbase) {
+          const char *base = di.dli_fname ? di.dli_fname : "?";
+          const char *slash = strrchr(base, '/');
+          n = snprintf(buf, sizeof(buf), "FATALFP %d %s off=0x%llx\n", depth,
+                       slash ? slash + 1 : base,
+                       (unsigned long long)((r & 0x0000ffffffffffffULL) -
+                                            (uint64_t)di.dli_fbase));
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+        if (next <= f)
+          break;
+        f = next;
+      }
+    }
   }
   /* Skip the faulting instruction (bounded) and resume: the fault site
    * is a runtime trap/deref on 6.2-shaped data running on the 5.7
@@ -123,7 +147,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       decInHandler = 0;
       return;
     }
-    if (sig == SIGSEGV || sig == SIGBUS) {
+    if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL) {
       uint64_t spc = pc & 0x0000ffffffffffffULL;
       uint64_t slr = lr & 0x0000ffffffffffffULL;
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
@@ -138,7 +162,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         if (havePc && haveLr && dpc.dli_fbase == dlr.dli_fbase &&
             dist < 0x200000ULL) {
           /* Intra-function fault (e.g. Foundation URL.appending+160,
-           * lr=appending+132): pc=lr loops forever; skip insn. */
+           * lr=appending+132): pc=lr loops forever; skip insn. If the
+           * faulting insn is a load, zero its destination register so
+           * downstream NULL checks take sane paths instead of chasing
+           * stale garbage (EE8 associated-type helper tail). */
+          {
+            const uint32_t *ip = (const uint32_t *)(uintptr_t)spc;
+            uint32_t insn = *ip;
+            int isLoad = ((insn & 0x3F000000u) == 0x39000000u &&
+                          (insn & 0x00400000u)) ||
+                         ((insn & 0xFFE00C00u) == 0x38400000u);
+            if (isLoad) {
+              unsigned rt = insn & 0x1Fu;
+              if (rt < 29)
+                uc->uc_mcontext->__ss.__x[rt] = 0;
+            }
+          }
           uc->uc_mcontext->__ss.__pc = pc + 4;
           decInHandler = 0;
           return;
@@ -281,6 +320,27 @@ static bool metaSane(const void *m) {
     return false;
   const void *vwt = *(const void *const *)((const char *)m - 8);
   return pageMapped(vwt);
+}
+/* Usable for size/layout consumers: VWT present at [meta-8], not
+ * Incomplete (flags bit 0x400000 at VWT+0x50 — pattern templates),
+ * size word (VWT+0x40) plausible. Decoder pattern buffers fail this
+ * ([meta-8] is a malloc header; size reads become garbage -> wild
+ * task_alloc/allocObject sizes -> heap corruption). */
+static bool metaUsable(const void *m) {
+  if (!m || !pageMapped(m) || !pageMapped((const char *)m - 8))
+    return false;
+  const void *vwt = *(const void *const *)((const char *)m - 8);
+  if (!vwt || !pageMapped(vwt))
+    return false;
+  if (!pageMapped((const char *)vwt + 0x50))
+    return false;
+  uint32_t flags = *(const uint32_t *)((const char *)vwt + 0x50);
+  if (flags & 0x400000u) /* Incomplete */
+    return false;
+  uint64_t sz = *(const uint64_t *)((const char *)vwt + 0x40);
+  if (sz > 0x100000ULL)
+    return false;
+  return true;
 }
 
 static const void *resolve_record_direct(const char *s, size_t n);
@@ -526,12 +586,17 @@ static void allocLogLine(const char *what, const void *meta, size_t size,
     (void)write(fd, buf, (size_t)n);
 }
 void *swift_task_alloc(size_t size) {
-  void *r = real_taskAllocFn ? real_taskAllocFn(size) : NULL;
+  /* Overallocate small buffers: 6.2 code writes 6.2-layout values (e.g.
+   * 16-byte URL) into buffers sized from 5.7 VWT size (8), overflowing
+   * into adjacent arena allocations -> malloc corruption downstream. */
+  size_t asize = size <= 64 ? 128 : size + 64;
+  void *r = real_taskAllocFn ? real_taskAllocFn(asize) : NULL;
   allocLogLine("task_alloc", NULL, size, 0, r);
   return r;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
-  void *r = real_allocObjFn ? real_allocObjFn(meta, size, alignMask) : NULL;
+  size_t asize = size < 128 ? 128 : size + 64;
+  void *r = real_allocObjFn ? real_allocObjFn(meta, asize, alignMask) : NULL;
   const void *bm = boxMetaAddr();
   if (bm && meta == bm) {
     trackedBox = r;
@@ -539,6 +604,313 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
   }
   allocLogLine("allocObject", meta, size, alignMask, r);
   return r;
+}
+/* KeyPath getAt logging (diagnostic): 5.7 swift_getAtKeyPath PAC-
+ * authenticates keypath[0] (root metadata) with discriminator derived
+ * from the keypath address (0x6ae1); 6.2 keypaths fail auth -> garbage
+ * pointer deref. Log raw keypath words, then passthrough to real. */
+void *real_getAtKeyPathFn;
+void *real_getAtPartialKeyPathFn;
+__attribute__((constructor)) static void init_keypathLog(void) {
+  real_getAtKeyPathFn = dlsym(RTLD_NEXT, "swift_getAtKeyPath");
+  if (!real_getAtKeyPathFn)
+    real_getAtKeyPathFn = dlsym(RTLD_NEXT, "_swift_getAtKeyPath");
+  real_getAtPartialKeyPathFn =
+      dlsym(RTLD_NEXT, "swift_getAtPartialKeyPath");
+  if (!real_getAtPartialKeyPathFn)
+    real_getAtPartialKeyPathFn =
+        dlsym(RTLD_NEXT, "_swift_getAtPartialKeyPath");
+}
+static volatile sig_atomic_t kpLogLeft = 60;
+static void kpLogLine(const char *tag, const void *out, const void *root,
+                      const void *kp, const void *ra) {
+  if (kpLogLeft <= 0)
+    return;
+  kpLogLeft--;
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  unsigned long long w[6] = {0};
+  if (kp && pageMapped(kp)) {
+    const uint64_t *q = (const uint64_t *)kp;
+    for (int i = 0; i < 6; i++)
+      w[i] = q[i];
+  }
+  char img[64] = "?";
+  unsigned long long off = 0;
+  {
+    Dl_info di;
+    const void *p = (const void *)((uintptr_t)ra & 0x0000ffffffffffffULL);
+    if (dladdr(p, &di) && di.dli_fbase) {
+      const char *b = di.dli_fname ? di.dli_fname : "?";
+      const char *sl = strrchr(b, '/');
+      snprintf(img, sizeof(img), "%s", sl ? sl + 1 : b);
+      off = (unsigned long long)((uintptr_t)p - (uintptr_t)di.dli_fbase);
+    }
+  }
+  unsigned long long w0s = w[0];
+  {
+    register uintptr_t xv asm("x0") = (uintptr_t)w[0];
+    asm volatile(".inst 0xdac147e0" : "+r"(xv));
+    w0s = xv;
+  }
+  unsigned long long w0a = w[0];
+  {
+    register uintptr_t xv asm("x9") = (uintptr_t)w[0];
+    register uintptr_t mv asm("x10") =
+        ((uintptr_t)kp & 0x0000ffffffffffffULL) | (0x6ae1ULL << 48);
+    asm volatile(".inst 0xdac11949" : "+r"(xv) : "r"(mv));
+    w0a = xv;
+  }
+  char buf[768];
+  int n = snprintf(buf, sizeof(buf),
+                   "%s out=%p root=%p kp=%p ra=%s+0x%llx w0=%llx w0s=%llx "
+                   "w0a=%llx w1=%llx w2=%llx w3=%llx w4=%llx w5=%llx\n",
+                   tag, out, root, kp, img, off, w[0], w0s, w0a, w[1], w[2],
+                   w[3], w[4], w[5]);
+  if (n > 0)
+    (void)write(fd, buf, (size_t)n);
+}
+/* swift_task_create consumed-function retain (6.1 flag bit15):
+ * 6.2 callers forward the closureContext box +1 to a @callee_owned
+ * entry expecting the runtime NOT to release it; the 5.7 runtime
+ * ignores bit15 and releases at completion (completeTaskWithClosure),
+ * racing the entry load (VoiceCall box UAF). Pre-retain to balance.
+ * Signatures: swift-5.7-RELEASE Concurrency.h (SWIFT_CC(swift)). */
+struct TaskAndCtx {
+  void *task;
+  void *ctx;
+};
+typedef struct TaskAndCtx (*taskCreateFn)(size_t, void *, const void *,
+                                          void *, void *);
+typedef struct TaskAndCtx (*taskCreateCommonFn)(size_t, void *,
+                                                const void *, void *,
+                                                void *, size_t);
+typedef void (*asyncLetStartFn)(void *, void *, const void *, void *,
+                                void *);
+typedef void (*asyncLetBeginFn)(void *, void *, const void *, void *,
+                                void *, void *);
+static taskCreateFn real_task_createFn;
+static taskCreateCommonFn real_task_create_commonFn;
+static asyncLetStartFn real_asyncLet_startFn;
+static asyncLetBeginFn real_asyncLet_beginFn;
+__attribute__((constructor)) static void init_taskCreate(void) {
+  real_task_createFn = (taskCreateFn)dlsym(RTLD_NEXT, "swift_task_create");
+  if (!real_task_createFn)
+    real_task_createFn =
+        (taskCreateFn)dlsym(RTLD_NEXT, "_swift_task_create");
+  real_task_create_commonFn =
+      (taskCreateCommonFn)dlsym(RTLD_NEXT, "swift_task_create_common");
+  if (!real_task_create_commonFn)
+    real_task_create_commonFn =
+        (taskCreateCommonFn)dlsym(RTLD_NEXT, "_swift_task_create_common");
+  real_asyncLet_startFn =
+      (asyncLetStartFn)dlsym(RTLD_NEXT, "swift_asyncLet_start");
+  if (!real_asyncLet_startFn)
+    real_asyncLet_startFn =
+        (asyncLetStartFn)dlsym(RTLD_NEXT, "_swift_asyncLet_start");
+  real_asyncLet_beginFn =
+      (asyncLetBeginFn)dlsym(RTLD_NEXT, "swift_asyncLet_begin");
+  if (!real_asyncLet_beginFn)
+    real_asyncLet_beginFn =
+        (asyncLetBeginFn)dlsym(RTLD_NEXT, "_swift_asyncLet_begin");
+}
+extern void *compat_retainGuarded(void *);
+static volatile sig_atomic_t tcLogLeft = 100;
+static void tcMaybeRetain(size_t flags, void *closureContext,
+                          const char *what) {
+  if (closureContext && (flags & 0x8000ULL)) {
+    compat_retainGuarded(closureContext);
+    if (tcLogLeft > 0) {
+      tcLogLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf), "TCRETAIN %s flags=%zu ctx=%p\n",
+                         what, flags, closureContext);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+  }
+}
+struct TaskAndCtx swift_task_create(size_t flags, void *options,
+                                    const void *futureResultType,
+                                    void *closureEntry,
+                                    void *closureContext) {
+  tcMaybeRetain(flags, closureContext, "task_create");
+  return real_task_createFn(flags, options, futureResultType, closureEntry,
+                            closureContext);
+}
+struct TaskAndCtx swift_task_create_common(size_t flags, void *options,
+                                           const void *futureResultType,
+                                           void *function,
+                                           void *closureContext,
+                                           size_t initialContextSize) {
+  tcMaybeRetain(flags, closureContext, "task_create_common");
+  return real_task_create_commonFn(flags, options, futureResultType,
+                                   function, closureContext,
+                                   initialContextSize);
+}
+void swift_asyncLet_start(void *alet, void *options,
+                          const void *futureResultType,
+                          void *closureEntryPoint, void *closureContext) {
+  /* asyncLet flags live in the AsyncLet record, not a flags arg: the
+   * consumed bit cannot be seen here; retain unconditionally when a
+   * context is present would double-retain guaranteed entries. Skip:
+   * leak guard covers the observed box type. */
+  real_asyncLet_startFn(alet, options, futureResultType, closureEntryPoint,
+                        closureContext);
+}
+void swift_asyncLet_begin(void *alet, void *options,
+                          const void *futureResultType,
+                          void *closureEntryPoint, void *closureContext,
+                          void *resultBuffer) {
+  real_asyncLet_beginFn(alet, options, futureResultType, closureEntryPoint,
+                        closureContext, resultBuffer);
+}
+void compat_fakeKeyPathOut(void *out) {
+  if (out && pageMapped(out))
+    *(uint64_t *)out = 0;
+}
+void compat_logKeyPath(void *out, const void *root, const void *kp,
+                       const void *ra) {
+  kpLogLine("KP getAt", out, root, kp, ra);
+}
+void compat_logPartialKeyPath(void *out, const void *root, const void *kp,
+                              const void *ra) {
+  kpLogLine("KP partial", out, root, kp, ra);
+}
+/* swift_getKeyPath passthrough logger: identify who instantiates the
+ * heap keypath objects reaching swift_getAtKeyPath (unsigned roots). */
+typedef const void *(*getKeyPathFn)(const void *, const void *);
+static getKeyPathFn real_getKeyPathFn;
+__attribute__((constructor)) static void init_getKeyPathLog(void) {
+  real_getKeyPathFn = (getKeyPathFn)dlsym(RTLD_NEXT, "swift_getKeyPath");
+  if (!real_getKeyPathFn)
+    real_getKeyPathFn = (getKeyPathFn)dlsym(RTLD_NEXT, "_swift_getKeyPath");
+}
+static volatile sig_atomic_t gkpLogLeft = 80;
+const void *swift_getKeyPath(const void *pattern, const void *arguments) {
+  const void *r = real_getKeyPathFn(pattern, arguments);
+  if (gkpLogLeft > 0) {
+    gkpLogLeft--;
+    int fd = decLogFd();
+    if (fd >= 0) {
+      char buf[256];
+      int n = snprintf(buf, sizeof(buf), "GKP pat=%p args=%p ret=%p\n",
+                       pattern, arguments, r);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
+  }
+  return r;
+}
+/* ---- __swift57_hooks (5.7 CompatibilityOverride) -------------------------
+ * Runtime reads __DATA,__swift57_hooks from main executable (patched in
+ * by patch.py renaming __swift56_hooks). Slot 0x58 = getKeyPath hook:
+ * plain-C (pattern, arguments, originalImpl). Phase 1: log + forward.
+ * Catches ALL callers incl. AttributeGraph-internal (unlike PLT interpose). */
+typedef const void *(*OriginalGetKeyPath)(const void *, const void *);
+static volatile sig_atomic_t hkLogLeft = 120;
+const void *swift57hook_getKeyPath(const void *pattern,
+                                   const void *arguments,
+                                   OriginalGetKeyPath originalImpl) {
+  if (hkLogLeft > 0) {
+    hkLogLeft--;
+    int fd = decLogFd();
+    if (fd >= 0) {
+      unsigned long long w[4] = {0};
+      if (pattern && pageMapped(pattern)) {
+        const uint64_t *q = (const uint64_t *)pattern;
+        for (int i = 0; i < 4; i++)
+          w[i] = q[i];
+      }
+      char buf[384];
+      int n = snprintf(buf, sizeof(buf),
+                       "HKGKP pat=%p args=%p w0=%llx w1=%llx w2=%llx "
+                       "w3=%llx orig=%p\n",
+                       pattern, arguments, w[0], w[1], w[2], w[3],
+                       (void *)originalImpl);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
+  }
+  return originalImpl(pattern, arguments);
+}
+#include <mach-o/loader.h>
+/* Manual section finder: getsectiondata() faults in libmacho when
+ * called from a dyld initializer (image list half-initialized). */
+static void *findHooksSection(uint64_t *outSize) {
+  for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+    const char *nm = _dyld_get_image_name(i);
+    if (!nm || !strstr(nm, "OpenCode.app/OpenCode") || strstr(nm, ".dylib"))
+      continue;
+    const struct mach_header_64 *hdr =
+        (const struct mach_header_64 *)_dyld_get_image_header(i);
+    if (!hdr || hdr->magic != MH_MAGIC_64 || hdr->ncmds > 512)
+      continue;
+    int64_t slide = 0;
+    int haveSlide = 0;
+    const uint8_t *p = (const uint8_t *)hdr + sizeof(*hdr);
+    for (uint32_t c = 0; c < hdr->ncmds; c++) {
+      const struct load_command *lc = (const struct load_command *)p;
+      if (lc->cmd == LC_SEGMENT_64) {
+        const struct segment_command_64 *sg =
+            (const struct segment_command_64 *)p;
+        if (!strncmp(sg->segname, "__TEXT", 6) && !haveSlide) {
+          slide = (int64_t)(uintptr_t)hdr - (int64_t)sg->vmaddr;
+          haveSlide = 1;
+        }
+      }
+      p += lc->cmdsize;
+    }
+    if (!haveSlide)
+      continue;
+    p = (const uint8_t *)hdr + sizeof(*hdr);
+    for (uint32_t c = 0; c < hdr->ncmds; c++) {
+      const struct load_command *lc = (const struct load_command *)p;
+      if (lc->cmd == LC_SEGMENT_64) {
+        const struct segment_command_64 *sg =
+            (const struct segment_command_64 *)p;
+        if (!strncmp(sg->segname, "__DATA", 6)) {
+          const struct section_64 *secs =
+              (const struct section_64 *)(p + sizeof(*sg));
+          for (uint32_t s = 0; s < sg->nsects; s++) {
+            if (!strncmp(secs[s].sectname, "__swift57_hooks", 16)) {
+              *outSize = secs[s].size;
+              return (void *)(uintptr_t)(secs[s].addr + slide);
+            }
+          }
+        }
+      }
+      p += lc->cmdsize;
+    }
+  }
+  return NULL;
+}
+__attribute__((constructor)) static void init_swift57hooks(void) {
+  uint64_t sz = 0;
+  void *sec = findHooksSection(&sz);
+  int fd = decLogFd();
+  if (fd >= 0) {
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf), "HOOKSEC sec=%p size=%llu\n", sec,
+                     (unsigned long long)sz);
+    if (n > 0)
+      (void)write(fd, buf, (size_t)n);
+  }
+  if (sec && sz >= 0xB0) {
+    void **slots = (void **)sec;
+    slots[0x58 / 8] = (void *)swift57hook_getKeyPath;
+    if (fd >= 0) {
+      char buf[256];
+      int n = snprintf(buf, sizeof(buf), "HOOKSEC filled slot58=%p\n",
+                       slots[0x58 / 8]);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
+  }
 }
 extern int compat_objValid(const void *);
 int compat_releaseValid(const void *p) {

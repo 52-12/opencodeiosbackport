@@ -286,3 +286,32 @@ _$ss21withThrowingTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_Scgyxs
     .long _$ss21withThrowingTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_Scgyxs5Error_pGzYaKXEtYaKs8SendableRzr0_lF - .
     .long 336
 
+/* swift_getAtKeyPath / swift_getAtPartialKeyPath logging trampolines.
+ * Swift sret convention: x8=out, x0=root, x1=keypath. Save, log via C
+ * shim (out, root, kp), restore, tail-jump to real runtime fn ptr. */
+.macro KP_TRAMP NAME, LOGFN, REALFN
+    .globl _\NAME
+_\NAME:
+    sub sp, sp, #48
+    str x0, [sp, #0]
+    str x1, [sp, #8]
+    str x8, [sp, #16]
+    str x30, [sp, #24]
+    mov x2, x1
+    ldr x1, [sp, #0]
+    ldr x0, [sp, #16]
+    ldr x3, [sp, #24]
+    bl _\LOGFN
+    ldr x0, [sp, #0]
+    ldr x1, [sp, #8]
+    ldr x8, [sp, #16]
+    ldr x30, [sp, #24]
+    add sp, sp, #48
+    adrp x16, _\REALFN@PAGE
+    ldr x16, [x16, _\REALFN@PAGEOFF]
+    br x16
+.endm
+KP_TRAMP swift_getAtPartialKeyPath, compat_logPartialKeyPath, real_getAtPartialKeyPathFn
+
+KP_TRAMP swift_getAtKeyPath, compat_logKeyPath, real_getAtKeyPathFn
+
