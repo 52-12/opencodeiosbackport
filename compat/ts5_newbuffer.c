@@ -252,29 +252,35 @@ static const void *ts5_anyObjectGenericArg(void) {
   return (const void *)((ts5_uptr)&ts5_anyObjectDescriptor + 8);
 }
 
+/* Darwin dlsym hides the Mach-O leading underscore; try both spellings. */
+static void *ts5_dlsym(const char *withUnderscore) {
+  void *p = dlsym((void *)0, withUnderscore);
+  if (!p && withUnderscore[0] == '_')
+    p = dlsym((void *)0, withUnderscore + 1);
+  return p;
+}
+
 static ts5_uptr ts5_emptySingleton(void) {
   if (!ts5_cachedEmptySingleton)
-    ts5_cachedEmptySingleton =
-        (ts5_uptr)dlsym((void *)0, "_swiftEmptyArrayStorage");
+    ts5_cachedEmptySingleton = (ts5_uptr)ts5_dlsym("_swiftEmptyArrayStorage");
   return ts5_cachedEmptySingleton;
 }
 
 static void ts5_resolveHelpers(void) {
   if (!ts5_contigMetaAccessor)
-    ts5_contigMetaAccessor = (ts5_metaAccessorFn)dlsym(
-        (void *)0, "_$ss15ContiguousArrayVMa");
+    ts5_contigMetaAccessor = (ts5_metaAccessorFn)ts5_dlsym(
+        "_$ss15ContiguousArrayVMa");
   if (!ts5_allocBufferUninitialized)
-    ts5_allocBufferUninitialized = (ts5_allocBufferFn)dlsym(
-        (void *)0,
+    ts5_allocBufferUninitialized = (ts5_allocBufferFn)ts5_dlsym(
         "_$ss15ContiguousArrayV28_allocateBufferUninitialized15minimumCapacity"
         "s01_abD0VyxGSi_tFZ");
   if (!ts5_storageMetaAccessor) {
     /* "_ContiguousArrayStorage" is 23 chars; try the 24 spelling too. */
-    ts5_storageMetaAccessor = (ts5_metaAccessorFn)dlsym(
-        (void *)0, "_$ss23_ContiguousArrayStorageVMa");
+    ts5_storageMetaAccessor = (ts5_metaAccessorFn)ts5_dlsym(
+        "_$ss23_ContiguousArrayStorageVMa");
     if (!ts5_storageMetaAccessor)
-      ts5_storageMetaAccessor = (ts5_metaAccessorFn)dlsym(
-          (void *)0, "_$ss24_ContiguousArrayStorageVMa");
+      ts5_storageMetaAccessor = (ts5_metaAccessorFn)ts5_dlsym(
+          "_$ss24_ContiguousArrayStorageVMa");
   }
 }
 

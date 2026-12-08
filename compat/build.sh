@@ -42,31 +42,36 @@ if [ -n "$SWIFTC" ]; then
   # do not collide with the SDK's own; on the macOS runner the default SDK is
   # iOS 18.5, whose SwiftUI already declares LazyState/Bindable/etc. Skip when
   # the SDK interface already contains them (build on device instead).
-  if grep -q "struct LazyState" "$SDK/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64-apple-ios.swiftinterface" 2>/dev/null; then
-    echo "note: SDK already declares LazyState; skipping SwiftUI overlay (build on device with 16.1 SDK)"
-  else
-    "$SWIFTC" \
+  # Attempt the overlay build; the macOS runner's iOS 18.5 SDK swiftinterface
+  # layout differs (and its Swift 6.x compiler activates the _TaskModifier2
+  # section), so a failure there is non-fatal: build the overlay on device
+  # with the 16.1 SDK instead.
+  if "$SWIFTC" \
       -target arm64-apple-ios16.0 \
       -sdk "$SDK" \
       -emit-module \
       -module-name Observation \
       -emit-module-path Observation.swiftmodule \
-      Observation.swift
+      Observation.swift 2>/dev/null && \
     "$SWIFTC" \
       -target arm64-apple-ios16.0 \
       -sdk "$SDK" \
       -emit-library \
       -swift-version 5 \
+      -enable-library-evolution \
       -module-name SwiftUIOverlay \
       -module-abi-name SwiftUI \
       -I . \
       -Xlinker -install_name \
       -Xlinker @executable_path/Frameworks/libswiftSwiftUI.dylib \
       -o libswiftSwiftUI.dylib \
-      SwiftUIOverlay.swift
+      SwiftUIOverlay.swift; then
     if command -v ldid >/dev/null 2>&1; then
       ldid -S libswiftSwiftUI.dylib
     fi
+  else
+    echo "note: SwiftUI overlay build failed against this SDK; skipping (build on device with 16.1 SDK)"
+    rm -f libswiftSwiftUI.dylib
   fi
 fi
 
