@@ -17,7 +17,7 @@ on:
 jobs:
   compat:
     name: Build libiOS16Compat.dylib
-    runs-on: macos-13
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -43,7 +43,7 @@ jobs:
   swiftdump:
     name: SwiftDump
     if: ${{ inputs.run_swiftdump }}
-    runs-on: macos-13
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
