@@ -21,7 +21,7 @@
 _swift_retain_x\reg:
     SAVE_EXTRA
     mov x0, x\reg
-    bl _swift_retain
+    bl _compat_retainGuarded
     RESTORE_EXTRA
 .endm
 .macro RELEASE_X reg
@@ -29,7 +29,7 @@ _swift_retain_x\reg:
 _swift_release_x\reg:
     SAVE_EXTRA
     mov x0, x\reg
-    bl _swift_release
+    bl _compat_releaseGuarded
     RESTORE_EXTRA
 .endm
 .macro ALL_REGS m

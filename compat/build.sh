@@ -15,7 +15,7 @@ CC="$(xcrun --sdk iphoneos --find clang)"
   -framework UIKit \
   -framework Foundation \
   -o libiOS16Compat.dylib \
-  compat.c compat.m chkstk.S rr.S thunks.S ts5_newbuffer.c
+  compat.c compat.m chkstk.S rr.S thunks.S ts5_newbuffer.c typeref_table.c
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libiOS16Compat.dylib

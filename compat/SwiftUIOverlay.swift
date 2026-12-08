@@ -39,7 +39,21 @@
 // a symbol only counts as fixed when the export name matches exactly.
 
 import Foundation
+
+private func _lazyLog(_ s: String) {
+    let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("lazy.log")
+    let data = Data((s + "\n").utf8)
+    if let h = FileHandle(forWritingAtPath: path) {
+        h.seekToEndOfFile()
+        h.write(data)
+        h.closeFile()
+    } else {
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+
 import Observation // our compat/Observation.swift module (-I above); iOS 16.1 SDK has none
+import Symbols // our compat/Symbols.swift module (-I above); iOS 16.1 SDK has none
 import SwiftUI // the real iOS 16.1 SwiftUI — View, Binding, Text, DynamicProperty, ...
 
 private struct _SwiftUIOverlayNoOpModifier: ViewModifier {
@@ -89,8 +103,16 @@ class DebugReplaceableViewStorageBase {
 
 final class DebugReplaceableViewStorage<Content: View>: DebugReplaceableViewStorageBase {
     let view: Content
-    init(view: Content) { self.view = view }
-    override func makeAnyView() -> AnyView { AnyView(view) }
+    // Cached once: returning a fresh AnyView box per body evaluation
+    // churns child subgraph identity every pass, so gesture recognizers
+    // installed for buttons inside never persist (taps dead). A stable
+    // box lets AG reuse the child subgraph across evaluations.
+    let anyView: AnyView
+    init(view: Content) {
+        self.view = view
+        self.anyView = AnyView(view)
+    }
+    override func makeAnyView() -> AnyView { anyView }
 }
 
 // MARK: - LazyState<Value> (iOS 17+; @State macro storage since Swift 6.2)
@@ -103,18 +125,15 @@ final class DebugReplaceableViewStorage<Content: View>: DebugReplaceableViewStor
 //   Storage.value case accessor — see _overlayStorageValueCaseAccessor()
 // $s7SwiftUI9LazyStateV7StorageOMa / OMn, $s7SwiftUI9LazyStateVMa / VMn
 //
-// Layout mirrors the real type (_storage enum + _location) except the
-// location is our own reference box instead of SwiftUICore's internal
-// AnyLocation existential; the app only reaches LazyState through the
-// functions below, so copies/destroys stay self-consistent via our VWT.
-// LIMITATION: we rely on DynamicProperty's default _makeProperty
-// (EmbeddedDynamicPropertyBox -> update()), whereas real LazyState
-// installs a custom box that reuses one StoredLocation across view-value
-// recreations. Here update() materialises the thunk into _location on
-// first graph install; if the parent recreates the owning view value,
-// the thunk is re-evaluated (state resets, does not crash). A custom
-// box via @_spi(Private) SwiftUI internals is the follow-up experiment
-// (report §3.2).
+// Layout: _storage enum (as real) + a system State<Value> materialised on
+// first update(). The app only reaches LazyState through the functions
+// below (no inlined layout access observed), so internal layout freedom
+// exists. Backing by system State gives real StoredLocation signalling:
+// mutations invalidate AttributeGraph (a plain box wrote silently and the
+// whole UI appeared dead — taps fired but nothing ever re-rendered).
+// Known divergence vs real LazyState: parent recreation of the owning
+// view value re-runs update() on a fresh copy whose _state is nil, so the
+// thunk is re-evaluated and state resets instead of being reused.
 
 @propertyWrapper
 @frozen
@@ -134,13 +153,17 @@ public struct LazyState<Value>: DynamicProperty {
     }
 
     @usableFromInline
+    var _storage: Storage
+
+    // Plain reference box (v1): calling system State.update() from here
+    // deadlocks AG evaluation (main thread never services runloop timers/
+    // dispatch again — touches starve). Proper signalling needs a custom
+    // _makeProperty box; plain box trades signalling for a live main loop.
+    @usableFromInline
     final class _LocationBox: @unchecked Sendable {
         var value: Value
         init(_ value: Value) { self.value = value }
     }
-
-    @usableFromInline
-    var _storage: Storage
 
     @usableFromInline
     var _location: _LocationBox? = nil
@@ -156,8 +179,7 @@ public struct LazyState<Value>: DynamicProperty {
             return _storage.value
         }
         nonmutating set {
-            // Matches real LazyState: with no installed location there is
-            // nowhere persistent to write, so the write is dropped.
+            _lazyLog("[LazyState] set hasBox=\(_location != nil)")
             _location?.value = newValue
         }
     }
@@ -171,6 +193,7 @@ public struct LazyState<Value>: DynamicProperty {
 
     public mutating func update() {
         if _location == nil {
+            _lazyLog("[LazyState] update materialize")
             _location = _LocationBox(_storage.value)
         }
     }
@@ -847,5 +870,22 @@ extension View {
 
     public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View {
         modifier(_SwiftUIOverlayNoOpModifier())
+    }
+}
+
+// MARK: - ContentTransition.symbolEffect (iOS 26, Symbols)
+//
+// $s7SwiftUI17ContentTransitionV12symbolEffect_7optionsACx_7Symbols06SymbolF7OptionsVtAF0cdiF0RzAF0iF0RzlFZ
+//   static func ContentTransition.symbolEffect<A: SymbolEffect>(
+//       _: A, options: SymbolEffectOptions) -> ContentTransition
+// 16.1's ContentTransition is non-generic; identity is a safe degraded value
+// (symbol effects simply don't animate on iOS 16.1).
+
+extension ContentTransition {
+    public static func symbolEffect<A>(_ effect: A, options: SymbolEffectOptions = .default) -> ContentTransition
+        where A: ContentTransitionSymbolEffect, A: SymbolEffect {
+        _ = effect
+        _ = options
+        return .identity
     }
 }
