@@ -37,7 +37,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: libiOS16Compat
-          path: compat/libiOS16Compat.dylib
+          path: |
+            compat/libiOS16Compat.dylib
+            compat/libswiftObservation.dylib
           if-no-files-found: error
 
   swiftdump:
