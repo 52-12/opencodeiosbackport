@@ -156,9 +156,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         goto die; /* wild jump both ends: clean death, no log spam */
       if (pcMapped && lrMapped) {
         Dl_info dpc, dlr;
-        int havePc = dladdr((void *)pc, &dpc) && dpc.dli_fbase;
-        int haveLr = dladdr((void *)lr, &dlr) && dlr.dli_fbase;
-        uint64_t dist = pc > lr ? pc - lr : lr - pc;
+        int havePc = dladdr((void *)spc, &dpc) && dpc.dli_fbase;
+        int haveLr = dladdr((void *)slr, &dlr) && dlr.dli_fbase;
+        uint64_t dist = spc > slr ? spc - slr : slr - spc;
         if (havePc && haveLr && dpc.dli_fbase == dlr.dli_fbase &&
             dist < 0x200000ULL) {
           /* Intra-function fault (e.g. Foundation URL.appending+160,
@@ -185,8 +185,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
       if (lrMapped) {
         /* Fault inside a callee (different image or wild pc): resume
-         * at return address with null result. */
-        uc->uc_mcontext->__ss.__pc = lr;
+         * at return address with null result. Use stripped lr (raw lr
+         * is frequently PAC-signed garbage in faulting frames). */
+        uc->uc_mcontext->__ss.__pc = slr;
         uc->uc_mcontext->__ss.__x[0] = 0;
         decInHandler = 0;
         return;
@@ -271,6 +272,33 @@ static const char *typeref_lookup(const char *s, size_t *out_len) {
     return typeref_table[lo].ascii;
   }
   return NULL;
+}
+
+/* Record length from table successor offset (records packed in
+ * __TEXT.__const; trailing 0xFF padding skipped by decoder). */
+static size_t typeref_record_len(const char *s) {
+  Dl_info info;
+  if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &info) == 0 ||
+      !info.dli_fbase)
+    return 0;
+  uintptr_t off = (uintptr_t)s - (uintptr_t)info.dli_fbase;
+  if (off > 0x7fffffffULL)
+    return 0;
+  size_t lo = 0, hi = typeref_table_count;
+  while (lo < hi) {
+    size_t mid = (lo + hi) / 2;
+    if (typeref_table[mid].off < (uint32_t)off)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  if (lo >= typeref_table_count || typeref_table[lo].off != (uint32_t)off)
+    return 0;
+  size_t next = (lo + 1 < typeref_table_count)
+                    ? typeref_table[lo + 1].off
+                    : (size_t)off + 4096;
+  size_t len = next - (size_t)off;
+  return len <= 4096 ? len : 4096;
 }
 
 /* Opaque types (some Scene/View returns) cannot be resolved by name on the
@@ -621,6 +649,7 @@ __attribute__((constructor)) static void init_keypathLog(void) {
     real_getAtPartialKeyPathFn =
         dlsym(RTLD_NEXT, "_swift_getAtPartialKeyPath");
 }
+static void **hooksSlots;
 static volatile sig_atomic_t kpLogLeft = 60;
 static void kpLogLine(const char *tag, const void *out, const void *root,
                       const void *kp, const void *ra) {
@@ -653,6 +682,17 @@ static void kpLogLine(const char *tag, const void *out, const void *root,
     register uintptr_t xv asm("x0") = (uintptr_t)w[0];
     asm volatile(".inst 0xdac147e0" : "+r"(xv));
     w0s = xv;
+  }
+  if (hooksSlots) {
+    static int slotLogLeft = 3;
+    if (slotLogLeft > 0) {
+      slotLogLeft--;
+      char sbuf[160];
+      int n2 = snprintf(sbuf, sizeof(sbuf), "KPslot58=%p slot68=%p\n",
+                        hooksSlots[0x58 / 8], hooksSlots[0x68 / 8]);
+      if (n2 > 0)
+        (void)write(fd, sbuf, (size_t)n2);
+    }
   }
   unsigned long long w0a = w[0];
   {
@@ -889,6 +929,14 @@ static void *findHooksSection(uint64_t *outSize) {
   }
   return NULL;
 }
+int compat_logHookLine(const char *s, size_t n) {
+  int fd = decLogFd();
+  if (fd < 0)
+    return 0;
+  (void)write(fd, s, n);
+  return 1;
+}
+extern const void *swift57hook_getTypeByMangledName(void);
 __attribute__((constructor)) static void init_swift57hooks(void) {
   uint64_t sz = 0;
   void *sec = findHooksSection(&sz);
@@ -902,11 +950,14 @@ __attribute__((constructor)) static void init_swift57hooks(void) {
   }
   if (sec && sz >= 0xB0) {
     void **slots = (void **)sec;
+    hooksSlots = slots;
     slots[0x58 / 8] = (void *)swift57hook_getKeyPath;
+    slots[0x68 / 8] = (void *)swift57hook_getTypeByMangledName;
     if (fd >= 0) {
       char buf[256];
-      int n = snprintf(buf, sizeof(buf), "HOOKSEC filled slot58=%p\n",
-                       slots[0x58 / 8]);
+      int n = snprintf(buf, sizeof(buf),
+                       "HOOKSEC filled slot58=%p slot68=%p\n",
+                       slots[0x58 / 8], slots[0x68 / 8]);
       if (n > 0)
         (void)write(fd, buf, (size_t)n);
     }
@@ -1112,6 +1163,35 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
   struct MetaResp r = {NULL, 1};
+  /* Decoder-pattern-first for app records: EE8-family app code reads
+   * 6.2-layout fields (+0x30 size, +0x50 generic args) from returned
+   * metadata; 5.7 canonical layout breaks those readers. Direct
+   * accessor results (pattern buffers) carry the 6.2 template layout. */
+  if (desc) {
+    size_t an = 0;
+    if (typeref_lookup((const char *)desc, &an)) {
+      size_t rl = typeref_record_len((const char *)desc);
+      if (rl) {
+        sigjmp_buf _jb2;
+        sigjmp_buf *_prev2 = decJmpPtr;
+        decJmpPtr = &_jb2;
+        const void *dm = NULL;
+        if (sigsetjmp(_jb2, 1) == 0) {
+          decGuardDepth++;
+          dm = resolve_record_direct((const char *)desc, rl);
+          decGuardDepth--;
+          decJmpPtr = _prev2;
+        } else {
+          decGuardDepth--;
+          decJmpPtr = _prev2;
+        }
+        if (dm && metaLoose(dm)) {
+          struct MetaResp rr = {dm, 0};
+          return rr;
+        }
+      }
+    }
+  }
   /* Guarded: the 5.7 builder faults (SIGSEGV) on some 6.2-supplied
    * patterns/args; catch and fall through to the table fallback below
    * instead of dying (or wedging in the fatal handler). */
@@ -1154,6 +1234,7 @@ static FILE *decLogFile(void);
 typedef struct MetaResp (*accFn)(uintptr_t, const void *, const void *,
                                  const void *, const void *, const void *,
                                  const void *, const void *, const void *);
+static __thread uint64_t decKindWord = 0x200;
 static const void *call_accessor(const void *desc, const void *const *args,
                                  int nargs) {
   if (!desc || !pageMapped(desc))
@@ -1171,6 +1252,7 @@ static const void *call_accessor(const void *desc, const void *const *args,
   uint32_t kind = flags & 0x1F;
   if (kind != 16 && kind != 17 && kind != 18)
     return NULL;
+  decKindWord = (kind == 16) ? 0x000ULL : (kind == 18) ? 0x201ULL : 0x200ULL;
   int32_t raw = *(const int32_t *)((const char *)desc + 12);
   if (!raw)
     return NULL;
@@ -1314,6 +1396,45 @@ static FILE *decLogFile(void) {
     FILE *_f = decLogFile();                            \
     if (_f) { fprintf(_f, __VA_ARGS__); fputc('\n', _f); fflush(_f); } \
   } while (0)
+
+/* Hybridize a 6.2 pattern buffer (ptr-kind first word) into metadata
+ * valid for BOTH consumers: copy shifted by +16 preserving 6.2-layout
+ * fields at +0x30/+0x50 (EE8-family app readers), install cloned VWT
+ * at [-8] with Incomplete cleared + Kind word at [0] (5.7 runtime
+ * readers). [-2] layoutString word zeroed (classic layout). */
+extern size_t malloc_usable_size(void *);
+static const void *hybridize(const void *pat) {
+  return pat; /* disabled: bounded-copy variant also destabilized launches */
+  if (!pat || !pageMapped(pat))
+    return pat;
+  uint64_t w0 = *(const uint64_t *)pat;
+  if (w0 < 0x100000000ULL)
+    return pat; /* already sane kind word */
+  const void *pvwt = (const void *)(w0 & 0x0000ffffffffffffULL);
+  if (!pvwt || !pageMapped(pvwt) || !pageMapped((const char *)pvwt + 0x50))
+    return pat;
+  /* Only transform embedded-VWT pattern buffers (static templates and
+   * accessor heap buffers both embed VWT at +0x70-ish). Bounded copy:
+   * never trust malloc_usable_size on possibly-static templates. */
+  size_t off = (size_t)((const char *)pvwt - (const char *)pat);
+  if (off < 0x40 || off > 0x200)
+    return pat;
+  if (!pageMapped((const char *)pat + 0x1f8))
+    return pat;
+  size_t usable = 0x200;
+  char *buf = (char *)malloc(usable + 16);
+  unsigned char *vwt = (unsigned char *)malloc(0x60);
+  if (!buf || !vwt)
+    return pat;
+  memcpy(buf + 16, pat, usable);
+  memcpy(vwt, pvwt, 0x60);
+  uint32_t *flags = (uint32_t *)(vwt + 0x50);
+  *flags &= ~0x400000u; /* clear Incomplete */
+  *(void **)(buf + 8) = vwt;  /* [-1] VWT */
+  *(void **)(buf + 0) = NULL; /* [-2] layoutString */
+  *(uint64_t *)(buf + 16) = decKindWord;
+  return buf + 16;
+}
 
 static const void *resolve_record_direct(const char *s, size_t n) {
   static int decLogLeft = 200;
@@ -1513,7 +1634,7 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       DECLOG("dec-fail sp=%d", sp);
     return NULL;
   }
-  const void *res = item_meta(&stack[0]);
+  const void *res = hybridize(item_meta(&stack[0]));
   if (doLog) {
     DECLOG("dec-done meta=%p sane=%d", res, metaSane(res) ? 1 : 0);
     if (res && pageMapped(res)) {
