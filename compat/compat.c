@@ -38,6 +38,7 @@ static int decLogFd(void) {
   return fd;
 }
 extern int mincore(const void *, size_t, unsigned char *);
+static bool pageMapped(const void *p); /* defined below; used by handler */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (decGuardDepth > 0 && decJmpPtr)
     siglongjmp(*decJmpPtr, sig);
@@ -55,13 +56,19 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
     uint64_t fp = uc->uc_mcontext->__ss.__fp;
-    char buf[1024];
-    int n = snprintf(buf, sizeof(buf),
-                     "FATAL sig=%d fault=%p pc=%p lr=%p x0=%p x1=%p x2=%p x3=%p x4=%p x5=%p x6=%p x7=%p x8=%p\n",
-                     sig, info ? info->si_addr : NULL, (void *)pc, (void *)lr,
-                     (void *)xr[0], (void *)xr[1], (void *)xr[2], (void *)xr[3],
-                     (void *)xr[4], (void *)xr[5], (void *)xr[6], (void *)xr[7],
-                     (void *)xr[8]);
+    char buf[4096];
+    int n = snprintf(
+        buf, sizeof(buf),
+        "FATAL sig=%d fault=%p pc=%p lr=%p sp=%p fp=%p x0=%p x1=%p x2=%p x3=%p "
+        "x4=%p x5=%p x6=%p x7=%p x8=%p x19=%p x20=%p x21=%p x22=%p x23=%p "
+        "x24=%p x25=%p x26=%p x27=%p x28=%p\n",
+        sig, info ? info->si_addr : NULL, (void *)pc, (void *)lr,
+        (void *)uc->uc_mcontext->__ss.__sp, (void *)fp, (void *)xr[0],
+        (void *)xr[1], (void *)xr[2], (void *)xr[3], (void *)xr[4],
+        (void *)xr[5], (void *)xr[6], (void *)xr[7], (void *)xr[8],
+        (void *)xr[19], (void *)xr[20], (void *)xr[21], (void *)xr[22],
+        (void *)xr[23], (void *)xr[24], (void *)xr[25], (void *)xr[26],
+        (void *)xr[27], (void *)xr[28]);
     if (n > 0)
       (void)write(fd, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
     (void)fp; /* no FP walk: corrupt chains fault inside the handler */
@@ -92,24 +99,62 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * runtime; skipping lets launch limp through with a live runloop
    * instead of dying (or wedging in the old unwinding handler). */
   static volatile sig_atomic_t skipCount;
+  static volatile sig_atomic_t lastPcCount;
+  static volatile uint64_t lastPc;
+  static volatile uint64_t lastLr;
+  static volatile sig_atomic_t walkCount;
   if (uctx && sig != SIGABRT && ++skipCount <= 2000) {
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
+    if (pc == lastPc) {
+      if (++lastPcCount > 200)
+        goto die; /* same-site loop: give up cleanly instead of spinning */
+    } else if (pc == lastPc + 4 && lr == lastLr) {
+      if (++walkCount > 64)
+        goto die; /* pc walking through unmapped memory: wild jump, die */
+    } else {
+      walkCount = 0;
+    }
+    lastPc = pc;
+    lastLr = lr;
     if (sig == SIGTRAP) {
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
       return;
     }
-    if ((sig == SIGSEGV || sig == SIGBUS) && lr >= 0x100000000ULL) {
-      /* Fault inside a callee: resume at return address with null
-       * result. Stack/locks of caller frames stay consistent. */
-      uc->uc_mcontext->__ss.__pc = lr;
-      uc->uc_mcontext->__ss.__x[0] = 0;
-      decInHandler = 0;
-      return;
+    if (sig == SIGSEGV || sig == SIGBUS) {
+      uint64_t spc = pc & 0x0000ffffffffffffULL;
+      uint64_t slr = lr & 0x0000ffffffffffffULL;
+      int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
+      int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
+      if (!pcMapped && !lrMapped)
+        goto die; /* wild jump both ends: clean death, no log spam */
+      if (pcMapped && lrMapped) {
+        Dl_info dpc, dlr;
+        int havePc = dladdr((void *)pc, &dpc) && dpc.dli_fbase;
+        int haveLr = dladdr((void *)lr, &dlr) && dlr.dli_fbase;
+        uint64_t dist = pc > lr ? pc - lr : lr - pc;
+        if (havePc && haveLr && dpc.dli_fbase == dlr.dli_fbase &&
+            dist < 0x200000ULL) {
+          /* Intra-function fault (e.g. Foundation URL.appending+160,
+           * lr=appending+132): pc=lr loops forever; skip insn. */
+          uc->uc_mcontext->__ss.__pc = pc + 4;
+          decInHandler = 0;
+          return;
+        }
+      }
+      if (lrMapped) {
+        /* Fault inside a callee (different image or wild pc): resume
+         * at return address with null result. */
+        uc->uc_mcontext->__ss.__pc = lr;
+        uc->uc_mcontext->__ss.__x[0] = 0;
+        decInHandler = 0;
+        return;
+      }
     }
   }
+die:
   signal(sig, SIG_DFL);
   raise(sig);
 }
@@ -322,6 +367,41 @@ static bool metaLoose(const void *m) {
   const void *vwt = *(const void *const *)((const char *)m - 8);
   return pageMapped(vwt);
 }
+/* Definitely-not-metadata: first word is a pointer (>=2^32). Decoder
+ * returns such pattern buffers (e.g. meta+0x70 self-pointer at [0]) for
+ * some system/app accessors; handing them to app code as metadata makes
+ * every VWT/field read garbage (observed kills at launch). */
+static bool metaBad(const void *m) {
+  if (!m || !pageMapped(m))
+    return true;
+  if (!pageMapped((const char *)m - 8))
+    return true;
+  uint64_t k = *(const uint64_t *)m;
+  if (k >= 0x100000000ULL)
+    return true;
+  const void *vwt = *(const void *const *)((const char *)m - 8);
+  return !pageMapped(vwt);
+}
+/* Memoize typeref resolution by record pointer: app wrapper caches the
+ * result in a slot keyed on bit0==0, but a null/insane first result
+ * leaves the slot empty/odd and re-resolution can then return a
+ * DIFFERENT metadata pointer, breaking creation/entry layout symmetry
+ * (continuation box self-load garbage at launch). Direct-mapped. */
+static const char *memoKeys[8192];
+static const void *memoVals[8192];
+static const void *memoGet(const char *s) {
+  s = (const char *)((uintptr_t)s & 0x0000ffffffffffffULL); /* PAC may differ per call site */
+  uintptr_t h = ((uintptr_t)s >> 4) & 8191;
+  return memoKeys[h] == s ? memoVals[h] : NULL;
+}
+static void memoPut(const char *s, const void *m) {
+  if (!m)
+    return;
+  s = (const char *)((uintptr_t)s & 0x0000ffffffffffffULL);
+  uintptr_t h = ((uintptr_t)s >> 4) & 8191;
+  memoKeys[h] = s;
+  memoVals[h] = m;
+}
 
 /* Validity gate for retain/release register thunks (rr.S): the app
  * sometimes retains bogus PAC-signed pointers extracted from corrupted
@@ -352,6 +432,114 @@ __attribute__((constructor)) static void init_rrGuard(void) {
     real_retainCountFn =
         (retainCountFn)dlsym(RTLD_NEXT, "_swift_retainCount");
 }
+/* Allocation logging interposers (diagnostic): app async frames and
+ * continuation boxes size allocations from resolved metadata VWTs;
+ * logging sizes/returns lets us spot undersized task_alloc/allocObject
+ * that corrupt adjacent fields. Throttled to first 600 calls. */
+typedef void *(*taskAllocFn)(size_t);
+typedef void *(*allocObjFn)(const void *, size_t, size_t);
+static taskAllocFn real_taskAllocFn;
+static allocObjFn real_allocObjFn;
+__attribute__((constructor)) static void init_allocLog(void) {
+  real_taskAllocFn = (taskAllocFn)dlsym(RTLD_NEXT, "swift_task_alloc");
+  if (!real_taskAllocFn)
+    real_taskAllocFn = (taskAllocFn)dlsym(RTLD_NEXT, "_swift_task_alloc");
+  real_allocObjFn = (allocObjFn)dlsym(RTLD_NEXT, "swift_allocObject");
+  if (!real_allocObjFn)
+    real_allocObjFn = (allocObjFn)dlsym(RTLD_NEXT, "_swift_allocObject");
+}
+/* ---- continuation-box lifetime trace (diagnostic) -----------------------
+ * VoiceCallLogRecorder box (meta fileoff 0x1F902B0): track alloc/retain/
+ * release/dealloc of the box pointer to settle UAF-vs-clobber for the
+ * deterministic self==0x48 corruption (correct under Frida spawn). */
+extern uint32_t _dyld_image_count(void);
+extern const void *_dyld_get_image_header(uint32_t);
+extern const char *_dyld_get_image_name(uint32_t);
+static const void *boxMetaAddr(void) {
+  static const void *cached;
+  static int tried;
+  if (!tried) {
+    tried = 1;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+      const char *nm = _dyld_get_image_name(i);
+      if (nm && strstr(nm, "OpenCode.app/OpenCode") &&
+          !strstr(nm, ".dylib")) {
+        cached = (const char *)_dyld_get_image_header(i) + 0x1F902B0;
+        break;
+      }
+    }
+  }
+  return cached;
+}
+static volatile void *trackedBox;
+static volatile sig_atomic_t boxLogLeft = 200;
+static void boxEvent(const char *what, const void *p) {
+  if (!trackedBox || p != trackedBox || boxLogLeft <= 0)
+    return;
+  boxLogLeft--;
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  const void *slot = NULL;
+  if (pageMapped((const char *)p + 0x18))
+    slot = *(const void *const *)((const char *)p + 0x18);
+  void *ra = __builtin_return_address(0);
+  char buf[256];
+  int n = snprintf(buf, sizeof(buf), "BOX %s p=%p slot=%p ra=%p\n", what, p,
+                   slot, ra);
+  if (n > 0)
+    (void)write(fd, buf, (size_t)n);
+}
+typedef void *(*deallocObjFn)(void *, size_t, size_t);
+static deallocObjFn real_deallocObjFn;
+__attribute__((constructor)) static void init_deallocLog(void) {
+  real_deallocObjFn =
+      (deallocObjFn)dlsym(RTLD_NEXT, "swift_deallocObject");
+  if (!real_deallocObjFn)
+    real_deallocObjFn =
+        (deallocObjFn)dlsym(RTLD_NEXT, "_swift_deallocObject");
+}
+void *swift_deallocObject(void *obj, size_t size, size_t alignMask) {
+  const void *bm = boxMetaAddr();
+  if (bm && obj && pageMapped(obj) &&
+      (const void *)((uintptr_t)(*(void *const *)obj) &
+                     0x0000ffffffffffffULL) == bm) {
+    boxEvent("dealloc(leak)", obj);
+    return obj; /* LEAK VoiceCall continuation boxes: raced dealloc
+                 * before task-entry self load (UAF -> self=0x48). */
+  }
+  return real_deallocObjFn ? real_deallocObjFn(obj, size, alignMask) : NULL;
+}
+static volatile sig_atomic_t allocLogLeft = 600;
+static void allocLogLine(const char *what, const void *meta, size_t size,
+                         size_t align, const void *ret) {
+  if (allocLogLeft <= 0)
+    return;
+  allocLogLeft--;
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  char buf[256];
+  int n = snprintf(buf, sizeof(buf), "ALLOC %s meta=%p size=%zu align=%zu ret=%p\n",
+                   what, meta, size, align, ret);
+  if (n > 0)
+    (void)write(fd, buf, (size_t)n);
+}
+void *swift_task_alloc(size_t size) {
+  void *r = real_taskAllocFn ? real_taskAllocFn(size) : NULL;
+  allocLogLine("task_alloc", NULL, size, 0, r);
+  return r;
+}
+void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
+  void *r = real_allocObjFn ? real_allocObjFn(meta, size, alignMask) : NULL;
+  const void *bm = boxMetaAddr();
+  if (bm && meta == bm) {
+    trackedBox = r;
+    boxEvent("alloc", r);
+  }
+  allocLogLine("allocObject", meta, size, alignMask, r);
+  return r;
+}
 extern int compat_objValid(const void *);
 int compat_releaseValid(const void *p) {
   if (!compat_objValid(p))
@@ -362,6 +550,7 @@ int compat_releaseValid(const void *p) {
   return real_retainCountFn(q) != 0;
 }
 void *compat_retainGuarded(void *p) {
+  boxEvent("retain", p);
   if (!p || !real_retainFn)
     return p;
   sigjmp_buf _jb;
@@ -381,6 +570,7 @@ void *compat_retainGuarded(void *p) {
   return r;
 }
 void compat_releaseGuarded(void *p) {
+  boxEvent("release", p);
   if (!p || !real_releaseFn)
     return;
   sigjmp_buf _jb;
@@ -421,44 +611,111 @@ int compat_objValid(const void *p) {
 
 const void *swift_getTypeByMangledNameInContext2(
     const char *s, size_t n, const void *ctx, const void *const *args) {
+  const void *hit = memoGet(s);
+  if (hit)
+    return hit;
   /* Real runtime first: it handles most symref kinds correctly. Only fall
    * back to the offline table when the result is null or garbage. */
   const void *m = swift_getTypeByMangledNameInContext(s, n, strip_pac(ctx), args);
   size_t an = n;
   const char *as = typeref_lookup(s, &an);
+  const void *res;
+  const char *src = "?";
   if (as) {
-    if (metaSane(m))
-      return patchTupleVWT(s, m);
-    return patchTupleVWT(s, lookup_ascii(as, an, strip_pac(ctx), args));
+    if (metaSane(m)) {
+      res = m;
+      src = "real";
+    } else {
+      res = lookup_ascii(as, an, strip_pac(ctx), args);
+      src = "table";
+    }
+  } else {
+    /* Table miss: prefer decoder metadata (6.2 pattern buffers are what
+     * 6.2-compiled app code reads layout fields from; Any/canonical
+     * substitution breaks +0x30-size/+0x50-pair readers — touchlog21
+     * regression). Never return NULL (slot identity). */
+    const void *dm = resolve_record_direct(s, n);
+    if (metaLoose(dm)) {
+      res = dm;
+      src = "decoder";
+    } else if (metaSane(m)) {
+      res = m;
+      src = "real2";
+    } else if (dm) {
+      res = dm;
+      src = "decoder2";
+    } else if (m) {
+      res = m;
+      src = "real3";
+    } else {
+      res = anyMetadata();
+      src = "any";
+    }
   }
-  /* Table miss: the 5.7 runtime may return sane-looking but WRONG metadata
-   * for symref records (e.g. mis-resolved generic arguments). Prefer the
-   * direct descriptor decoder when it produces sane metadata. */
-  const void *dm = resolve_record_direct(s, n);
-  if (metaLoose(dm))
-    return patchTupleVWT(s, dm);
-  if (metaSane(m))
-    return patchTupleVWT(s, m);
-  return patchTupleVWT(s, dm ? dm : m);
+  res = patchTupleVWT(s, res);
+  if (!res)
+    res = anyMetadata();
+  {
+    Dl_info di;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &di) &&
+        di.dli_fbase) {
+      uintptr_t off = (uintptr_t)s - (uintptr_t)di.dli_fbase;
+      if (off == 0x1ce664aULL) {
+        int fd = decLogFd();
+        if (fd >= 0 && pageMapped(res) && pageMapped((const char *)res - 8)) {
+          const void *vwt = *(const void *const *)((const char *)res - 8);
+          unsigned long long sz = 0;
+          unsigned fl = 0;
+          if (pageMapped(vwt)) {
+            sz = *(const unsigned long long *)((const char *)vwt + 0x40);
+            fl = *(const unsigned char *)((const char *)vwt + 0x50);
+          }
+          char buf[256];
+          int nn = snprintf(buf, sizeof(buf),
+                            "TRES off=%llx src=%s res=%p vwt=%p size=%llu "
+                            "flags=%u kind=%llx\n",
+                            (unsigned long long)off, src, res, vwt, sz, fl,
+                            (unsigned long long)*(const uint64_t *)res);
+          if (nn > 0)
+            (void)write(fd, buf, (size_t)nn);
+        }
+      }
+    }
+  }
+  memoPut(s, res);
+  return res;
 }
 const void *swift_getTypeByMangledNameInContextInMetadataState2(
     size_t state, const char *s, size_t n, const void *ctx,
     const void *const *args) {
+  const void *hit = memoGet(s);
+  if (hit)
+    return hit;
   const void *m =
       swift_getTypeByMangledNameInContextInMetadataState(state, s, n, strip_pac(ctx), args);
   size_t an = n;
   const char *as = typeref_lookup(s, &an);
+  const void *res;
   if (as) {
-    if (metaSane(m))
-      return patchTupleVWT(s, m);
-    return patchTupleVWT(s, lookup_ascii(as, an, strip_pac(ctx), args));
+    res = metaSane(m) ? m : lookup_ascii(as, an, strip_pac(ctx), args);
+  } else {
+    const void *dm = resolve_record_direct(s, n);
+    if (metaLoose(dm))
+      res = dm;
+    else if (metaSane(m))
+      res = m;
+    else if (dm)
+      res = dm;
+    else if (m)
+      res = m;
+    else
+      res = anyMetadata();
   }
-  const void *dm = resolve_record_direct(s, n);
-  if (metaLoose(dm))
-    return patchTupleVWT(s, dm);
-  if (metaSane(m))
-    return patchTupleVWT(s, m);
-  return patchTupleVWT(s, dm ? dm : m);
+  res = patchTupleVWT(s, res);
+  if (!res)
+    res = anyMetadata();
+  memoPut(s, res);
+  return res;
 }
 /* ---- swift_getGenericMetadata interposer ---------------------------------
  * Generic-type metadata accessors in the app call this with typeref-record
@@ -529,6 +786,15 @@ static const void *call_accessor(const void *desc, const void *const *args,
                                  int nargs) {
   if (!desc || !pageMapped(desc))
     return NULL;
+  /* System-image nominal accessors (SwiftUI/Foundation in dyld cache)
+   * crash when called directly (PAC-authenticated entries); the real
+   * runtime resolves those types correctly by name. Bail to fallback. */
+  {
+    Dl_info di;
+    if (dladdr(desc, &di) && di.dli_fname &&
+        !strncmp(di.dli_fname, "/System/", 8))
+      return NULL;
+  }
   uint32_t flags = *(const uint32_t *)desc;
   uint32_t kind = flags & 0x1F;
   if (kind != 16 && kind != 17 && kind != 18)
