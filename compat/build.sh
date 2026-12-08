@@ -26,7 +26,7 @@ SWIFTC="$(xcrun --sdk iphoneos --find swiftc 2>/dev/null || command -v swiftc ||
 if [ -n "$SWIFTC" ]; then
   "$SWIFTC" \
     -target arm64-apple-ios16.0 \
-    -isysroot "$SDK" \
+    -sdk "$SDK" \
     -emit-library \
     -module-name Observation \
     -Xlinker -install_name \
