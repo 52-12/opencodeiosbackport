@@ -629,6 +629,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
          * to expected values than zeros — typerec18-era behavior). */
         (void)0;
         uint64_t f = uc->uc_mcontext->__ss.__fp;
+        uint64_t pf = 0; /* previous (walker) frame — saved-slot source */
         int tries = 0;
         while (f && tries++ < 48 && pageMapped((void *)f) &&
                pageMapped((void *)(f + 8))) {
@@ -639,11 +640,20 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             uc->uc_mcontext->__ss.__pc = r;
             uc->uc_mcontext->__ss.__sp = f + 16;
             uc->uc_mcontext->__ss.__x[0] = 0;
+            /* touchlog161 (research-walk-rescue §4.3.2): restore the
+             * landing function's x19/x20 from the walker frame's saved
+             * slots ([pf-8]=x19, [pf-0x10]=x20), never from the landing
+             * frame's own slots (those hold ITS caller's values). */
+            if (pf && pageMapped((void *)(pf - 0x10))) {
+              uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(pf - 8);
+              uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)(pf - 0x10);
+            }
             decInHandler = 0;
             return;
           }
           if (!next || next <= f)
             break;
+          pf = f;
           f = next;
         }
       }
@@ -688,12 +698,119 @@ notWalker:
           }
         }
       }
-      uc->uc_mcontext->__ss.__pc += 4;
+      uc->uc_mcontext->__ss.__pc = hStrip(pc) + 4; /* stripped (161) */
       decInHandler = 0;
       return;
     }
     if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL) {
       uint64_t spc = hStrip(pc);
+      /* Walk rescue (touchlog161, research-walk-rescue.md): pop a
+       * 0x20-template callee frame instead of lr-resuming into it. The
+       * old lrMapped resume kept callee sp/x19-x28; the epilogue then
+       * reloaded the PAC-signed saved lr and ret-fetched it -> +4 sled
+       * (walk deaths at dist 0x104). Tier S rewinds to the witness-thunk
+       * frame and runs its plain-lr epilogue; Tier G pops one template
+       * frame generically (sp=fp+0x10, x19/x20 from saved slots). */
+      {
+        static volatile sig_atomic_t witLogLeft = 32;
+        uint64_t slrW = hStrip(lr);
+        const struct imgRange *appW = imgLookup(slrW);
+        uint64_t spW = uc->uc_mcontext->__ss.__sp;
+        uint64_t fpW = uc->uc_mcontext->__ss.__fp;
+        const struct imgRange *pcImgW = imgLookup(spc);
+        if (appW && strstr(appW->name, "OpenCode.app/OpenCode") && fpW &&
+            pcImgW && !strstr(pcImgW->name, "OpenCode.app/OpenCode")) {
+          uint64_t lrOffW = slrW - appW->base;
+          if (fpW == spW + 0x10 && pageMapped((void *)(fpW + 8)) &&
+              hStrip(*(const uint64_t *)(fpW + 8)) == slrW &&
+              (lrOffW == 0x188425cULL || lrOffW == 0x1884290ULL ||
+               lrOffW == 0x1884220ULL || lrOffW == 0x16ba4ULL)) {
+            uint64_t prevW = *(const uint64_t *)fpW;
+            if (prevW > fpW && pageMapped((void *)prevW) &&
+                pageMapped((void *)(prevW + 8)) &&
+                pageMapped((void *)(prevW - 0x10)) &&
+                imgLookup(hStrip(*(const uint64_t *)(prevW + 8))) == appW) {
+              if (witLogLeft > 0) {
+                witLogLeft--;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[160];
+                  int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=S1 lrOff=%llx\n",
+                                    (unsigned long long)lrOffW);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              }
+              uc->uc_mcontext->__ss.__sp = prevW - 0x10;
+              uc->uc_mcontext->__ss.__fp = prevW;
+              uc->uc_mcontext->__ss.__pc = appW->base + lrOffW;
+              uc->uc_mcontext->__ss.__lr = appW->base + lrOffW;
+              decInHandler = 0;
+              return;
+            }
+          }
+          if (fpW == spW + 0x10 && pageMapped((void *)(fpW + 8)) &&
+              hStrip(*(const uint64_t *)(fpW + 8)) == slrW) {
+            uint64_t prevW = *(const uint64_t *)fpW;
+            if (prevW > fpW && pageMapped((void *)prevW) &&
+                pageMapped((void *)(prevW + 8)) &&
+                pageMapped((void *)(spW + 8))) {
+              if (witLogLeft > 0) {
+                witLogLeft--;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[160];
+                  int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=G lrOff=%llx\n",
+                                    (unsigned long long)lrOffW);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              }
+              uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(spW + 8);
+              uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)spW;
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              uc->uc_mcontext->__ss.__sp = fpW + 0x10;
+              uc->uc_mcontext->__ss.__fp = prevW;
+              uc->uc_mcontext->__ss.__pc = slrW;
+              uc->uc_mcontext->__ss.__lr = slrW;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
+        if (appW && strstr(appW->name, "OpenCode.app/OpenCode") &&
+            spW == fpW - 0x10) {
+          static const uint64_t witLoad[][2] = {
+              {0x188424cULL, 0x188425cULL}, {0x1884250ULL, 0x188425cULL},
+              {0x1884284ULL, 0x1884290ULL}, {0x1884288ULL, 0x1884290ULL},
+              {0x1884214ULL, 0x1884220ULL}, {0x1884218ULL, 0x1884220ULL},
+              {0x16b8cULL, 0x16ba4ULL},     {0x16b94ULL, 0x16ba4ULL},
+              {0x16b98ULL, 0x16ba4ULL}};
+          uint64_t pcOffW = spc - appW->base;
+          for (size_t wi = 0; wi < sizeof(witLoad) / sizeof(witLoad[0]);
+               wi++) {
+            if (pcOffW == witLoad[wi][0] &&
+                pageMapped((void *)(spW + 0x18))) {
+              if (witLogLeft > 0) {
+                witLogLeft--;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[160];
+                  int _n = snprintf(_b, sizeof(_b),
+                                    "WITRESCUE tier=S2 pcOff=%llx\n",
+                                    (unsigned long long)pcOffW);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              }
+              uc->uc_mcontext->__ss.__pc = appW->base + witLoad[wi][1];
+              uc->uc_mcontext->__ss.__lr = slrW;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
+      }
       /* EE8 tail (sub_101A08EE8 @0x101a09398..0xa8): swaps the box value
        * field at [X19 + [isa+0xA0]]; canonical-meta isa makes the offset
        * garbage. HeapLocalVariable value offset is 0x20 — retry with it. */
@@ -803,7 +920,9 @@ notWalker:
            * registers and rendered; zero-fabrication poisons
            * loop-carried values and NULL-checks downstream. */
           (void)0;
-          uc->uc_mcontext->__ss.__pc = pc + 4;
+          /* touchlog161: stripped pc — raw PAC pc+4 sleds forever
+           * (research-walk-rescue §4.3.1). */
+          uc->uc_mcontext->__ss.__pc = spc + 4;
           decInHandler = 0;
           return;
         }
