@@ -372,7 +372,14 @@ _\NAME:
     mov x1, x0
     mov x0, #\IDNUM
     bl _compat_logInitBefore
-    ldr x0, [sp, #0]
+    bl _compat_initSkipReal
+    cbz w0, 9f
+    mov x0, xzr
+    mov x1, xzr
+    ldr x30, [sp, #40]
+    add sp, sp, #112
+    ret
+9:  ldr x0, [sp, #0]
     ldr x1, [sp, #8]
     ldr x2, [sp, #16]
     ldr x3, [sp, #24]

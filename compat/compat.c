@@ -120,6 +120,9 @@ static int imgNameContains(uintptr_t addr, const char *sub) {
   const struct imgRange *r = imgLookup(addr);
   return r && r->name && strstr(r->name, sub) != NULL;
 }
+static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
+                                     uintptr_t numFields, void *fieldTypes,
+                                     void *fieldOffsets);
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (decGuardDepth > 0 && decJmpPtr) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
@@ -1929,6 +1932,8 @@ static const char *initNames[] = {"?",    "class", "struct",
 static volatile sig_atomic_t initLogLeft = 3000;
 void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
                           uintptr_t a2, void *a3, void *a4) {
+  if (compat_tryManualClassInit(id, self, a1, a2, a3, a4))
+    return;
   if (initLogLeft <= 0)
     return;
   initLogLeft--;
@@ -2568,6 +2573,73 @@ struct completeCacheEntry {
 };
 static struct completeCacheEntry completeCache[64];
 static volatile int completeCacheNext;
+/* Manual class layout (ppc performBasicLayout) replacing the faulting
+ * 5.7 swift_initClassMetadata2 for OUR completion canons (root classes
+ * only: superclass slot must be NULL). TLS flag consumed by INIT_TRAMP. */
+static __thread int initSkipFlag;
+int compat_initSkipReal(void) {
+  int v = initSkipFlag;
+  initSkipFlag = 0;
+  return v;
+}
+static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
+                                     uintptr_t numFields, void *fieldTypes,
+                                     void *fieldOffsets) {
+  (void)flags;
+  if (id != 1 || !self || !fieldTypes || !fieldOffsets || numFields > 1024)
+    return 0;
+  int ours = 0;
+  for (int i = 0; i < 64; i++) {
+    if (completeCache[i].canon == self) {
+      ours = 1;
+      break;
+    }
+  }
+  if (!ours)
+    return 0;
+  unsigned char *canon = (unsigned char *)self;
+  if (!pageMapped(canon + 64))
+    return 0;
+  if (*(void **)(canon + 8) != NULL)
+    return 0; /* non-root superclass: bail to real init */
+  const void *const *fts = (const void *const *)fieldTypes;
+  uint64_t *foffs = (uint64_t *)fieldOffsets;
+  if (!pageMapped(fts) || !pageMapped(foffs))
+    return 0;
+  uint64_t offset = 16; /* root class: isa + refcount word */
+  uint64_t maxAlign = 8;
+  for (uintptr_t i = 0; i < numFields; i++) {
+    const void *tl = fts[i];
+    if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x14))
+      return 0;
+    uint64_t sz = *(const uint64_t *)tl;
+    uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
+    uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
+    if (sz > 0x100000 || align > 4096 || (align & (align - 1)) != 0)
+      return 0;
+    offset = (offset + align - 1) & ~(align - 1);
+    foffs[i] = offset;
+    offset += sz;
+    if (align > maxAlign)
+      maxAlign = align;
+  }
+  offset = (offset + maxAlign - 1) & ~(maxAlign - 1);
+  *(uint32_t *)(canon + 44) = 16;
+  *(uint32_t *)(canon + 48) = (uint32_t)offset;
+  *(uint16_t *)(canon + 52) = (uint16_t)(maxAlign - 1);
+  int fd = decLogFd();
+  if (fd >= 0) {
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf),
+                     "MANUALINIT self=%p fields=%lu size=%llu align=%llu\n",
+                     self, (unsigned long)numFields,
+                     (unsigned long long)offset, (unsigned long long)maxAlign);
+    if (n > 0)
+      (void)write(fd, buf, (size_t)n);
+  }
+  initSkipFlag = 1;
+  return 1;
+}
 static void callCompleter(void *fn, void *canon, void *ctx, const void *pat) {
   register void *r0 asm("x9") = canon;
   register void *r1 asm("x10") = ctx;
