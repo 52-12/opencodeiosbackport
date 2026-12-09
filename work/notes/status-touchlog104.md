@@ -419,6 +419,30 @@ Device currently: touchlog104 installed.
   winctx=0. Subagent tracing lookup_ascii canonical failure
   root (research-canonical-fail.md).
 
+## touchlog170-171 (signature fixes + FP-2/FP-3 tokens)
+- Signature audit (research-signature-audit.md): #1
+  swift_getOpaqueTypeMetadata2 pair-return truncation FIXED
+  (OpaqueResp pair both eras); #2 GlobalActor diffKind drop
+  FIXED (6-arg forward). Everything else matches.
+- withValue(isolation:) forwarder + Tu{128} shipped (170)
+  per research-pairing-networking-gaps §1.3 design.
+- FP-2/FP-3 (171): ContentUnavailableView convenience inits
+  (Text? decl fix + silgen forged generic-D init), TextRenderer
+  token protocol + _TextRendererViewModifier (VMa/VMn/Mc) +
+  silgen Tq forwarders for extension-mangled requirements,
+  glassEffectUnion decl constraint fix. ALL 14 target symbols
+  nm-verified exact in built overlay; SWIFTUI_SYMS rebound.
+- Launches throttled to ONE per build (user direction; app
+  auto-relaunches multiply processes). 171 death unchanged:
+  libswiftCore+0x3f22e0 lr=app+0x19a783c (registration/init
+  garbage flow, upstream of FP points). winctx=0.
+- Research delivered: first-frame map (FP-1 delegateClass
+  watch, FP-2/FP-3 above), HID audit (7/8 ladder rungs OK on
+  16.1; ingestHIDEvent absent — SimRun name), networking gaps
+  (withValue #1 blocker now shimmed; makeStream throwing
+  shim design ready), backport patterns (TaskModifier2 via
+  Swift6 runner build; LazyState tick-box recipe).
+
 ## touchlog169 (decoder Sg fix + generalized clonepatch)
 - research-canonical-fail.md: canonical fails because 5.7
   builder propagates app accessors' Abstract PATTERN ptrs
