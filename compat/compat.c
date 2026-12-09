@@ -186,11 +186,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
          * substitute cached Any metadata and retry the load so the
          * conversion proceeds with a valid VWT instead of unwinding
          * into a garbage AnyHashable for the caller. */
-        if (sig == SIGSEGV && cachedAnyMeta) {
+        if (sig == SIGSEGV) {
+          if (!cachedAnyMeta)
+            cachedAnyMeta = anyMetadata();
           uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
           if (woff0 == 0x29364ULL) {
             uint64_t mx = uc->uc_mcontext->__ss.__x[9];
-            if (!mx || !pageMapped((const void *)(mx - 8))) {
+            if (cachedAnyMeta && (!mx || !pageMapped((const void *)(mx - 8)))) {
               uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
               uc->uc_mcontext->__ss.__x[20] = (uint64_t)cachedAnyMeta;
               decInHandler = 0;
@@ -198,7 +200,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           } else if (woff0 == 0x29440ULL) {
             uint64_t mx = uc->uc_mcontext->__ss.__x[9];
-            if (!mx || !pageMapped((const void *)(mx - 8))) {
+            if (cachedAnyMeta && (!mx || !pageMapped((const void *)(mx - 8)))) {
               uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
               uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
               decInHandler = 0;
