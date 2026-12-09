@@ -248,3 +248,13 @@ Device currently: touchlog104 installed.
 - Next candidates: (a) break 159C4 registration retry loop at app
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
+
+## touchlog135 (CompletionFunction completion attempt)
+- Implemented ppc-path completion in genericMeta (allocate per
+  pattern bounds, headers, args, call completer swiftcc, side-cache).
+  Result: COMPLETE never fires; completer/decoder accessors fault
+  repeatedly at same pc (GUARDLJ sig=11 xN, guarded) -> fallback.
+  300-line launch, dies/spins. Likely completer calls 6.2-only
+  runtime entry points (layout-string allocators/CVW) absent in 5.7.
+  Needs completer call-site auditing (which symbols it references)
+  before retrying; hybrid PR remains the working narrow path.
