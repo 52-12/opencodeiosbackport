@@ -142,14 +142,26 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     lastPc = pc;
     lastLr = lr;
-    /* FP-unwind for KP walker traps inside libswiftCore: return from
-     * the whole walker to its external caller (x0=0) instead of
-     * recursing on every trap (brk skip recurses; pc=lr loops). */
-    if (sig == SIGTRAP) {
+    /* FP-unwind for KP walker traps/faults inside libswiftCore: return
+     * from the whole walker to its external caller (x0=0) instead of
+     * recursing on every trap (brk skip recurses; pc=lr loops). Outer
+     * walker (+0x179xxx): x19 = result buffer — zero first word first
+     * so caller reads nil instead of stack garbage. */
+    if (sig == SIGTRAP || sig == SIGSEGV) {
       Dl_info dpc;
       uint64_t spc0 = pc & 0x0000ffffffffffffULL;
       if (dladdr((void *)spc0, &dpc) && dpc.dli_fname &&
           strstr(dpc.dli_fname, "libswiftCore")) {
+        uint64_t woff = spc0 - (uint64_t)dpc.dli_fbase;
+        int inWalker = (woff >= 0x179000ULL && woff < 0x17A000ULL) ||
+                       (woff >= 0x37000ULL && woff < 0x39000ULL);
+        if (sig == SIGSEGV && !inWalker)
+          goto notWalker;
+        if (woff >= 0x179000ULL && woff < 0x17A000ULL) {
+          uint64_t outp = uc->uc_mcontext->__ss.__x[19];
+          if (outp && pageMapped((const void *)outp))
+            *(uint64_t *)outp = 0;
+        }
         uint64_t f = uc->uc_mcontext->__ss.__fp;
         int tries = 0;
         while (f && tries++ < 48 && pageMapped((void *)f) &&
@@ -171,6 +183,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+notWalker:
     if (sig == SIGTRAP) {
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
@@ -1515,7 +1528,7 @@ const void *swift_getTypeByMangledNameInContext2(
   const void *res;
   const char *src = "?";
   if (as) {
-    if (metaSane(m)) {
+    if (metaUsable(m)) {
       res = m;
       src = "real";
     } else {
@@ -1523,26 +1536,28 @@ const void *swift_getTypeByMangledNameInContext2(
       src = "table";
     }
   } else {
-    /* Table miss: prefer decoder metadata (6.2 pattern buffers are what
-     * 6.2-compiled app code reads layout fields from; Any/canonical
-     * substitution breaks +0x30-size/+0x50-pair readers — touchlog21
-     * regression). Never return NULL (slot identity). */
-    const void *dm = resolve_record_direct(s, n);
-    if (metaLoose(dm)) {
-      res = dm;
-      src = "decoder";
-    } else if (metaSane(m)) {
+    /* Canonical-first (unified source): usable real-builder metas win;
+     * decoder (pattern/hybrid) only for records real can't resolve
+     * (anonymous contexts). Prevents EE8 arg metas being patterns. */
+    const void *dm = NULL;
+    if (metaUsable(m)) {
       res = m;
       src = "real2";
-    } else if (dm) {
-      res = dm;
-      src = "decoder2";
-    } else if (m) {
-      res = m;
-      src = "real3";
     } else {
-      res = anyMetadata();
-      src = "any";
+      dm = resolve_record_direct(s, n);
+      if (metaLoose(dm)) {
+        res = dm;
+        src = "decoder";
+      } else if (m) {
+        res = m;
+        src = "real3";
+      } else if (dm) {
+        res = dm;
+        src = "decoder2";
+      } else {
+        res = anyMetadata();
+        src = "any";
+      }
     }
   }
   res = patchTupleVWT(s, res);
@@ -1590,17 +1605,17 @@ const void *swift_getTypeByMangledNameInContextInMetadataState2(
   const char *as = typeref_lookup(s, &an);
   const void *res;
   if (as) {
-    res = metaSane(m) ? m : lookup_ascii(as, an, strip_pac(ctx), args);
+    res = metaUsable(m) ? m : lookup_ascii(as, an, strip_pac(ctx), args);
+  } else if (metaUsable(m)) {
+    res = m;
   } else {
     const void *dm = resolve_record_direct(s, n);
     if (metaLoose(dm))
       res = dm;
-    else if (metaSane(m))
+    else if (m)
       res = m;
     else if (dm)
       res = dm;
-    else if (m)
-      res = m;
     else
       res = anyMetadata();
   }
@@ -1761,7 +1776,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decGuardDepth--;
     decJmpPtr = _prev;
   }
-  if (metaSane(r.meta)) {
+  if (metaUsable(r.meta)) {
     /* Descriptor probe (diagnostic): log FOV offset/NumFields for
      * app-image metas to ground EE8 FOV translation constants. */
     if (descIsAppImage(desc)) {
