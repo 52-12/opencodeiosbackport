@@ -1492,28 +1492,35 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
    * metadata; 5.7 canonical layout breaks those readers. Direct
    * accessor results (pattern buffers) carry the 6.2 template layout. */
   if (desc) {
-    size_t an = 0;
-    if (typeref_lookup((const char *)desc, &an)) {
-      size_t rl = typeref_record_len((const char *)desc);
-      if (rl) {
-        sigjmp_buf _jb2;
-        sigjmp_buf *_prev2 = decJmpPtr;
-        decJmpPtr = &_jb2;
-        const void *dm = NULL;
-        if (sigsetjmp(_jb2, 1) == 0) {
-          decGuardDepth++;
-          dm = resolve_record_direct((const char *)desc, rl);
-          decGuardDepth--;
-          decJmpPtr = _prev2;
-        } else {
-          decGuardDepth--;
-          decJmpPtr = _prev2;
-        }
-        if (dm && metaLoose(dm)) {
-          struct MetaResp rr = {dm, 0};
-          return rr;
-        }
+    /* Pattern descriptor may embed the typeref record past a header
+     * word; probe small offsets for a table hit. */
+    static const int probe_off[] = {0, 4, 8, 16, 24, 32};
+    for (size_t pi = 0; pi < sizeof(probe_off) / sizeof(probe_off[0]); pi++) {
+      const char *cand = (const char *)desc + probe_off[pi];
+      size_t an = 0;
+      if (!typeref_lookup(cand, &an))
+        continue;
+      size_t rl = typeref_record_len(cand);
+      if (!rl)
+        continue;
+      sigjmp_buf _jb2;
+      sigjmp_buf *_prev2 = decJmpPtr;
+      decJmpPtr = &_jb2;
+      const void *dm = NULL;
+      if (sigsetjmp(_jb2, 1) == 0) {
+        decGuardDepth++;
+        dm = resolve_record_direct(cand, rl);
+        decGuardDepth--;
+        decJmpPtr = _prev2;
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev2;
       }
+      if (dm && metaLoose(dm)) {
+        struct MetaResp rr = {dm, 0};
+        return rr;
+      }
+      break; /* record found but unresolved: don't probe further */
     }
   }
   /* Guarded: the 5.7 builder faults (SIGSEGV) on some 6.2-supplied
