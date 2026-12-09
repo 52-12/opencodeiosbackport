@@ -319,7 +319,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         goto die; /* same-site loop: give up cleanly instead of spinning */
       }
     } else if (pc == lastPc + 4 && lr == lastLr) {
-      if (++walkCount > 64) {
+      if (++walkCount > 100000) {
         int _fd = decLogFd();
         if (_fd >= 0) {
           char _b[256];
