@@ -619,8 +619,11 @@ die: {
  * thread immediately before siglongjmp; tokens at/below onceGuardDepth
  * belong to live outer callouts and are left alone. */
 static void compat_resetOnceTokens(void) {
-  if (!onceArmed)
-    return; /* only tryWalk guard frames abandon swift_once callouts */
+  /* Floor = onceTokDepth captured at guard entry (set at every
+   * decGuardDepth++ site): only tokens pushed INSIDE the abandoned
+   * guard frame are reset; live outer callouts below the floor are
+   * untouched. (onceArmed gate removed touchlog142: genericMeta/
+   * decoder guards also abandon swift_once gates.) */
   int lo = onceGuardDepth;
   if (lo < 0)
     lo = 0;
@@ -936,6 +939,7 @@ static const void *patchTupleVWT(const char *s, const void *m) {
     sigjmp_buf *_prev = decJmpPtr;
     decJmpPtr = &_jb;
     if (sigsetjmp(_jb, 1) == 0) {
+      onceGuardDepth = onceTokDepth;
       decGuardDepth++;
       *(int32_t *)((char *)m + 28) = 8;
       decGuardDepth--;
@@ -957,6 +961,7 @@ static const void *patchTupleVWT(const char *s, const void *m) {
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     void **vwt = *(void ***)((const char *)m - 8);
     if (vwt) {
@@ -1758,6 +1763,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
   onceArmed = 1;
   int sjv = sigsetjmp(_jb, 1);
   if (sjv == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     ok = compat_kpWalk(out, root, kp);
     decGuardDepth--;
@@ -2160,6 +2166,7 @@ void *compat_retainGuarded(void *p) {
   decJmpPtr = &_jb;
   void *r = p;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     if (compat_objValid(p))
       r = real_retainFn(p);
@@ -2179,6 +2186,7 @@ void compat_releaseGuarded(void *p) {
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     if (compat_releaseValid(p))
       real_releaseFn(p);
@@ -2922,6 +2930,7 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     r = real_checkStateFn(req, meta);
     decGuardDepth--;
@@ -2975,6 +2984,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decJmpPtr = &_jb2;
       const void *dm = NULL;
       if (sigsetjmp(_jb2, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         dm = resolve_record_direct(cand, rl);
         decGuardDepth--;
@@ -3056,6 +3066,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   int gmFaulted = 0;
   int sjvGm = sigsetjmp(_jb, 1);
   if (sjvGm == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     r = real_genericMetaFn(req, args, desc);
     decGuardDepth--;
@@ -3104,6 +3115,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     sigjmp_buf *_prev4 = decJmpPtr;
     decJmpPtr = &_jb4;
     if (sigsetjmp(_jb4, 1) == 0) {
+      onceGuardDepth = onceTokDepth;
       decGuardDepth++;
       r = real_genericMetaFn(1, args, desc);
       decGuardDepth--;
@@ -3129,6 +3141,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decJmpPtr = &_jb6;
       struct MetaResp r2 = {NULL, 1};
       if (sigsetjmp(_jb6, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         r2 = real_genericMetaFn(req, args, desc);
         decGuardDepth--;
@@ -3188,6 +3201,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       sigjmp_buf *_prev8 = decJmpPtr;
       decJmpPtr = &_jb8;
       if (sigsetjmp(_jb8, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         done = compat_completeGeneric(desc, args, r.meta);
         decGuardDepth--;
@@ -3224,6 +3238,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decJmpPtr = &_jb7;
       const void *h = NULL;
       if (sigsetjmp(_jb7, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         h = hybridize(r.meta, 0); /* class Kind = 0 */
         decGuardDepth--;
@@ -3308,6 +3323,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         sigjmp_buf *_prev3 = decJmpPtr;
         decJmpPtr = &_jb3;
         if (sigsetjmp(_jb3, 1) == 0) {
+          onceGuardDepth = onceTokDepth;
           decGuardDepth++;
           dm = resolve_record_direct(cand, rl);
           decGuardDepth--;
@@ -3402,6 +3418,7 @@ static const void *call_accessor(const void *desc, const void *const *args,
     }
     return NULL;
   }
+  onceGuardDepth = onceTokDepth;
   decGuardDepth++;
   r = acc(0, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
   decGuardDepth--;
@@ -3463,6 +3480,7 @@ static const void *guarded_generic_meta(const void *pat,
     decJmpPtr = _prev;
     return NULL;
   }
+  onceGuardDepth = onceTokDepth;
   decGuardDepth++;
   struct MetaResp r = real_genericMetaFn(0, args, pat);
   decGuardDepth--;
@@ -3747,6 +3765,7 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       sigjmp_buf *_prev = decJmpPtr;
       decJmpPtr = &_jb;
       if (sigsetjmp(_jb, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         struct MetaResp r = real_metatypeFn(m);
         decGuardDepth--;
@@ -3891,6 +3910,7 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     /* 6.2 completer request 0x13F (LayoutComplete|NonBlocking) faults
      * inside 5.7 real assoc lookup; map to 0xFF (accepted Abstract/
@@ -3986,6 +4006,7 @@ const void *swift_getAssociatedConformanceWitness(const void *a1,
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_assocConfFn ? real_assocConfFn(a1, a2, a3, a4, a5) : NULL;
     decGuardDepth--;
@@ -4034,6 +4055,7 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
   decJmpPtr = &_jb;
   int faulted = 0;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_witnessTableFn ? real_witnessTableFn(conf, type, args) : NULL;
     decGuardDepth--;
@@ -4182,6 +4204,7 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
+    onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_conformsFn ? real_conformsFn(type, proto) : NULL;
     decGuardDepth--;
@@ -4216,6 +4239,7 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
       sigjmp_buf *_prev5 = decJmpPtr;
       decJmpPtr = &_jb5;
       if (sigsetjmp(_jb5, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         found = confScan(type, proto, &kind);
         if (found && kind == 1 && real_witnessTableFn)
