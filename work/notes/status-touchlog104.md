@@ -68,3 +68,23 @@ Device currently: touchlog104 installed.
   conforming=arg X5, wtable=*(argX6+8). Both NULL upstream.
   FATALFP chain SwiftUI+0x11b4ac -> app thunks (+0x13653c is a
   tail-call thunk, uninformative).
+
+## touchlog106-108 follow-ups
+- GMREQ/GMFAULT in-process logging at genericMeta entry: deterministic
+  sequence ASSOCNULL(req=0xff,a1=a2=NULL) -> GMREQ LoadContext
+  (a0=NULL) -> GMFAULT sig11 (cache-helper +0x3fd694 shape) ->
+  EE8 head fault at +0x1a08fdc ([null-8], FATALFP 0x1a09410 EE8 ->
+  0x1a02630 02500 -> 0x1a15aa4 159C4 -> 0x1a15b80 -> 0x1a14dac ->
+  0x1170c40 -> SwiftUI+0x11b4ac).
+- backtrace_symbols_fd in ASSOCNULL/GMFAULT logs confirms chain:
+  genericMeta <- accessor thunk OpenCode+0x403d8 <- EE8+0x1a08f84
+  <- EE8+0x1a09410 <- 02500+0x1a02630 <- 159C4 <- 14E4C <- +0x1170c40
+  <- system SwiftUI. Nulls enter at SwiftUI<->app dependency
+  boundary: 5.7-runtime conformance resolution for 6.2 app types
+  (DependencyKey etc.) returning null context slots.
+- genericMeta fault retry req=1 -> Incomplete state (touchlog107):
+  no material change (still ~250 lines, winctx=0).
+- Real fix candidate: reimplement 6.2 conformance resolution in
+  swift_getAssociatedTypeWitness/swift_getAssociatedConformance-
+  Witness against 6.2 descriptors (parse TargetProtocolConformance-
+  Descriptor 6.2 layout), instead of passing nulls to real 5.7.
