@@ -4733,8 +4733,20 @@ __attribute__((constructor)) static void init_witnessTable(void) {
 __attribute__((constructor)) static void init_seedSlots162(void) {
   for (int i = 0; i < 8; i++)
     sentinelWT[i] = (uintptr_t)&sentinelWT[0];
-  uintptr_t base0 = (uintptr_t)_dyld_get_image_header(0);
-  uintptr_t slide = base0 - 0x100000000ULL;
+  /* Locate main executable by name: image 0 is NOT reliably the app
+   * (touchlog162 logged slide 0x254c000 vs true 0x1fc000 — seeding
+   * targeted unmapped addresses and silently no-oped). */
+  uintptr_t slide = 0;
+  {
+    uint32_t nimg = _dyld_image_count();
+    for (uint32_t i = 0; i < nimg; i++) {
+      const char *nm = _dyld_get_image_name(i);
+      if (nm && strstr(nm, "OpenCode.app/OpenCode")) {
+        slide = (uintptr_t)_dyld_get_image_header(i) - 0x100000000ULL;
+        break;
+      }
+    }
+  }
   volatile uintptr_t *metaSlot =
       (volatile uintptr_t *)(0x10204D370ULL + slide);
   volatile uintptr_t *wtSlot = (volatile uintptr_t *)(0x10204D378ULL + slide);
@@ -4750,9 +4762,13 @@ __attribute__((constructor)) static void init_seedSlots162(void) {
   }
   int fd = decLogFd();
   if (fd >= 0) {
-    char buf[192];
-    int n = snprintf(buf, sizeof(buf), "SEED162 meta=%d wt=%d slide=%llx\n",
-                     didM, didW, (unsigned long long)slide);
+    char buf[256];
+    uintptr_t mv = pageMapped((const void *)metaSlot) ? *metaSlot : 0xdeadbeef;
+    uintptr_t wv = pageMapped((const void *)wtSlot) ? *wtSlot : 0xdeadbeef;
+    int n = snprintf(buf, sizeof(buf),
+                     "SEED162 meta=%d wt=%d slide=%llx mval=%llx wval=%llx\n",
+                     didM, didW, (unsigned long long)slide,
+                     (unsigned long long)mv, (unsigned long long)wv);
     if (n > 0)
       (void)write(fd, buf, (size_t)n);
   }
