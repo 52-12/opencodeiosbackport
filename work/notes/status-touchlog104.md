@@ -228,3 +228,23 @@ Device currently: touchlog104 installed.
   (860-1091 lines, silent stick after swizzles, no runtimer fired).
 - Next: audit handler logging for re-entry safety (dladdr/snprintf
   in signal context); consider pc-only logging + raw offsets.
+
+## touchlog123-133
+- Handler audit landed: imgRanges table (no dladdr in signal ctx),
+  FP-walk f+8 checks, pre-opened log fd, no lazy anyMetadata().
+- DIELOG instrumentation found two systemic handler bugs, both fixed:
+  pageMapped mincore-residency (cold pages read unmapped -> valid
+  lr-rescues fell through to die) and 39-bit PAC strip for lr/pc.
+- Dest-zero OFF (stale regs): 666/685 vs ~351-370 — better.
+  Walk-guard raise FAILED (100k garbage loop) -> restored 64.
+  FP-unwind x19 zeroing OFF: neutral.
+- Decoder-first policy A/B (133): 671/1017 lines, same spin-then-die
+  (DIELOG samepc). Policy flip is not the lever.
+- Relative witness tables: NONE (823/823 classic; DependencyKey 232
+  classic flags=0). Dyld SDK spoof: ruled out (no-op here).
+- ppc-swift: preferred completion = call pattern CompletionFunction
+  on properly allocated canonical buffer (research-ppc-swift-
+  instantiation.md) — generalize PR hybrid completion if needed.
+- Next candidates: (a) break 159C4 registration retry loop at app
+  level (memoize thunk results), (b) CompletionFunction-based
+  completion for generic types returning pattern copies.
