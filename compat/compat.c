@@ -2800,6 +2800,30 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
     decGuardDepth--;
     decJmpPtr = _prev;
   }
+  if (!v.meta) {
+    /* Diagnostic + do not cache NULL: a transient/incomplete-meta NULL
+     * would otherwise poison this tuple forever. Real-runtime NULLs for
+     * 6.2 conformances are the EE8-chain upstream suspect. */
+    static volatile sig_atomic_t assocNullLeft = 60;
+    if (assocNullLeft > 0) {
+      assocNullLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        uint64_t k1 = (a2 && pageMapped(a2)) ? *(const uint64_t *)a2 : 0xffff;
+        uint64_t k2 = (a1 && pageMapped(a1)) ? *(const uint64_t *)a1 : 0xffff;
+        char buf[384];
+        int n = snprintf(buf, sizeof(buf),
+                         "ASSOCNULL req=%#llx a1=%p(k=%llx) a2=%p(k=%llx) "
+                         "a3=%p a4=%p state=%lu\n",
+                         (unsigned long long)req, a1, (unsigned long long)k2,
+                         a2, (unsigned long long)k1, a3, a4,
+                         (unsigned long)v.state);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+    return v;
+  }
   pthread_mutex_lock(&assocCacheLock);
   for (int probe = 0; probe < 1024; probe++) {
     struct assocCacheEntry *e = &assocCache[(slot + probe) & 1023];
@@ -2811,6 +2835,53 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
     }
   }
   pthread_mutex_unlock(&assocCacheLock);
+  return v;
+}
+/* Guarded swift_getAssociatedConformanceWitness passthrough (028AC uses
+ * it; unguarded faults there kill launch). Logs NULL results. */
+typedef const void *(*assocConfFn)(const void *, const void *, const void *,
+                                   const void *, const void *);
+static assocConfFn real_assocConfFn;
+__attribute__((constructor)) static void init_assocConf(void) {
+  real_assocConfFn =
+      (assocConfFn)dlsym(RTLD_NEXT, "swift_getAssociatedConformanceWitness");
+  if (!real_assocConfFn)
+    real_assocConfFn = (assocConfFn)dlsym(
+        RTLD_NEXT, "_swift_getAssociatedConformanceWitness");
+}
+const void *swift_getAssociatedConformanceWitness(const void *a1,
+                                                  const void *a2,
+                                                  const void *a3,
+                                                  const void *a4,
+                                                  const void *a5) {
+  const void *v = NULL;
+  sigjmp_buf _jb;
+  sigjmp_buf *_prev = decJmpPtr;
+  decJmpPtr = &_jb;
+  if (sigsetjmp(_jb, 1) == 0) {
+    decGuardDepth++;
+    v = real_assocConfFn ? real_assocConfFn(a1, a2, a3, a4, a5) : NULL;
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  } else {
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  }
+  if (!v) {
+    static volatile sig_atomic_t confNullLeft = 60;
+    if (confNullLeft > 0) {
+      confNullLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[320];
+        int n = snprintf(buf, sizeof(buf),
+                         "ASCONFNULL a1=%p a2=%p a3=%p a4=%p\n", a1, a2, a3,
+                         a4);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+  }
   return v;
 }
 
