@@ -2233,44 +2233,33 @@ const void *swift_getTypeByMangledNameInContext2(
   const void *hit = memoGet(s);
   if (hit)
     return hit;
-  /* Real runtime first: it handles most symref kinds correctly. Only fall
-   * back to the offline table when the result is null or garbage. */
-  const void *m = swift_getTypeByMangledNameInContext(s, n, strip_pac(ctx), args);
-  size_t an = n;
-  const char *as = typeref_lookup(s, &an);
+  /* Decoder-first (touchlog20 policy A/B, touchlog133): 6.2 app code
+   * reads pattern-layout fields (+0x30/+0x50) from returned metas;
+   * canonical substitution breaks EE8-family readers. Decoder results
+   * are hybridized for runtime consumers. Real/table only on miss. */
+  const void *dm = resolve_record_direct(s, n);
   const void *res;
   const char *src = "?";
-  if (as) {
-    if (metaUsable(m)) {
-      res = m;
-      src = "real";
-    } else {
+  if (metaLoose(dm)) {
+    res = dm;
+    src = "decoder";
+  } else {
+    const void *m =
+        swift_getTypeByMangledNameInContext(s, n, strip_pac(ctx), args);
+    size_t an = n;
+    const char *as = typeref_lookup(s, &an);
+    if (as && !metaUsable(m)) {
       res = lookup_ascii(as, an, strip_pac(ctx), args);
       src = "table";
-    }
-  } else {
-    /* Canonical-first (unified source): usable real-builder metas win;
-     * decoder (pattern/hybrid) only for records real can't resolve
-     * (anonymous contexts). Prevents EE8 arg metas being patterns. */
-    const void *dm = NULL;
-    if (metaUsable(m)) {
+    } else if (m) {
       res = m;
-      src = "real2";
+      src = "real";
+    } else if (dm) {
+      res = dm;
+      src = "decoder2";
     } else {
-      dm = resolve_record_direct(s, n);
-      if (metaLoose(dm)) {
-        res = dm;
-        src = "decoder";
-      } else if (m) {
-        res = m;
-        src = "real3";
-      } else if (dm) {
-        res = dm;
-        src = "decoder2";
-      } else {
-        res = anyMetadata();
-        src = "any";
-      }
+      res = anyMetadata();
+      src = "any";
     }
   }
   res = patchTupleVWT(s, res);
@@ -2316,25 +2305,25 @@ const void *swift_getTypeByMangledNameInContextInMetadataState2(
   const void *hit = memoGet(s);
   if (hit)
     return hit;
-  const void *m =
-      swift_getTypeByMangledNameInContextInMetadataState(state, s, n, strip_pac(ctx), args);
-  size_t an = n;
-  const char *as = typeref_lookup(s, &an);
+  /* Decoder-first (touchlog133 A/B, mirrors InContext2). */
+  const void *dm = resolve_record_direct(s, n);
   const void *res;
-  if (as) {
-    res = metaUsable(m) ? m : lookup_ascii(as, an, strip_pac(ctx), args);
-  } else if (metaUsable(m)) {
-    res = m;
+  if (metaLoose(dm)) {
+    res = dm;
   } else {
-    const void *dm = resolve_record_direct(s, n);
-    if (metaLoose(dm))
-      res = dm;
-    else if (m)
+    const void *m =
+        swift_getTypeByMangledNameInContextInMetadataState(state, s, n, strip_pac(ctx), args);
+    size_t an = n;
+    const char *as = typeref_lookup(s, &an);
+    if (as && !metaUsable(m)) {
+      res = lookup_ascii(as, an, strip_pac(ctx), args);
+    } else if (m) {
       res = m;
-    else if (dm)
+    } else if (dm) {
       res = dm;
-    else
+    } else {
       res = anyMetadata();
+    }
   }
   res = patchTupleVWT(s, res);
   if (!res)
@@ -2519,10 +2508,10 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
   struct MetaResp r = {NULL, 1};
-  /* Decoder-pattern-first DISABLED (touchlog80): EE8 FOV/arg offsets
-   * coincide canonical-vs-6.2 for class metas (FOVOffset=13 both);
-   * pattern buffers poison accessor caches (garbage [-8] VWT). */
-  if (0 && desc) {
+  /* Decoder-pattern-first RE-ENABLED (touchlog133 A/B vs canonical-first):
+   * EE8-family 6.2-offset readers need pattern-layout metas; decoder
+   * results are hybridized for runtime consumers. */
+  if (desc) {
     /* Pattern descriptor may embed the typeref record past a header
      * word; probe small offsets for a table hit. */
     static const int probe_off[] = {0, 4, 8, 16, 24, 32};
