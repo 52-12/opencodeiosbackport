@@ -727,15 +727,19 @@ notWalker:
         if (appW && strstr(appW->name, "OpenCode.app/OpenCode") && pcImgW &&
             strstr(pcImgW->name, "libswift_Concurrency") &&
             uc->uc_mcontext->__ss.__x[2] == 0 && cachedAnyMeta &&
-            pageMapped((const void *)((uintptr_t)cachedAnyMeta - 8)) &&
-            (slrW - appW->base) == 0x194087cULL &&
-            (spc - pcImgW->base) == 0x1f914ULL) {
+            pageMapped((const void *)((uintptr_t)cachedAnyMeta - 8))) {
+          /* touchlog166: generalized per spec §4.2 — get-site VWT
+           * loads re-fault with x2=0 from the same pattern generic
+           * slot; supply Any meta each time (pair budget bounds). */
           if (witLogLeft > 0) {
             witLogLeft--;
             int _fd = decLogFd();
             if (_fd >= 0) {
-              char _b[160];
-              int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=RETRY pcOff=1f914\n");
+              char _b[192];
+              int _n = snprintf(_b, sizeof(_b),
+                                "WITRESCUE tier=RETRY pcOff=%llx lrOff=%llx\n",
+                                (unsigned long long)(spc - pcImgW->base),
+                                (unsigned long long)(slrW - appW->base));
               if (_n > 0)
                 (void)write(_fd, _b, (size_t)_n);
             }
