@@ -2844,6 +2844,12 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         memcpy(buf + 8, (const char *)res - 8, 0x108); /* [meta-8..+0x100] */
         unsigned char *cm = buf + 16;
         *(void **)(cm + 0x50) = (void *)anyMetadata();
+        /* touchlog168 (research-getsite-fault fix 1): init computes
+         * dest = self + [meta+0x58]; clone had +0x58=0 (vs working
+         * 0x10) so the Any-witness copy zeroed [self+0] isa. Also
+         * stamp instance-size word +0x30 = 48 (allocObject size). */
+        *(void **)(cm + 0x58) = (void *)(uintptr_t)0x10;
+        *(uint64_t *)(cm + 0x30) = 48;
         res = cm;
         src162 = "clonepatch";
       }
