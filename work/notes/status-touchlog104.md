@@ -249,6 +249,18 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog135-136
+- CompletionFunction completion implemented (ppc path) but pattern
+  layout was wrong: packed 4-byte compact pointers (Inst@+0, Comp@+4,
+  Flags@+8, Destroy@+0xC, IVar@+0x10, ClassFlags@+0x14, partials@+0x20
+  class/+0x10 value) — verified empirically from PR pattern bytes +
+  completer sub_101A03F30 entry shape. Fixed offsets (touchlog136).
+- Completer still faults inside runtime services (GUARDLJ sig=11
+  same-pc loop in libswiftCore checkMetadataState region) -> guarded
+  fallback to hybrid/Any. COMPLETE never fires. 707 lines, winctx=0.
+  Completer likely needs 6.2 runtime services (checkMetadataState
+  semantics/layout-string) that 5.7 lacks; hybrid PR remains best.
+
 ## touchlog135 (CompletionFunction completion attempt)
 - Implemented ppc-path completion in genericMeta (allocate per
   pattern bounds, headers, args, call completer swiftcc, side-cache).
