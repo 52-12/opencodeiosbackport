@@ -396,6 +396,25 @@ Device currently: touchlog104 installed.
   (Concurrency+0x1f914) + pc=6 provenance
   (research-tasklocal-fault.md).
 
+## touchlog165-167 (TaskLocal init retry + clone-patch)
+- research-tasklocal-fault.md: init fault = pattern meta
+  (record 0x1CF5164 TaskLocal<FailureObserver?>) generic-arg
+  slot reads 0 at 5.7 baked offset; pc=6 = ret with x30=6
+  downstream of G0 x0=0 singleton poison. KP walker innocent.
+- 165: narrow RETRY (Any VWT at fault pc) + G0 x0=x20 + V1TRES
+  TaskLocal discriminator. V1TRES: 1cf5164 src=any (all paths
+  fail), 1cf6c54 src=decoder usable=0. Word diff: faulting
+  meta w50=0 vs working w50=mapped ptr -> generic slot +0x50.
+- 166: generalized RETRY gate (Concurrency+x2=0): init fixed,
+  get-site re-faults (different shape, gate misses).
+- 167: clone-patch in v1 for 0x1CF5164 (Any clone, +0x50:=Any,
+  memoized nsC). VERIFIED src=clonepatch, RETRY no longer
+  needed for init. Death moves to get-site: Concurrency+
+  0x1fea4 fault=0x50 (x19=0, x20=tagged int, self=clone obj)
+  after KPWALK ok=0 -> wild pc=6. 2/2 launches ~635 lines.
+- Subagent tracing +0x1fea4 insn + canonical-meta failure
+  (research-getsite-fault.md).
+
 ## touchlog157-158 (abort forensics)
 - SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
   attributed to libswiftSymbolsCompat by imgLookup is WRONG
