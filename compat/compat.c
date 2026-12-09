@@ -3780,7 +3780,11 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) == 0) {
     decGuardDepth++;
-    v = real_assocWitnessFn(req, a1, a2, a3, a4);
+    /* 6.2 completer request 0x13F (LayoutComplete|NonBlocking) faults
+     * inside 5.7 real assoc lookup; map to 0xFF (accepted Abstract/
+     * Complete request form used by EE8 calls). Cache key stays req. */
+    uintptr_t realReq = (req == 0x13F) ? 0xFF : req;
+    v = real_assocWitnessFn(realReq, a1, a2, a3, a4);
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
@@ -3814,6 +3818,26 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
       }
     }
     return v;
+  }
+  if (req == 0x13F) {
+    static volatile sig_atomic_t a13rLeft = 20;
+    if (a13rLeft > 0) {
+      a13rLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        uint64_t kw = (v.meta && pageMapped(v.meta))
+                          ? *(const uint64_t *)v.meta
+                          : 0xffff;
+        char buf[320];
+        int n = snprintf(buf, sizeof(buf),
+                         "ASSOC13F-RET meta=%p kind=%llx state=%lu "
+                         "usable=%d\n",
+                         v.meta, (unsigned long long)kw,
+                         (unsigned long)v.state, metaUsable(v.meta));
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
   }
   pthread_mutex_lock(&assocCacheLock);
   for (int probe = 0; probe < 1024; probe++) {
