@@ -2440,12 +2440,28 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         if (r2.meta) {
           int fd6 = decLogFd();
           if (fd6 >= 0) {
-            char buf6[256];
+            uint64_t w0 = 0xffff;
+            const void *vwt6 = NULL;
+            uint32_t fl6 = 0xffffffffu;
+            unsigned long long sz6 = 0xffffffffffffffffULL;
+            if (pageMapped(r2.meta)) {
+              w0 = *(const uint64_t *)r2.meta;
+              if (pageMapped((const char *)r2.meta - 8)) {
+                vwt6 = *(void *const *)((const char *)r2.meta - 8);
+                if (vwt6 && pageMapped((const char *)vwt6 + 0x54)) {
+                  fl6 = *(const uint32_t *)((const char *)vwt6 + 0x50);
+                  sz6 = *(const unsigned long long *)((const char *)vwt6 +
+                                                      0x40);
+                }
+              }
+            }
+            char buf6[448];
             int n6 = snprintf(buf6, sizeof(buf6),
                               "PRRETRY attempt=%d meta=%p state=%lu "
-                              "usable=%d\n",
+                              "usable=%d w0=%llx vwt=%p flags=%x sz=%llx\n",
                               attempt, r2.meta, (unsigned long)r2.state,
-                              metaUsable(r2.meta));
+                              metaUsable(r2.meta), (unsigned long long)w0,
+                              vwt6, fl6, sz6);
             if (n6 > 0)
               (void)write(fd6, buf6, (size_t)n6);
           }
