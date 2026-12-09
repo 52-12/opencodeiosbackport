@@ -2294,6 +2294,31 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       break; /* record found but unresolved: don't probe further */
     }
   }
+  /* PRARG probe: for PersistentReference genericMeta calls, log the
+   * generic arg's own kind/usable state (pattern arg blocks completion). */
+  if (desc && descIsAppImage(desc)) {
+    char nm[64];
+    gmDescName(desc, nm, sizeof(nm));
+    if (strstr(nm, "PersistentReference")) {
+      static volatile sig_atomic_t prArgLeft = 40;
+      if (prArgLeft > 0) {
+        prArgLeft--;
+        int fd = decLogFd();
+        if (fd >= 0) {
+          const void *a0 = (args && pageMapped(args)) ? args[0] : NULL;
+          uint64_t ak = (a0 && pageMapped(a0)) ? *(const uint64_t *)a0 : 0xffff;
+          char buf[320];
+          int n = snprintf(buf, sizeof(buf),
+                           "PRARG name=%s req=%#llx a0=%p akind=%llx "
+                           "ausable=%d\n",
+                           nm, (unsigned long long)req, a0,
+                           (unsigned long long)ak, a0 ? metaUsable(a0) : 0);
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+      }
+    }
+  }
   /* Suspicious-request probe: generic args[0] null/unmapped (or no
    * args array) for app-image descriptors — the libswiftCore
    * +0x3fd694 cache-helper fault shape. Bounded. */
@@ -2435,7 +2460,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   size_t an = 0;
   const char *as = desc ? typeref_lookup((const char *)desc, &an) : NULL;
   if (as) {
-    r.meta = lookup_ascii(as, an, NULL, NULL);
+    r.meta = lookup_ascii(as, an, NULL, args);
     r.state = 0; /* Complete */
     logPRMeta(desc, r.meta, "table");
     return r;
