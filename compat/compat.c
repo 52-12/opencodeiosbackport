@@ -364,6 +364,20 @@ notWalker:
         if (dladdr((void *)spc, &dpc) && dpc.dli_fbase &&
             dpc.dli_fname && strstr(dpc.dli_fname, "OpenCode.app/OpenCode")) {
           uint64_t off = spc - (uint64_t)dpc.dli_fbase;
+          /* EE8-family VWT dispatch at +0x1a00ca0 `ldur x8,[x2,#-8]`:
+           * x2=[meta+0x50] is null (pattern-buffer isa). Substitute Any
+           * meta and retry: [Any-8] VWT + slot+0x20 call proceeds. */
+          if (off == 0x1a00ca0ULL) {
+            uint64_t x2v = uc->uc_mcontext->__ss.__x[2];
+            if (!cachedAnyMeta)
+              cachedAnyMeta = anyMetadata();
+            if (cachedAnyMeta &&
+                (!x2v || !pageMapped((const void *)(x2v - 8)))) {
+              uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
+              decInHandler = 0;
+              return;
+            }
+          }
           /* sub_101A02500 box reads with null box (upstream zero-rescue
            * fallout): 0x1a02780 LDR X20,[X27,#0x10] and 0x1a02784
            * LDR X8,[X20,#0x10] — the CBZ target +0x1a027ac zeroes the
