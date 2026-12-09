@@ -875,6 +875,226 @@ int compat_kpTrapShape(const void *kp) {
     return 1;
   return 0;
 }
+/* Own keypath walker (subset): Stored inline/out-of-line/unresolved,
+ * Computed no-args (idRes=0 getter call), Optional chain on nil word.
+ * Returns 1 on success (out written), 0 to fall back to real walker.
+ * Object layout (5.7 KeyPath.swift): HeapObject{isa,refCount} +
+ * kvcWord@16 + BH@24 + skew@28 + components@32; root/value types at
+ * isa+0x80/+0x88 (KeyPath<Root,Value> generic args). */
+static uint64_t kpStrip(const void *p) {
+  return (uint64_t)p & 0x0000ffffffffffffULL;
+}
+static const void *kpMetaVWT(const void *meta) {
+  if (!meta || !pageMapped(meta) || !pageMapped((const char *)meta - 8))
+    return NULL;
+  const void *vwt = *(const void *const *)((const char *)meta - 8);
+  if (!vwt || !pageMapped(vwt) || !pageMapped((const char *)vwt + 0x58))
+    return NULL;
+  return (const void *)kpStrip(vwt);
+}
+static int kpMetaSize(const void *meta, size_t *outSize) {
+  const void *vwt = kpMetaVWT(meta);
+  if (!vwt)
+    return 0;
+  uint64_t sz = *(const uint64_t *)((const char *)vwt + 0x40);
+  if (sz > 0x10000)
+    return 0;
+  *outSize = (size_t)sz;
+  return 1;
+}
+static void kpCallGetter(void *getter, void *result, void *base,
+                         void *argBuf, size_t argSize) {
+  register void *rOut asm("x9") = result;
+  register void *rBase asm("x10") = base;
+  register void *rArg asm("x11") = argBuf;
+  register size_t rSize asm("x12") = argSize;
+  register void *rFn asm("x13") = getter;
+  asm volatile("mov x8, %[out]\n"
+               "mov x0, %[base]\n"
+               "mov x1, %[arg]\n"
+               "mov x2, %[sz]\n"
+               "blr %[fn]\n"
+               :
+               : [out] "r"(rOut), [base] "r"(rBase), [arg] "r"(rArg),
+                 [sz] "r"(rSize), [fn] "r"(rFn)
+               : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+                 "x8", "x14", "x15", "x16", "x17");
+}
+int compat_kpWalk(void *out, void *root, const void *kp) {
+  if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 0x20))
+    return 0;
+  const unsigned char *k = (const unsigned char *)kp;
+  uint32_t bh = *(const uint32_t *)(k + 24);
+  size_t compSize = bh & 0xFFFFFFu;
+  if (compSize < 4 || compSize > 0x10000u)
+    return 0;
+  const void *isa = (const void *)kpStrip(*(void *const *)kp);
+  if (!isa || !pageMapped((const char *)isa + 0x90))
+    return 0;
+  const void *curMeta = (const void *)kpStrip(*(void *const *)((const char *)isa + 0x80));
+  const void *valueMeta = (const void *)kpStrip(*(void *const *)((const char *)isa + 0x88));
+  if (!kpMetaVWT(curMeta) || !kpMetaVWT(valueMeta))
+    return 0;
+  const unsigned char *pos = k + 32;
+  const unsigned char *end = pos + compSize;
+  const void *cur = root;
+  void *temp = NULL;
+  int result = 0;
+  while (pos < end) {
+    if (!pageMapped(pos + 4))
+      goto done;
+    uint32_t hdr = *(const uint32_t *)pos;
+    uint32_t tag = (hdr >> 24) & 0x7Fu;
+    uint32_t payload = hdr & 0xFFFFFFu;
+    const unsigned char *body = pos + 4;
+    size_t bodySize = 0;
+    int isLast = 0;
+    const void *nextMeta = NULL;
+    if (tag == 1 || tag == 3) { /* Struct/Class stored */
+      uint32_t offv = payload & 0x7FFFFFu;
+      size_t fieldOff;
+      if (offv == 0x7FFFFFu) { /* out-of-line */
+        if (!pageMapped(body + 4))
+          goto done;
+        fieldOff = *(const uint32_t *)body;
+        bodySize = 4;
+      } else if (offv == 0x7FFFFEu) { /* unresolved FOV */
+        if (!pageMapped(body + 4))
+          goto done;
+        uint32_t ooo = *(const uint32_t *)body;
+        bodySize = 4;
+        uint64_t kind = *(const uint64_t *)curMeta;
+        if (kind == 0x200ULL) { /* struct: u32 entries */
+          if (!pageMapped((const char *)curMeta + ooo + 4))
+            goto done;
+          fieldOff = *(const uint32_t *)((const char *)curMeta + ooo);
+        } else { /* class: pointer entries */
+          if (!pageMapped((const char *)curMeta + ooo + 8))
+            goto done;
+          fieldOff = (size_t)*(const uint64_t *)((const char *)curMeta + ooo);
+        }
+      } else if (offv == 0x7FFFFDu) { /* unresolved indirect */
+        if (!pageMapped(body + 4))
+          goto done;
+        int32_t rel = *(const int32_t *)body;
+        bodySize = 4;
+        const void *slot = (const void *)(body + rel);
+        if (!pageMapped(slot))
+          goto done;
+        const void *varp = (const void *)kpStrip(*(void *const *)slot);
+        if (!varp || !pageMapped(varp))
+          goto done;
+        fieldOff = *(const uint32_t *)varp;
+      } else {
+        fieldOff = offv;
+      }
+      if (fieldOff > 0x100000)
+        goto done;
+      cur = (const void *)((const char *)cur + fieldOff);
+      if (!pageMapped(cur))
+        goto done;
+    } else if (tag == 2) { /* Computed */
+      uint32_t idRes = payload & 0xFu;
+      int hasArgs = (payload >> 19) & 1u;
+      int settable = (payload >> 22) & 1u;
+      if (hasArgs || idRes != 0)
+        goto done;
+      bodySize = 20 + (settable ? 8 : 0); /* skew4+id8+getter8(+setter8) */
+      if (!pageMapped(body + bodySize))
+        goto done;
+      void *getter = (void *)kpStrip(*(void *const *)(body + 12));
+      if (!getter || !pageMapped(getter))
+        goto done;
+      /* next meta (intermediate or value) for temp sizing */
+      {
+        const unsigned char *after = body + bodySize;
+        if (after < end - 8) {
+          nextMeta = (const void *)kpStrip(*(void *const *)after);
+        } else {
+          nextMeta = valueMeta;
+        }
+      }
+      size_t tsize = 0;
+      if (!kpMetaSize(nextMeta, &tsize))
+        goto done;
+      void *nt = malloc(tsize ? tsize : 8);
+      if (!nt)
+        goto done;
+      kpCallGetter(getter, nt, (void *)cur, NULL, 0);
+      if (temp)
+        free(temp);
+      temp = nt;
+      cur = nt;
+    } else if (tag == 4) { /* Optional */
+      if (payload != 0)
+        goto done; /* wrap/force: bail */
+      bodySize = 0;
+      uint64_t kind = *(const uint64_t *)curMeta;
+      if (kind == 0x202ULL)
+        goto done; /* Optional<struct> representation: bail */
+      if (!pageMapped(cur))
+        goto done;
+      if (*(void *const *)cur == NULL) {
+        size_t vsz = 0;
+        if (!kpMetaSize(valueMeta, &vsz))
+          goto done;
+        uint64_t curKind = *(const uint64_t *)curMeta;
+        (void)curKind;
+        if (vsz)
+          memset(out, 0, vsz);
+        result = 1;
+        goto done;
+      }
+    } else {
+      goto done; /* External or unknown: bail to real walker */
+    }
+    pos += 4 + bodySize;
+    if (pos >= end) {
+      isLast = 1;
+    } else {
+      if (!pageMapped(pos + 8))
+        goto done;
+      nextMeta = (const void *)kpStrip(*(void *const *)pos);
+      if (!kpMetaVWT(nextMeta))
+        goto done;
+      pos += 8;
+    }
+    curMeta = isLast ? valueMeta : nextMeta;
+    if (!curMeta)
+      goto done;
+  }
+  {
+    size_t vsz = 0;
+    if (!kpMetaSize(valueMeta, &vsz))
+      goto done;
+    if (vsz && !pageMapped((const char *)cur + vsz - 1))
+      goto done;
+    if (vsz)
+      memcpy(out, cur, vsz);
+    result = 1;
+  }
+done:
+  if (temp)
+    free(temp);
+  return result;
+}
+/* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
+int compat_tryWalk(void *out, void *root, const void *kp) {
+  sigjmp_buf _jb;
+  sigjmp_buf *_prev = decJmpPtr;
+  decJmpPtr = &_jb;
+  int ok = 0;
+  if (sigsetjmp(_jb, 1) == 0) {
+    decGuardDepth++;
+    ok = compat_kpWalk(out, root, kp);
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  } else {
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  }
+  return ok;
+}
 void compat_fakeKeyPathOut(void *out) {
   if (out && pageMapped(out))
     *(uint64_t *)out = 0;
