@@ -133,9 +133,16 @@ static void imgRangesInit(void) {
     imgRanges[j + 1] = tmp;
   }
   for (int i = 0; i < cnt; i++) {
+    /* touchlog173: end from mach segment span when known (was:
+     * next-image base — ranges partition the whole address space, so
+     * gap pcs misattribute to the image below with inflated offs,
+     * poisoning FATALIMG/handler gates). */
     uintptr_t next = (i + 1 < cnt) ? imgRanges[i + 1].base
                                    : imgRanges[i].base + 0x4000000;
-    imgRanges[i].end = next;
+    uintptr_t segEnd = imgRanges[i].segSize
+                           ? imgRanges[i].base + imgRanges[i].segSize
+                           : next;
+    imgRanges[i].end = segEnd < next ? segEnd : next;
   }
   imgRangesN = cnt;
 }
@@ -712,7 +719,8 @@ notWalker:
           uint64_t offC = spcC - coreC->base;
           uint64_t slrC = hStrip(lr);
           if ((offC == 0x3e0f58ULL || offC == 0x3e0ff8ULL) &&
-              slrC == coreC->base + 0x3ecea0ULL) {
+              (slrC == coreC->base + 0x3ecea0ULL ||
+               slrC == coreC->base + 0x11ea0ULL)) {
             if (brkCoreLeft > 0) {
               brkCoreLeft--;
               int _fd = decLogFd();
