@@ -376,6 +376,26 @@ Device currently: touchlog104 installed.
   (research-dealloc-chain.md): candidates = fix/disable
   dealloc-skip rescue vs upstream object-creation fix.
 
+## touchlog164 (KP zero + Tier G0)
+- research-dealloc-chain.md: root = KP -2 zeroes only out[0];
+  cleanup bridge-releases stale stack word -> dealloc dispatch
+  fault (skip rescue itself frame-safe, KEEP). Death = third
+  fault (unguarded TaskLocal getter recurrence, fp==sp) ->
+  lrMapped corrupts fp/lr with predicate ptr -> DATA sled.
+  Brief's app+0xa39cf4 was WRONG (real site 0x135cf0
+  _swift_bridgeObjectRelease in sub_100135A40 OpenCodeApp init).
+- Implemented: kpZeroOut full-buffer zero on KP -2 (both
+  branches, size via kpMetaSize(valueMeta)); Tier G0 fp==sp
+  pop after Tier G. VERIFIED: G0 fires at lrOff=0x194087c
+  (exact spec site) 3/3 launches, walk sled gone, segments
+  ~635 lines. New death: DIELOG wild pc=0x6 lr=0x6 right
+  after G0 (caller continuation at 0x194087c stores x0=0
+  singleton at 0x102157020 and rets; wild branch is in ITS
+  caller). winctx=0 runtimer=0 still.
+- Subagent tracing TaskLocal getter fault root
+  (Concurrency+0x1f914) + pc=6 provenance
+  (research-tasklocal-fault.md).
+
 ## touchlog157-158 (abort forensics)
 - SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
   attributed to libswiftSymbolsCompat by imgLookup is WRONG
