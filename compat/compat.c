@@ -1366,19 +1366,30 @@ static bool metaBad(const void *m) {
  * (continuation box self-load garbage at launch). Direct-mapped. */
 static const char *memoKeys[8192];
 static const void *memoVals[8192];
-static const void *memoGet(const char *s) {
+static const char *memoKeysC[8192]; /* canonical namespace (v1) */
+static const void *memoValsC[8192];
+static const void *memoGet2(const char *s, int ns) {
   s = (const char *)((uintptr_t)s & 0x0000ffffffffffffULL); /* PAC may differ per call site */
   uintptr_t h = ((uintptr_t)s >> 4) & 8191;
+  if (ns)
+    return memoKeysC[h] == s ? memoValsC[h] : NULL;
   return memoKeys[h] == s ? memoVals[h] : NULL;
 }
-static void memoPut(const char *s, const void *m) {
+static void memoPut2(const char *s, const void *m, int ns) {
   if (!m)
     return;
   s = (const char *)((uintptr_t)s & 0x0000ffffffffffffULL);
   uintptr_t h = ((uintptr_t)s >> 4) & 8191;
-  memoKeys[h] = s;
-  memoVals[h] = m;
+  if (ns) {
+    memoKeysC[h] = s;
+    memoValsC[h] = m;
+  } else {
+    memoKeys[h] = s;
+    memoVals[h] = m;
+  }
 }
+static const void *memoGet(const char *s) { return memoGet2(s, 0); }
+static void memoPut(const char *s, const void *m) { memoPut2(s, m, 0); }
 
 /* Validity gate for retain/release register thunks (rr.S): the app
  * sometimes retains bogus PAC-signed pointers extracted from corrupted
@@ -2678,17 +2689,24 @@ const void *compat_resolveTyperefHook(const char *s, size_t n) {
 const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                                                 const void *ctx,
                                                 const void *const *args) {
-  const void *hit = memoGet(s);
+  /* touchlog162: canonical namespace memo (ns=1) split from decoder
+   * family (research-walk-rescue §5.2); Any-fallback reject (§5.3). */
+  const void *hit = memoGet2(s, 1);
   if (hit)
     return hit;
   const void *res = NULL;
+  const char *src162 = "any";
+  const char *as162 = NULL;
   {
     size_t an = n;
     const char *as = typeref_lookup(s, &an);
+    as162 = as;
     if (as) {
       const void *cm = lookup_ascii(as, an, strip_pac(ctx), args);
-      if (cm && metaUsable(cm))
+      if (cm && cm != anyMetadata() && metaUsable(cm)) {
         res = cm;
+        src162 = "canon";
+      }
     }
   }
   if (!res) {
@@ -2706,20 +2724,44 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
       decGuardDepth--;
       decJmpPtr = _prev;
     }
-    if (m)
+    /* touchlog162 §5.3: with a table entry, accept real only if
+     * usable (pattern buffers from real v1 are the original poison). */
+    if (m && (!as162 || metaUsable(m))) {
       res = m;
+      src162 = "real";
+    }
   }
   if (!res) {
     const void *dm = resolve_record_direct(s, n);
-    if (dm)
+    if (dm) {
       res = dm;
+      src162 = "decoder";
+    }
   }
   if (!res)
     res = anyMetadata();
   res = patchTupleVWT(s, res);
   if (!res)
     res = anyMetadata();
-  memoPut(s, res);
+  /* V1TRES discriminator for the DictionaryStorage records (§5.5). */
+  if (as162 && strcmp(as162, "s18_DictionaryStorageCys11AnyHashableVypG") == 0) {
+    static volatile sig_atomic_t v1tresLeft = 16;
+    if (v1tresLeft > 0) {
+      v1tresLeft--;
+      int fd = decLogFd();
+      if (fd >= 0 && pageMapped(res)) {
+        char buf[256];
+        int nn = snprintf(buf, sizeof(buf),
+                          "V1TRES src=%s res=%p kind=%llx usable=%d\n", src162,
+                          res,
+                          (unsigned long long)*(const uint64_t *)res,
+                          metaUsable(res) ? 1 : 0);
+        if (nn > 0)
+          (void)write(fd, buf, (size_t)nn);
+      }
+    }
+  }
+  memoPut2(s, res, 1);
   return res;
 }
 const void *swift_getTypeByMangledNameInContext2(
@@ -4680,6 +4722,40 @@ __attribute__((constructor)) static void init_witnessTable(void) {
   if (!real_witnessTableFn)
     real_witnessTableFn =
         (witnessTableFn)dlsym(RTLD_NEXT, "_swift_getWitnessTable");
+}
+/* touchlog162: seed the 1170A4C-chain memoizer slots (research-
+ * 159c4-loop.md §3): meta slot 0x10204D370 (16AD4, stored tagged |1)
+ * and wtable slot 0x10204D378 (19748). Pre-seeding makes the chain's
+ * first call take the fast path with stable values instead of
+ * fault->abandon->retry. Only if currently zero (never overwrite a
+ * legitimately computed entry — constructors run before app code,
+ * so these are zero-init DATA). */
+__attribute__((constructor)) static void init_seedSlots162(void) {
+  for (int i = 0; i < 8; i++)
+    sentinelWT[i] = (uintptr_t)&sentinelWT[0];
+  uintptr_t base0 = (uintptr_t)_dyld_get_image_header(0);
+  uintptr_t slide = base0 - 0x100000000ULL;
+  volatile uintptr_t *metaSlot =
+      (volatile uintptr_t *)(0x10204D370ULL + slide);
+  volatile uintptr_t *wtSlot = (volatile uintptr_t *)(0x10204D378ULL + slide);
+  const void *am = anyMetadata();
+  int didM = 0, didW = 0;
+  if (pageMapped((const void *)metaSlot) && *metaSlot == 0 && am) {
+    *metaSlot = (uintptr_t)am | 1ULL;
+    didM = 1;
+  }
+  if (pageMapped((const void *)wtSlot) && *wtSlot == 0) {
+    *wtSlot = (uintptr_t)&sentinelWT[0];
+    didW = 1;
+  }
+  int fd = decLogFd();
+  if (fd >= 0) {
+    char buf[192];
+    int n = snprintf(buf, sizeof(buf), "SEED162 meta=%d wt=%d slide=%llx\n",
+                     didM, didW, (unsigned long long)slide);
+    if (n > 0)
+      (void)write(fd, buf, (size_t)n);
+  }
 }
 const void *swift_getWitnessTable(const void *conf, const void *type,
                                   const void *const *args) {
