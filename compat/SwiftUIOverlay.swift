@@ -619,7 +619,7 @@ extension View {
     }
 
     public func glassEffectUnion<ID>(id: ID?, namespace: Namespace.ID) -> some View
-        where ID: Hashable, ID: Sendable
+        where ID: Hashable
     {
         modifier(_SwiftUIOverlayNoOpModifier())
     }
@@ -810,9 +810,10 @@ extension ContentUnavailableView
 }
 
 extension ContentUnavailableView
-    where Label == SwiftUI.Label<Text, Image>, Description == Text, Actions == EmptyView
+    where Label == SwiftUI.Label<Text, Image>, Description == Text?, Actions == EmptyView
 {
-    public init(_ title: LocalizedStringKey, systemImage name: String, description: Text) {
+    // touchlog171 (FP-2): app mangling requires Description == Optional<Text>
+    public init(_ title: LocalizedStringKey, systemImage name: String, description: Text?) {
         _label = SwiftUI.Label(title, systemImage: name)
         _description = description
         _actions = EmptyView()
@@ -830,6 +831,72 @@ extension ContentUnavailableView
         _label = SwiftUI.Label(title, systemImage: name)
         _description = description
         _actions = EmptyView()
+    }
+}
+
+// touchlog171 (FP-2/FP-3 nm-alignment): the app imports requirement
+// thunks whose manglings encode Text.Proxy/Text.Layout as primary-
+// nested types; ours (extension-declared) mangle with an extension
+// infix. Nothing on 16.1 dispatches these requirements — provide the
+// exact app-side symbols as never-called silgen forwarders so binding
+// + conformance completion succeed.
+// touchlog171 (FP-2): generic-D convenience init forges the app's
+// exact mangling (constraint-encoding differs from our decl); body
+// forwards to the built generic init above (identical ABI).
+@_silgen_name("_$s7SwiftUI22ContentUnavailableViewVA2A5LabelVyAA4TextVAA5ImageVGRszAGSgRs_AA05EmptyE0VRs0_rlE_06systemH011descriptionACyAjkMGqd___SSAKtcSyRd__lufC")
+public func _cuvGenericInitForged<D: View>(
+    _ title: LocalizedStringKey,
+    systemImage name: String,
+    description: D
+) -> ContentUnavailableView<SwiftUI.Label<Text, Image>, D, EmptyView> {
+    return ContentUnavailableView(title, systemImage: name, description: description)
+}
+
+@_silgen_name("_$s7SwiftUI12TextRendererP12sizeThatFits8proposal4textSo6CGSizeVAA16ProposedViewSizeV_AA0C5ProxyVtFTq")
+public func _forgedTextRendererSizeThatFitsTq() {}
+
+@_silgen_name("_$s7SwiftUI12TextRendererP4draw6layout2inyAA0C0V6LayoutV_AA15GraphicsContextVztFTq")
+public func _forgedTextRendererDrawTq() {}
+
+// MARK: - TextRenderer (iOS 18+, FP-3)
+//
+// Requirement manglings (app imports, missing.json):
+//   $s7SwiftUI12TextRendererMp
+//   $s7SwiftUI12TextRendererP12sizeThatFits8proposal4textSo6CGSizeVAA16ProposedViewSizeV_AA0C5ProxyVtFTq
+//   $s7SwiftUI12TextRendererP14displayPaddingAA10EdgeInsetsVvgTq
+//   $s7SwiftUI12TextRendererP4draw6layout2inyAA0C0V6LayoutV_AA15GraphicsContextVztFTq
+//   $s7SwiftUI12TextRendererPAA10AnimatableTb
+//   $s7SwiftUI25_TextRendererViewModifierVMa / VMn / Mc
+// Token declarations: 16.1 never dispatches draw/sizeThatFits; the
+// protocol descriptor + modifier meta only need to exist with exact
+// requirement shapes so conformance completion doesn't deref null.
+
+public protocol TextRenderer: Animatable {
+    func sizeThatFits(proposal: ProposedViewSize, text: Text.Proxy) -> CGSize
+    var displayPadding: EdgeInsets { get }
+    func draw(layout: Text.Layout, in context: inout GraphicsContext)
+}
+
+extension Text {
+    public struct Proxy {}
+    public struct Layout {}
+}
+
+public struct _TextRendererViewModifier<Renderer: TextRenderer>: ViewModifier {
+    public var renderer: Renderer
+
+    public init(renderer: Renderer) {
+        self.renderer = renderer
+    }
+
+    public func body(content: Content) -> some View {
+        content
+    }
+}
+
+extension View {
+    public func textRenderer(_ renderer: some TextRenderer) -> some View {
+        modifier(_TextRendererViewModifier(renderer: renderer))
     }
 }
 
