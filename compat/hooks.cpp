@@ -15,6 +15,10 @@
 #include <type_traits>
 
 extern "C" int compat_logHookLine(const char *s, size_t n);
+extern "C" const void *compat_resolveTyperefHook(const char *s, size_t n);
+
+// Short alias for static-bind import name (payload slack is 8 bytes).
+asm(".globl _1\n.set _1, _swift57hook_getTypeByMangledName\n");
 
 namespace swift {
 struct Metadata;
@@ -168,7 +172,8 @@ using OriginalGetTypeByMangledName =
 
 extern "C" {
 
-// Phase 0: log + forward. Phase 2 will resolve via compat decoder here.
+// Phase 2: resolve main-executable records via compat decoder core
+// (unifies metadata source for AG-internal callers); forward the rest.
 __attribute__((__swiftcall__)) swift::TypeLookupErrorOrInfo
 swift57hook_getTypeByMangledName(
     swift::MetadataRequest request, swift::StringRef57 typeName,
@@ -176,6 +181,28 @@ swift57hook_getTypeByMangledName(
     swift::SubstGenericParameterFn substGenericParam,
     swift::SubstDependentWitnessTableFn substWitnessTable,
     swift::OriginalGetTypeByMangledName originalImpl) {
+  static thread_local int hkDepth = 0;
+  if (hkDepth == 0 && typeName.Data && typeName.Length > 0 &&
+      typeName.Length <= 65536) {
+    hkDepth++;
+    const swift::Metadata *meta =
+        reinterpret_cast<const swift::Metadata *>(
+            compat_resolveTyperefHook(typeName.Data, typeName.Length));
+    hkDepth--;
+    if (meta) {
+      static volatile int hitLeft = 40;
+      if (hitLeft > 0) {
+        hitLeft--;
+        char hbuf[64];
+        int pos = 0;
+        const char *tag = "HKGT2 hit\n";
+        while (*tag)
+          hbuf[pos++] = *tag++;
+        compat_logHookLine(hbuf, (size_t)pos);
+      }
+      return swift::TypeLookupErrorOrInfo::success(meta);
+    }
+  }
   static volatile int left = 40;
   if (left > 0) {
     left--;

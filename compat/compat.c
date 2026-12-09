@@ -143,6 +143,16 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     lastPc = pc;
     lastLr = lr;
     if (sig == SIGTRAP) {
+      uint64_t slr = lr & 0x0000ffffffffffffULL;
+      if (slr != (pc & 0x0000ffffffffffffULL) && slr >= 0x100000000ULL &&
+          pageMapped((const void *)slr)) {
+        /* Walker traps recurse when skipped (brk -> return addr re-traps
+         * deeper). Unwind one frame instead: resume at caller, x0=0. */
+        uc->uc_mcontext->__ss.__pc = slr;
+        uc->uc_mcontext->__ss.__x[0] = 0;
+        decInHandler = 0;
+        return;
+      }
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
       return;
@@ -1030,6 +1040,44 @@ int compat_objValid(const void *p) {
   objValidPages[objValidNext & 31] = page;
   objValidNext++;
   return 1;
+}
+
+/* Hook-side resolver for __swift57_hooks getTypeByMangledName: returns
+ * decoder/table metadata for main-executable records (AG InContext2
+ * calls), NULL to forward to the original implementation. Memoized by
+ * record pointer (shared with PLT interposers). Called from hooks.cpp
+ * under a thread-local depth guard (lookup_ascii -> v1 -> hook). */
+const void *compat_resolveTyperefHook(const char *s, size_t n) {
+  if (!s || !pageMapped(s))
+    return NULL;
+  Dl_info di;
+  if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &di) == 0 ||
+      !di.dli_fbase || !di.dli_fname)
+    return NULL;
+  if (!strstr(di.dli_fname, "OpenCode.app/OpenCode") ||
+      strstr(di.dli_fname, ".dylib"))
+    return NULL;
+  const void *hit = memoGet(s);
+  if (hit)
+    return hit;
+  size_t an = n;
+  const char *as = typeref_lookup(s, &an);
+  const void *res = NULL;
+  if (as) {
+    /* Table-hit records: by-name lookup with NULL context can return
+     * wrong-context metadata (poisoned early-init launches). Forward
+     * to the original implementation instead. */
+    return NULL;
+  } else {
+    const void *dm = resolve_record_direct(s, n);
+    if (dm && metaLoose(dm))
+      res = dm;
+  }
+  if (res) {
+    res = patchTupleVWT(s, res);
+    memoPut(s, res);
+  }
+  return res;
 }
 
 const void *swift_getTypeByMangledNameInContext2(
