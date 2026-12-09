@@ -313,6 +313,12 @@ BIN_PATCHES = [
     # returns stable entry x0 and preserves callee-saved regs for all
     # 4 callers. A/B against touchlog151 (spin/walk deaths).
     (0x101A02500, bytes.fromhex("c0035fd6")),
+    # Patch B (touchlog153, research-159c4-loop.md): `cbz x25` at
+    # 0x1A15AB4 -> nop. With A active, 159C4's cbz arm (accessor
+    # 048E0/getWitnessTable/0FD78) aborts inside libswiftCore; forcing
+    # fallthrough returns the stable entry triple (x19,x22,x23) after
+    # cleanup bl 15CB4. A/B touchlog152 (SIGABRT at 1170c40 chain).
+    (0x101A15AB4, bytes.fromhex("1f2003d5")),
 ]
 
 def patch_macho(path, force_weak, overlays):
