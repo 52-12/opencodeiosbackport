@@ -142,6 +142,35 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     lastPc = pc;
     lastLr = lr;
+    /* FP-unwind for KP walker traps inside libswiftCore: return from
+     * the whole walker to its external caller (x0=0) instead of
+     * recursing on every trap (brk skip recurses; pc=lr loops). */
+    if (sig == SIGTRAP) {
+      Dl_info dpc;
+      uint64_t spc0 = pc & 0x0000ffffffffffffULL;
+      if (dladdr((void *)spc0, &dpc) && dpc.dli_fname &&
+          strstr(dpc.dli_fname, "libswiftCore")) {
+        uint64_t f = uc->uc_mcontext->__ss.__fp;
+        int tries = 0;
+        while (f && tries++ < 48 && pageMapped((void *)f) &&
+               pageMapped((void *)(f + 8))) {
+          uint64_t next = *(const uint64_t *)f;
+          uint64_t r = *(const uint64_t *)(f + 8) & 0x0000ffffffffffffULL;
+          Dl_info dri;
+          if (r && dladdr((void *)r, &dri) && dri.dli_fname &&
+              !strstr(dri.dli_fname, "libswiftCore")) {
+            uc->uc_mcontext->__ss.__pc = r;
+            uc->uc_mcontext->__ss.__sp = f + 16;
+            uc->uc_mcontext->__ss.__x[0] = 0;
+            decInHandler = 0;
+            return;
+          }
+          if (!next || next <= f)
+            break;
+          f = next;
+        }
+      }
+    }
     if (sig == SIGTRAP) {
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
