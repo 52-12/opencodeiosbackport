@@ -555,23 +555,12 @@ notWalker:
         uint64_t dist = spc > slr ? spc - slr : slr - spc;
         if (havePc && haveLr && ipc == ilr && dist < 0x200000ULL) {
           /* Intra-function fault (e.g. Foundation URL.appending+160,
-           * lr=appending+132): pc=lr loops forever; skip insn. If the
-           * faulting insn is a load, zero its destination register so
-           * downstream NULL checks take sane paths instead of chasing
-           * stale garbage (EE8 associated-type helper tail). */
-          {
-            const uint32_t *ip = (const uint32_t *)(uintptr_t)spc;
-            uint32_t insn = *ip;
-            int isLoad = ((insn & 0x3F000000u) == 0x39000000u &&
-                          (insn & 0x00400000u)) ||
-                         ((insn & 0xFFE00C00u) == 0x38400000u) ||
-                         ((insn & 0x3FE00C00u) == 0x38400000u);
-            if (isLoad) {
-              unsigned rt = insn & 0x1Fu;
-              if (rt < 29)
-                uc->uc_mcontext->__ss.__x[rt] = 0;
-            }
-          }
+           * lr=appending+132): pc=lr loops forever; skip insn.
+           * A/B (touchlog130, research-typerec18-diff #1): dest-zeroing
+           * DISABLED — typerec18-era handler skipped with STALE
+           * registers and rendered; zero-fabrication poisons
+           * loop-carried values and NULL-checks downstream. */
+          (void)0;
           uc->uc_mcontext->__ss.__pc = pc + 4;
           decInHandler = 0;
           return;
