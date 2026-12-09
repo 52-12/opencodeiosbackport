@@ -67,9 +67,46 @@ struct imgRange {
   uintptr_t base;
   uintptr_t end;
   const char *name;
+  uint32_t origIndex; /* dyld index before base-sort (for IMGMAP dump) */
+  uintptr_t segSize;  /* mach-header segment span; log-only, end stays
+                         the next-base lookup bound */
 };
 static struct imgRange imgRanges[160];
 static int imgRangesN;
+/* Segment span of an image from its mach header (vmaddr-relative, so
+ * slide/shared-cache independent): max(vmaddr+vmsize) - min(vmaddr)
+ * over non-__PAGEZERO LC_SEGMENT_64s. 0 if unparsable. Log-only. */
+static uintptr_t imgSegSize(const void *hdr) {
+  const struct mach_header_64 *mh = (const struct mach_header_64 *)hdr;
+  if (!mh || mh->magic != MH_MAGIC_64)
+    return 0;
+  uintptr_t lo = 0, hi = 0;
+  int haveLo = 0;
+  const char *p = (const char *)(mh + 1);
+  const char *end = p + mh->sizeofcmds;
+  for (uint32_t c = 0; c < mh->ncmds; c++) {
+    if (p + 8 > end)
+      break;
+    const struct load_command *lc = (const struct load_command *)p;
+    if (lc->cmdsize < 8 || p + lc->cmdsize > end)
+      break;
+    if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(struct segment_command_64)) {
+      const struct segment_command_64 *seg = (const struct segment_command_64 *)p;
+      if (seg->vmsize && strncmp(seg->segname, "__PAGEZERO", 16) != 0) {
+        uintptr_t s = (uintptr_t)seg->vmaddr;
+        uintptr_t e = s + (uintptr_t)seg->vmsize;
+        if (!haveLo || s < lo) {
+          lo = s;
+          haveLo = 1;
+        }
+        if (e > hi)
+          hi = e;
+      }
+    }
+    p += lc->cmdsize;
+  }
+  return (haveLo && hi > lo && hi - lo < 0x40000000ULL) ? hi - lo : 0;
+}
 static void imgRangesInit(void) {
   uint32_t n = _dyld_image_count();
   int cnt = 0;
@@ -81,6 +118,8 @@ static void imgRangesInit(void) {
     imgRanges[cnt].base = (uintptr_t)h;
     imgRanges[cnt].end = 0;
     imgRanges[cnt].name = nm;
+    imgRanges[cnt].origIndex = i;
+    imgRanges[cnt].segSize = imgSegSize(h);
     cnt++;
   }
   /* sort by base ascending (insertion sort, tiny n) */
@@ -99,6 +138,33 @@ static void imgRangesInit(void) {
     imgRanges[i].end = next;
   }
   imgRangesN = cnt;
+}
+/* Module-map dump (touchlog159): one IMGMAP line per image captured by
+ * imgRangesInit, so raw pc/lr/sp addresses in FATAL/SAMP/GDB logs can be
+ * resolved to image+offset offline without per-launch slide hunting.
+ * Format: IMGMAP <dyld_index> <base_hex> <size_hex> <name>
+ * Size is the mach-header segment span when parsable, else the
+ * next-image base delta (end-base). Bounded by the 160-entry table. */
+static void imgMapDump(void) {
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  int n = imgRangesN;
+  if (n > 200)
+    n = 200;
+  for (int i = 0; i < n; i++) {
+    uintptr_t sz = imgRanges[i].segSize
+                       ? imgRanges[i].segSize
+                       : imgRanges[i].end - imgRanges[i].base;
+    char buf[512];
+    int nn = snprintf(buf, sizeof(buf), "IMGMAP %u 0x%llx 0x%llx %s\n",
+                      imgRanges[i].origIndex,
+                      (unsigned long long)imgRanges[i].base,
+                      (unsigned long long)sz,
+                      imgRanges[i].name ? imgRanges[i].name : "?");
+    if (nn > 0)
+      (void)write(fd, buf, (size_t)nn);
+  }
 }
 /* Handler address strip: PAC/sign bits can sit in bits 39-47 on these
  * frames (lr=0xc91b050103b007dc -> real 0x103b007dc), so a plain 48-bit
@@ -883,6 +949,8 @@ __attribute__((constructor)) static void init_decGuard(void) {
   cachedAnyMeta = anyMetadata(); /* handler-side Any substitution source */
   imgRangesInit();               /* signal-safe image lookup table */
   (void)decLogFd();              /* pre-open log fd outside signal context */
+  imgMapDump();                  /* touchlog159: IMGMAP lines for offline
+                                    address resolution */
 }
 static os_log_t compat_log;
 __attribute__((constructor)) static void init_compat_log(void) {
@@ -2073,21 +2141,30 @@ static void sampHandler(int sig, siginfo_t *info, void *uctx) {
   sampInHandler = 0;
 }
 /* Alarm-based sampler: SIGALRM handler (sampHandler, async-safe manual
- * hex) dumps the interrupted main thread's FP chain. Armed at +5s from
- * ctor, re-armed up to 3 times by the handler itself. Thread-based
- * variants (pthread_kill/mach suspend) blocked in this environment;
- * alarm delivery to the main thread is unconditional. */
+ * hex) dumps the interrupted main thread's FP chain. Armed at +100ms
+ * from ctor; handler re-arms every 100ms for the first 50 alarms, then
+ * NEVER stops (touchlog159): re-arms at 2s indefinitely so silent spins
+ * after the fast phase still emit SAMP stacks (~14 lines/2s). Thread-
+ * based variants (pthread_kill/mach suspend) blocked in this
+ * environment; alarm delivery to the main thread is unconditional. */
 static volatile sig_atomic_t sampAlarms;
-static void sampArm(void) {
+static void sampArm(int slow) {
   struct itimerval it;
   memset(&it, 0, sizeof(it));
-  it.it_value.tv_usec = 100000;
+  if (slow) {
+    it.it_value.tv_sec = 2;
+  } else {
+    it.it_value.tv_usec = 100000;
+  }
   setitimer(ITIMER_REAL, &it, NULL);
 }
 static void sampAlarmHandler(int sig, siginfo_t *info, void *uctx) {
   sampHandler(sig, info, uctx);
   if (++sampAlarms < 50)
-    sampArm();
+    sampArm(0);
+  else
+    sampArm(1); /* persistent 2s cadence; sampAlarms overflow is
+                   unreachable in any realistic launch lifetime */
 }
 __attribute__((constructor)) static void init_sampler(void) {
   sampMainThread = pthread_self(); /* constructors run on the main thread */
@@ -2097,7 +2174,7 @@ __attribute__((constructor)) static void init_sampler(void) {
   sa.sa_flags = SA_SIGINFO;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGALRM, &sa, NULL);
-  sampArm();
+  sampArm(0);
   int fd0 = decLogFd();
   if (fd0 >= 0) {
     const char *msg = "HB2 alarm-armed\n";
