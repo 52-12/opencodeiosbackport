@@ -849,8 +849,21 @@ __attribute__((constructor)) static void init_compat_log(void) {
   compat_log = os_log_create("ai.opencode.compat", "typeref");
 }
 
-extern const void *swift_getTypeByMangledNameInContext(
-    const char *, size_t, const void *, const void *const *);
+/* Real v1 entry resolved lazily (touchlog155): we now EXPORT an
+ * interposer of the same name for app PLT calls (patch.py rebind), so
+ * internal callers must go through this pointer. Lazy-resolve avoids
+ * constructor-order hazards (anyMetadata may run from early ctors). */
+typedef const void *(*getTypeInContextFn)(const char *, size_t, const void *,
+                                          const void *const *);
+static getTypeInContextFn real_getTypeInContextFn;
+static const void *callRealInContext(const char *s, size_t n, const void *ctx,
+                                     const void *const *args) {
+  if (!real_getTypeInContextFn)
+    real_getTypeInContextFn = (getTypeInContextFn)dlsym(
+        RTLD_NEXT, "swift_getTypeByMangledNameInContext");
+  return real_getTypeInContextFn ? real_getTypeInContextFn(s, n, ctx, args)
+                                 : NULL;
+}
 extern const void *swift_getTypeByMangledNameInContextInMetadataState(
     size_t, const char *, size_t, const void *, const void *const *);
 extern const void *swift_getOpaqueTypeMetadata(
@@ -942,13 +955,13 @@ static size_t typeref_record_len(const char *s) {
 static const void *anyMetadata(void) {
   static const void *meta;
   if (!meta)
-    meta = swift_getTypeByMangledNameInContext("yp", 2, NULL, NULL);
+    meta = callRealInContext("yp", 2, NULL, NULL);
   return meta;
 }
 
 static const void *lookup_ascii(const char *as, size_t an, const void *ctx,
                                 const void *const *args) {
-  const void *m = swift_getTypeByMangledNameInContext(as, an, ctx, args);
+  const void *m = callRealInContext(as, an, ctx, args);
   if (m)
     return m;
   const char *fq = strstr(as, "FQOy");
@@ -958,7 +971,7 @@ static const void *lookup_ascii(const char *as, size_t an, const void *ctx,
     for (size_t end = total; end > 8; end--) {
       if (start[end - 1] != 'G')
         continue;
-      m = swift_getTypeByMangledNameInContext(start, end, ctx, args);
+      m = callRealInContext(start, end, ctx, args);
       if (m)
         return m;
     }
@@ -2381,6 +2394,58 @@ const void *compat_resolveTyperefHook(const char *s, size_t n) {
   return res;
 }
 
+/* v1 interposer (touchlog155, research-18842a0-wall.md fix b): app
+ * calls the v1 entry (e.g. DictionaryStorage.allocate at 0x18840B4);
+ * the 5.7 real returns pattern buffers for 6.2 records, poisoning
+ * consumers forever. Canonical-first via ASCII table; guarded real;
+ * decoder/Any last. Memoized with the shared record cache. */
+const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
+                                                const void *ctx,
+                                                const void *const *args) {
+  const void *hit = memoGet(s);
+  if (hit)
+    return hit;
+  const void *res = NULL;
+  {
+    size_t an = n;
+    const char *as = typeref_lookup(s, &an);
+    if (as) {
+      const void *cm = lookup_ascii(as, an, strip_pac(ctx), args);
+      if (cm && metaUsable(cm))
+        res = cm;
+    }
+  }
+  if (!res) {
+    sigjmp_buf _jb;
+    sigjmp_buf *_prev = decJmpPtr;
+    decJmpPtr = &_jb;
+    const void *m = NULL;
+    if (sigsetjmp(_jb, 1) == 0) {
+      onceGuardDepth = onceTokDepth;
+      decGuardDepth++;
+      m = callRealInContext(s, n, strip_pac(ctx), args);
+      decGuardDepth--;
+      decJmpPtr = _prev;
+    } else {
+      decGuardDepth--;
+      decJmpPtr = _prev;
+    }
+    if (m)
+      res = m;
+  }
+  if (!res) {
+    const void *dm = resolve_record_direct(s, n);
+    if (dm)
+      res = dm;
+  }
+  if (!res)
+    res = anyMetadata();
+  res = patchTupleVWT(s, res);
+  if (!res)
+    res = anyMetadata();
+  memoPut(s, res);
+  return res;
+}
 const void *swift_getTypeByMangledNameInContext2(
     const char *s, size_t n, const void *ctx, const void *const *args) {
   const void *hit = memoGet(s);
@@ -2398,7 +2463,7 @@ const void *swift_getTypeByMangledNameInContext2(
     src = "decoder";
   } else {
     const void *m =
-        swift_getTypeByMangledNameInContext(s, n, strip_pac(ctx), args);
+        callRealInContext(s, n, strip_pac(ctx), args);
     size_t an = n;
     const char *as = typeref_lookup(s, &an);
     if (as && !metaUsable(m)) {
@@ -4095,7 +4160,7 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       }
       /* standard type substitution: 2-char ASCII via real runtime */
       char aa[2] = {'S', (char)c};
-      const void *m = swift_getTypeByMangledNameInContext(aa, 2, NULL, NULL);
+      const void *m = callRealInContext(aa, 2, NULL, NULL);
       if (!m)
         return NULL;
       if (sp >= 64)

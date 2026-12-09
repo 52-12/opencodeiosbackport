@@ -84,6 +84,7 @@ OBS_SYMBOLS = {
 _REGS = list(range(1, 16)) + list(range(19, 29))
 SHIM_SYMBOLS = {
     "___chkstk_darwin",
+    "_swift_getTypeByMangledNameInContext",
     "_swift_getTypeByMangledNameInContext2",
     "_swift_getTypeByMangledNameInContextInMetadataState2",
     "_swift_getOpaqueTypeMetadata2",
