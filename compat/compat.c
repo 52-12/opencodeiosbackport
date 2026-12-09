@@ -711,8 +711,14 @@ notWalker:
       if (lrMapped) {
         /* Fault inside a callee (different image or wild pc): resume
          * at return address with null result. Use stripped lr (raw lr
-         * is frequently PAC-signed garbage in faulting frames). */
+         * is frequently PAC-signed garbage in faulting frames).
+         * Touchlog156 (research-18842a0-wall fix a): also write the
+         * STRIPPED lr back into x30 — the raw PAC-signed value left in
+         * the ucontext makes a following plain `ret` fetch-fault and
+         * sled (425C->4360 walk deaths). Callee epilogues reload x30
+         * from their own frame, so stripping is safe there. */
         uc->uc_mcontext->__ss.__pc = slr;
+        uc->uc_mcontext->__ss.__lr = slr;
         uc->uc_mcontext->__ss.__x[0] = 0;
         decInHandler = 0;
         return;
