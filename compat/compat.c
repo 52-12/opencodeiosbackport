@@ -334,6 +334,48 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
+    /* Cumulative per-(pc,lr) budget: never reset by interleaving
+     * (research-fault-containment #2). The brk sleds reset the
+     * consecutive counters via interleaved SIGSEGVs; a pair-keyed
+     * total cannot be evaded. Die at 1000 faults for one pair. */
+    {
+      static uint64_t pairKeys[64];
+      static uint64_t pairLrs[64];
+      static volatile int pairCounts[64];
+      static volatile sig_atomic_t pairNext;
+      uint64_t spcP = hStrip(pc);
+      uint64_t slrP = hStrip(lr);
+      int _slot = -1;
+      for (int _i = 0; _i < 64; _i++) {
+        if (pairKeys[_i] == spcP && pairLrs[_i] == slrP) {
+          _slot = _i;
+          break;
+        }
+        if (_slot < 0 && pairKeys[_i] == 0)
+          _slot = _i;
+      }
+      if (_slot < 0)
+        _slot = (int)((pairNext++) & 63);
+      if (pairKeys[_slot] != spcP || pairLrs[_slot] != slrP) {
+        pairKeys[_slot] = spcP;
+        pairLrs[_slot] = slrP;
+        pairCounts[_slot] = 0;
+      }
+      if (++pairCounts[_slot] > 1000) {
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          char _b[256];
+          int _n = snprintf(_b, sizeof(_b),
+                            "DIELOG reason=pairbudget pc=%p lr=%p "
+                            "skip=%d count=%d\n",
+                            (void *)pc, (void *)lr, (int)skipCount,
+                            (int)pairCounts[_slot]);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
+        goto die;
+      }
+    }
     if (pc == lastPc) {
       if (++lastPcCount > 200) {
         int _fd = decLogFd();
@@ -508,6 +550,44 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
 notWalker:
     if (sig == SIGTRAP) {
+      /* Exact-site rescue (research-brk-cluster): the four AppLog
+       * autoclosure helpers end `... ret; brk #1` where the brk is the
+       * cold block of an intra-function TBNZ (escaping-closure check
+       * false-positive under compat retain traffic). pc+=4 would fall
+       * into the NEXT clone's prologue (the touchlog147 sled). Jump to
+       * the epilogue (brk-0x20) instead: treat TBNZ as not-taken. */
+      {
+        static const uint64_t brkSites[4] = {0x44f6c8ULL, 0x44f91cULL,
+                                             0x44fb70ULL, 0x44ff64ULL};
+        static volatile int brkHits[4];
+        uint64_t spcB = hStrip(pc);
+        const struct imgRange *appImgB = imgLookup(spcB);
+        if (appImgB && strstr(appImgB->name, "OpenCode.app/OpenCode")) {
+          uint64_t offB = spcB - appImgB->base;
+          for (int _si = 0; _si < 4; _si++) {
+            if (offB == brkSites[_si]) {
+              if (brkHits[_si] < 3) {
+                brkHits[_si]++;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[192];
+                  int _n = snprintf(_b, sizeof(_b),
+                                    "BRKRESCUE off=%llx hits=%d\n",
+                                    (unsigned long long)offB,
+                                    (int)brkHits[_si]);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              } else {
+                brkHits[_si]++;
+              }
+              uc->uc_mcontext->__ss.__pc = appImgB->base + offB - 0x20;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
+      }
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
       return;
