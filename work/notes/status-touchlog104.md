@@ -186,3 +186,10 @@ Device currently: touchlog104 installed.
   old handler manual-walk cycles slowly (typerec.log +957 lines).
   Tap on Paste: no UI change. Specimen still wedged; patches from
   patchCode persist in memory after detach (stub/step), hooks restored.
+- GDB force-return (gdbforce*.py): saved uctx verified (__ss@uctx+0x48,
+  pc@+0x148 = libswiftCore+0x3da11c dealloc dispatch). Handler
+  trampoline (pc+=4) patches OK via M, G-write OK, but continue after
+  G-write consistently crashes the inferior (3 attempts). debugserver
+  is one-shot + IP-bound (192.168.50.30:12345, client on-device);
+  kill -9 of tracer can kill inferior. Specimen unwedge via resume =
+  dead end for now; touchlog120 lineage remains active path.
