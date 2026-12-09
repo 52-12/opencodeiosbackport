@@ -306,6 +306,13 @@ BIN_PATCHES = [
     # (SharedKey helper). compat.c handler logs X5/X6 + FP chain on
     # null-interest, emulates the overwritten `SUB SP,SP,#0x140`, resumes.
     (0x101A159C4, bytes.fromhex("80b222d4")),
+    # Loop break (touchlog152, research-159c4-loop.md patch A):
+    # sub_101A02500 entry `str x28,[sp,#-0x60]!` -> `ret`. 02500's
+    # walker/EE8 dispatch is the fault source feeding the compat
+    # FP-abandon cascade + SwiftUI re-invocation loop; immediate ret
+    # returns stable entry x0 and preserves callee-saved regs for all
+    # 4 callers. A/B against touchlog151 (spin/walk deaths).
+    (0x101A02500, bytes.fromhex("c0035fd6")),
 ]
 
 def patch_macho(path, force_weak, overlays):
