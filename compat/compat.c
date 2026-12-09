@@ -1951,7 +1951,11 @@ const void *swift_getTypeByMangledNameInContext2(
     if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &di) &&
         di.dli_fbase) {
       uintptr_t off = (uintptr_t)s - (uintptr_t)di.dli_fbase;
-      if (off == 0x1ce664aULL) {
+      static volatile sig_atomic_t tresLeft = 120;
+      int wantLog = (off == 0x1ce664aULL) || src[0] == 'a' ||
+                    src[0] == 'd'; /* any/decoder fallbacks */
+      if (wantLog && tresLeft > 0) {
+        tresLeft--;
         int fd = decLogFd();
         if (fd >= 0 && pageMapped(res) && pageMapped((const char *)res - 8)) {
           const void *vwt = *(const void *const *)((const char *)res - 8);
