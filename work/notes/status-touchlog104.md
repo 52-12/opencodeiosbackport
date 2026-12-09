@@ -261,6 +261,23 @@ Device currently: touchlog104 installed.
   Completer likely needs 6.2 runtime services (checkMetadataState
   semantics/layout-string) that 5.7 lacks; hybrid PR remains best.
 
+## touchlog137-140
+- swift_checkMetadataState interposer: completer calls pass (state=0).
+  Assoc req 0x13F faults in 5.7 real lookup; mapped to 0xFF ->
+  ASSOC13F-RET usable=1. Completer then faults before/at
+  initClassMetadata2 (GUARDLJ loop, same pc) -> guarded fallback.
+- Manual ppc basic-layout init (touchlog139/140): intercept
+  initClassMetadata2 for completion canons (root classes), compute
+  layout from completer fieldTypes, skip real init via TLS flag in
+  INIT_TRAMP. Never triggered yet (completer faults earlier / probe
+  short-circuits). Cache registration moved before completer call.
+- PR signature decoded: _PersistentReference<X: SharedReaderKey>,
+  1 Protocol requirement (5.7-known kind), NumKeyArgs=2 — signature
+  is NOT why builder returns pattern copies (cause elsewhere: EE
+  instantiation/CVW path). Relative witness tables: none (823/823
+  classic). Dyld SDK spoof: ruled out (no-op on dyld 16.1).
+- Hybrid PR completion remains the working path for PR metas.
+
 ## touchlog137-138
 - swift_checkMetadataState interposer: logs show completer calls pass
   (req=0x13F LayoutComplete|NonBlocking, state=0 returned, metas usable).
