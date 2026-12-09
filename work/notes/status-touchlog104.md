@@ -249,6 +249,26 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog141-145
+- Manual init WORKS when reached (MANUALINIT size=192 + COMPLETE for
+  PR once). Completer usually faults before initClassMetadata2
+  (GUARDLJ loop in libswiftCore check/assoc region) -> hybrid PR.
+- Manual struct init interception added (id=2, ppc basic layout +
+  VWT clone publish) + completion attempt on decoder-probe path:
+  never triggered (completer faults pre-init; probe storms).
+  406 lines, fatal=210. Enum manual layout specced in
+  research-ppc-enum-struct-layout.md (single-payload straightforward;
+  multi-payload from upstream 5.7) — not yet implemented.
+- Remaining: pinpoint completer pre-init fault insn (GUARDLJ pc in
+  libswiftCore check/init region) via stage logging inside completer
+  call sequence (check->assoc->init already logged; fault is between
+  assoc success and init call, likely LDUR [assocMeta-8] on cached
+  assoc result from a DIFFERENT wtable tuple). Assoc interposer
+  cache keyed by tuple — completer's wtable=[canon+0x58] is OUR
+  copied generic arg (witness), conforming=check result; tuple
+  differs per canon allocation -> cache misses -> real assoc calls
+  with req mapped 0xFF may return pattern metas -> [x2-8] garbage.
+
 ## touchlog141-144
 - Manual basic-layout init WORKS when reached (MANUALINIT size=192
   for PR, COMPLETE fires) but completer faults before initClass call
