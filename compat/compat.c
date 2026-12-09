@@ -3457,8 +3457,13 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         break; /* record found but unusable: stop probing */
       }
     }
-    if (!metaUsable(r.meta))
-      r.meta = anyMetadata();
+    if (!metaUsable(r.meta) && r.meta) {
+      /* Keep the pattern-copy buffer with Incomplete state instead of
+       * fabricating Any (research-dependency-retry: Any pairs collapse
+       * cache identity and manufacture invalidation loops; incomplete
+       * pattern metas settle via caller deferral/default paths). */
+      r.state = 1;
+    }
   }
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
@@ -3983,6 +3988,7 @@ struct assocCacheEntry {
   const void *a1, *a2, *a3, *a4;
   struct MetaResp val;
   bool used;
+  uint8_t fails; /* consecutive NULL results (memoize-failure policy) */
 };
 static struct assocCacheEntry assocCache[1024];
 static pthread_mutex_t assocCacheLock = PTHREAD_MUTEX_INITIALIZER;
@@ -4016,8 +4022,30 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
     if (e->req == req && e->a1 == a1 && e->a2 == a2 && e->a3 == a3 &&
         e->a4 == a4) {
       struct MetaResp v = e->val;
+      uint8_t fl = e->fails;
       pthread_mutex_unlock(&assocCacheLock);
-      return v;
+      if (v.meta)
+        return v;
+      if (fl >= 2) {
+        /* Memoized failure: return nil fast without re-calling real
+         * (research-dependency-retry: failure memoization converges;
+         * repeated real calls fault-storm). */
+        static volatile sig_atomic_t ancLeft = 20;
+        if (ancLeft > 0) {
+          ancLeft--;
+          int fd = decLogFd();
+          if (fd >= 0) {
+            char buf[256];
+            int n = snprintf(buf, sizeof(buf),
+                             "ASSOCNULLCACHED req=%#llx a1=%p a2=%p\n",
+                             (unsigned long long)req, a1, a2);
+            if (n > 0)
+              (void)write(fd, buf, (size_t)n);
+          }
+        }
+        return v;
+      }
+      break; /* fails<2: retry real below */
     }
   }
   pthread_mutex_unlock(&assocCacheLock);
@@ -4065,6 +4093,27 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
           backtrace_symbols_fd(btbuf, bn, fd);
       }
     }
+    /* Memoize failure (fails++): after 2 consecutive NULLs for this
+     * exact tuple, lookup returns nil-fast (see cache-hit path). */
+    pthread_mutex_lock(&assocCacheLock);
+    for (int probe = 0; probe < 1024; probe++) {
+      struct assocCacheEntry *e = &assocCache[(slot + probe) & 1023];
+      if (!e->used) {
+        e->used = true;
+        e->req = req; e->a1 = a1; e->a2 = a2; e->a3 = a3; e->a4 = a4;
+        e->val = v;
+        e->fails = 1;
+        break;
+      }
+      if (e->req == req && e->a1 == a1 && e->a2 == a2 && e->a3 == a3 &&
+          e->a4 == a4) {
+        e->val = v;
+        if (e->fails < 250)
+          e->fails++;
+        break;
+      }
+    }
+    pthread_mutex_unlock(&assocCacheLock);
     return v;
   }
   if (req == 0x13F) {
