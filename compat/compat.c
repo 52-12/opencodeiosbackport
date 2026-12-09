@@ -261,6 +261,24 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
          * conversion proceeds with a valid VWT instead of unwinding
          * into a garbage AnyHashable for the caller. */
         if (sig == SIGSEGV) {
+          /* Dealloc destroy-dispatch (+0x3da11c `ldr x8,[x16,#-0x10]!`
+           * after autda of object's isa): garbage isa (from zeroed KP
+           * results / corrupted boxes) faults here. Skip to epilogue
+           * (+56) when the authenticated isa is bogus: leak the object
+           * instead of dying. */
+          {
+            uint64_t woffD = spc0 - (uint64_t)dpc.dli_fbase;
+            if (woffD == 0x3da11cULL) {
+              uint64_t x16 = uc->uc_mcontext->__ss.__x[16];
+              if (!x16 || x16 < 0x10000ULL ||
+                  !pageMapped((const void *)(x16 - 0x10))) {
+                uc->uc_mcontext->__ss.__pc =
+                    (uint64_t)dpc.dli_fbase + 0x3da134ULL;
+                decInHandler = 0;
+                return;
+              }
+            }
+          }
           if (!cachedAnyMeta)
             cachedAnyMeta = anyMetadata();
           uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
