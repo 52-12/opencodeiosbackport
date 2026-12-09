@@ -2769,6 +2769,76 @@ static const void *compat_completeGeneric(const void *desc,
   completeCache[slot].canon = canon;
   return canon;
 }
+/* swift_checkMetadataState(request, meta) interposer: 6.2 completers
+ * call this (request=0x13F LayoutComplete|NonBlocking). 5.7 real
+ * faults on pattern-copy metas; log + guard, return Abstract(state
+ * 0xFF) on fault so completer takes its dependency-return path
+ * instead of dying mid-completion. */
+typedef struct MetaResp (*checkStateFn)(uintptr_t, const void *);
+static checkStateFn real_checkStateFn;
+__attribute__((constructor)) static void init_checkState(void) {
+  real_checkStateFn = (checkStateFn)dlsym(RTLD_NEXT, "swift_checkMetadataState");
+  if (!real_checkStateFn)
+    real_checkStateFn =
+        (checkStateFn)dlsym(RTLD_NEXT, "_swift_checkMetadataState");
+}
+struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
+  struct MetaResp r = {(void *)meta, 0xFF};
+  static volatile sig_atomic_t csLeft = 40;
+  int doLog = 0;
+  if (csLeft > 0) {
+    csLeft--;
+    doLog = 1;
+  }
+  if (doLog) {
+    int fd = decLogFd();
+    if (fd >= 0) {
+      uint64_t kw = (meta && pageMapped(meta)) ? *(const uint64_t *)meta
+                                               : 0xffff;
+      char buf[256];
+      int n = snprintf(buf, sizeof(buf),
+                       "CHECKSTATE req=%#llx meta=%p kind=%llx usable=%d\n",
+                       (unsigned long long)req, meta,
+                       (unsigned long long)kw, meta ? metaUsable(meta) : 0);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
+  }
+  if (!real_checkStateFn)
+    return r;
+  sigjmp_buf _jb;
+  sigjmp_buf *_prev = decJmpPtr;
+  decJmpPtr = &_jb;
+  if (sigsetjmp(_jb, 1) == 0) {
+    decGuardDepth++;
+    r = real_checkStateFn(req, meta);
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  } else {
+    decGuardDepth--;
+    decJmpPtr = _prev;
+    if (doLog) {
+      int fd = decLogFd();
+      if (fd >= 0) {
+        const char *m = "CHECKSTATE-FAULT\n";
+        (void)write(fd, m, strlen(m));
+      }
+    }
+    r.meta = (void *)meta;
+    r.state = 0xFF; /* Abstract: completer dependency path */
+  }
+  if (doLog) {
+    int fd = decLogFd();
+    if (fd >= 0) {
+      char buf[256];
+      int n = snprintf(buf, sizeof(buf), "CHECKSTATE-RET meta=%p state=%lu\n",
+                       r.meta, (unsigned long)r.state);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
+  }
+  return r;
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -3673,6 +3743,21 @@ static pthread_mutex_t assocCacheLock = PTHREAD_MUTEX_INITIALIZER;
 struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
                                                const void *a2, const void *a3,
                                                const void *a4) {
+  if (req == 0x13F) {
+    static volatile sig_atomic_t a13Left = 20;
+    if (a13Left > 0) {
+      a13Left--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[320];
+        int n = snprintf(buf, sizeof(buf),
+                         "ASSOC13F a1(wtable)=%p a2(conf)=%p a3=%p a4=%p\n",
+                         a1, a2, a3, a4);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+  }
   uintptr_t h = (uintptr_t)a1 * 1315423911u ^ (uintptr_t)a2 * 2654435761u ^
                 (uintptr_t)a3 * 91138233u ^ (uintptr_t)a4 * 97266353u ^ req;
   size_t slot = (size_t)(h & 1023);
