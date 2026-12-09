@@ -562,6 +562,12 @@ static bool metaSane(const void *m) {
 static bool metaUsable(const void *m) {
   if (!m || !pageMapped(m) || !pageMapped((const char *)m - 8))
     return false;
+  /* Kind word must be a small enum (<0x800): pattern/incomplete buffers
+   * returned by the 5.7 builder for 6.2 patterns have a pointer at word0
+   * (PRMETA probe: PersistentReference meta word0=0x1fd08ff40) yet pass
+   * the VWT checks below. Reject so callers fall to table/decoder/Any. */
+  if (*(const uint64_t *)m > 0x7FFULL)
+    return false;
   const void *vwt = *(const void *const *)((const char *)m - 8);
   if (!vwt || !pageMapped(vwt))
     return false;
@@ -2254,6 +2260,44 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     r.state = 0; /* Complete */
     logPRMeta(desc, r.meta, "table");
     return r;
+  }
+  if (r.meta && !metaUsable(r.meta)) {
+    /* Real builder handed back a pattern/incomplete buffer (Kind word is
+     * a pointer). Never propagate it: try the direct decoder on any
+     * typeref record embedded in the descriptor, accept only usable
+     * results, else Any. */
+    static const int probe_off2[] = {0, 4, 8, 16, 24, 32};
+    const void *dm = NULL;
+    if (desc) {
+      for (size_t pi = 0; pi < sizeof(probe_off2) / sizeof(probe_off2[0]);
+           pi++) {
+        const char *cand = (const char *)desc + probe_off2[pi];
+        size_t rl = typeref_record_len(cand);
+        if (!rl)
+          continue;
+        sigjmp_buf _jb3;
+        sigjmp_buf *_prev3 = decJmpPtr;
+        decJmpPtr = &_jb3;
+        if (sigsetjmp(_jb3, 1) == 0) {
+          decGuardDepth++;
+          dm = resolve_record_direct(cand, rl);
+          decGuardDepth--;
+          decJmpPtr = _prev3;
+        } else {
+          decGuardDepth--;
+          decJmpPtr = _prev3;
+        }
+        if (dm && metaUsable(dm)) {
+          r.meta = dm;
+          r.state = 0;
+          break;
+        }
+        dm = NULL;
+        break; /* record found but unusable: stop probing */
+      }
+    }
+    if (!metaUsable(r.meta))
+      r.meta = anyMetadata();
   }
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
