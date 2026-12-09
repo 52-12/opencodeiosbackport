@@ -331,6 +331,33 @@ Device currently: touchlog104 installed.
   the spin triple; identify libswiftCore abort offs via LLDB
   image lookup during a spin run.
 
+## ios-mcp fork deployed (touchlog159 era)
+- Fork 52-12/ios-mcp-build branch fix-trollstore-install-
+  coexistence (52f3072 + __block fix f206884): CI green
+  (run 48227164947), artifact ios-mcp-dylib only.
+- DEPLOY LESSON: first fork deb contained ONLY the dylib ->
+  dpkg wiped ios-mcp.plist/roothelper/appsync files -> server
+  dead (not safe mode; ElleKit had no plist to inject from).
+  ldid -S fat dylib was actually FINE (earlier unloadable
+  result confounded by missing plist).
+- Recovery without ios-mcp: Frida server still alive -> spawn
+  /var/jb/bin/sh as root (dev.spawn) -> python3 urllib fetch
+  upstream deb from PC :8000 -> dpkg -i --force-downgrade ->
+  respring. Scripts: work/m626build/fridarecover2.py.
+- Correct fork deploy: sign fork dylib on-device (ldid -S on
+  uploaded copy), download_file back, build FULL deb (upstream
+  package contents + fork dylib, Version 1.2.8+fork1,
+  work/m626build/make_full_deb.py), install_app. VERIFIED:
+  TS->ios-mcp install_app -> launch_app OK without Force
+  (twice: 158, 159). Device now on ios-mcp 1.2.8+fork1.
+  NO OpenCode restart needed for MCP updates (respring drops
+  HTTP ~30s, reconnects same URL).
+- Debug tools: IMGMAP dump + persistent sampler + gdbsnap.py
+  (subagent, touchlog159, 5b1a999); resolve.py/segstats.py/
+  dis.py PC tools (5bf9878). IMGMAP confirms FATALIMG
+  misattribution (pc=OpenCode+0x2383ebc is beyond its
+  0x22d0000 span — imgRanges overlap bug, cosmetic).
+
 ## touchlog147 (revert 146 + MANUALBAIL logs)
 - Sledded again (1.78M lines, brk cluster at app+0x44f6c8,
   walkCount never trips due interleaved faults). MANUALCHECK only
