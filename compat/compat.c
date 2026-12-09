@@ -295,11 +295,35 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
     if (pc == lastPc) {
-      if (++lastPcCount > 200)
+      if (++lastPcCount > 200) {
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          char _b[256];
+          int _n = snprintf(_b, sizeof(_b),
+                            "DIELOG reason=samepc pc=%p lr=%p skip=%d "
+                            "lastpc=%d walk=%d\n",
+                            (void *)pc, (void *)lr, (int)skipCount,
+                            (int)lastPcCount, (int)walkCount);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
         goto die; /* same-site loop: give up cleanly instead of spinning */
+      }
     } else if (pc == lastPc + 4 && lr == lastLr) {
-      if (++walkCount > 64)
+      if (++walkCount > 64) {
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          char _b[256];
+          int _n = snprintf(_b, sizeof(_b),
+                            "DIELOG reason=walk pc=%p lr=%p skip=%d "
+                            "lastpc=%d walk=%d\n",
+                            (void *)pc, (void *)lr, (int)skipCount,
+                            (int)lastPcCount, (int)walkCount);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
         goto die; /* pc walking through unmapped memory: wild jump, die */
+      }
     } else {
       walkCount = 0;
       lastPcCount = 0;
@@ -502,8 +526,18 @@ notWalker:
       uint64_t slr = lr & 0x0000ffffffffffffULL;
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
       int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
-      if (!pcMapped && !lrMapped)
+      if (!pcMapped && !lrMapped) {
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          char _b[256];
+          int _n = snprintf(_b, sizeof(_b),
+                            "DIELOG reason=wild pc=%p lr=%p skip=%d\n",
+                            (void *)pc, (void *)lr, (int)skipCount);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
         goto die; /* wild jump both ends: clean death, no log spam */
+      }
       if (pcMapped && lrMapped) {
         const struct imgRange *ipc = imgLookup(spc);
         const struct imgRange *ilr = imgLookup(slr);
@@ -545,9 +579,21 @@ notWalker:
       }
     }
   }
-die:
+die: {
+  int _fd = decLogFd();
+  if (_fd >= 0 && uctx) {
+    ucontext_t *_uc = (ucontext_t *)uctx;
+    char _b[256];
+    int _n = snprintf(_b, sizeof(_b), "DIELOG reason=fallthrough sig=%d "
+                                      "pc=%p lr=%p\n",
+                      sig, (void *)_uc->uc_mcontext->__ss.__pc,
+                      (void *)_uc->uc_mcontext->__ss.__lr);
+    if (_n > 0)
+      (void)write(_fd, _b, (size_t)_n);
+  }
   signal(sig, SIG_DFL);
   raise(sig);
+}
 }
 /* Abandoned dispatch_once gate reset (research-once-metadata-62.md A.5):
  * for tokens pushed inside the guard frame and still owned by this
