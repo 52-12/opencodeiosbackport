@@ -2163,6 +2163,20 @@ static void logPRMeta(const void *desc, const void *meta, const char *src) {
   if (n > 0)
     (void)write(fd, buf, (size_t)n);
 }
+/* Bounded nominal-descriptor name read (desc+8 rel32) for logging. */
+static void gmDescName(const void *desc, char *out, size_t outsz) {
+  out[0] = 0;
+  if (!desc || !pageMapped((const char *)desc + 12))
+    return;
+  int32_t rel = *(const int32_t *)((const char *)desc + 8);
+  const char *nm = (const char *)desc + 8 + rel;
+  size_t i = 0;
+  while (i + 1 < outsz && pageMapped(nm + i) && nm[i]) {
+    out[i] = nm[i];
+    i++;
+  }
+  out[i] = 0;
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -2202,20 +2216,79 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       break; /* record found but unresolved: don't probe further */
     }
   }
+  /* Suspicious-request probe: generic args[0] null/unmapped (or no
+   * args array) for app-image descriptors — the libswiftCore
+   * +0x3fd694 cache-helper fault shape. Bounded. */
+  if (desc && descIsAppImage(desc)) {
+    static volatile sig_atomic_t gmReqLeft = 80;
+    int suspicious = 0;
+    const void *a0 = NULL, *a1 = NULL;
+    if (!args)
+      suspicious = 1;
+    else if (pageMapped(args)) {
+      a0 = args[0];
+      if (pageMapped((const char *)args + 8))
+        a1 = args[1];
+      if (!a0 || !pageMapped(a0))
+        suspicious = 1;
+    }
+    if (suspicious && gmReqLeft > 0) {
+      gmReqLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char nm[64];
+        gmDescName(desc, nm, sizeof(nm));
+        char buf[384];
+        int n = snprintf(buf, sizeof(buf),
+                         "GMREQ name=%s req=%#llx args=%p a0=%p a1=%p\n", nm,
+                         (unsigned long long)req, (const void *)args, a0, a1);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+  }
   /* Guarded: the 5.7 builder faults (SIGSEGV) on some 6.2-supplied
    * patterns/args; catch and fall through to the table fallback below
    * instead of dying (or wedging in the fatal handler). */
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
-  if (sigsetjmp(_jb, 1) == 0) {
+  int gmFaultSig = 0;
+  int sjvGm = sigsetjmp(_jb, 1);
+  if (sjvGm == 0) {
     decGuardDepth++;
     r = real_genericMetaFn(req, args, desc);
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
+    gmFaultSig = sjvGm;
     decGuardDepth--;
     decJmpPtr = _prev;
+    static volatile sig_atomic_t gmFaultLeft = 40;
+    if (gmFaultLeft > 0) {
+      gmFaultLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char nm[64];
+        gmDescName(desc, nm, sizeof(nm));
+        const void *a0 = (args && pageMapped(args)) ? args[0] : NULL;
+        const void *a1 = (args && pageMapped((const char *)args + 8))
+                             ? args[1]
+                             : NULL;
+        uint32_t dflags =
+            (desc && pageMapped((const char *)desc + 4))
+                ? *(const uint32_t *)desc
+                : 0xffffffffu;
+        char buf[448];
+        int n = snprintf(buf, sizeof(buf),
+                         "GMFAULT sig=%d name=%s req=%#llx dflags=%x "
+                         "args=%p a0=%p a1=%p desc=%p\n",
+                         gmFaultSig, nm, (unsigned long long)req, dflags,
+                         (const void *)args, a0, a1, desc);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
   }
   if (metaUsable(r.meta)) {
     /* Descriptor probe (diagnostic): log FOV offset/NumFields for
