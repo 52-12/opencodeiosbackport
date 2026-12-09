@@ -126,6 +126,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * pushed inside the guard frame, else later touches trap
      * "lock recursively" in libdispatch. */
     compat_resetOnceTokens();
+    {
+      static volatile sig_atomic_t glLeft = 80;
+      if (glLeft > 0 && uctx) {
+        glLeft--;
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          ucontext_t *_uc = (ucontext_t *)uctx;
+          char _b[256];
+          int _n = snprintf(_b, sizeof(_b), "GUARDLJ sig=%d pc=%p lr=%p\n",
+                            sig, (void *)_uc->uc_mcontext->__ss.__pc,
+                            (void *)_uc->uc_mcontext->__ss.__lr);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
+      }
+    }
     siglongjmp(*decJmpPtr, sig);
   }
   if (decInHandler)
