@@ -279,6 +279,36 @@ Device currently: touchlog104 installed.
   handler +4-walks 65 loads then dies at b.ne 1884360. Subagent
   pending on 159C4 loop break point (research-159c4-loop.md).
 
+## touchlog152-156 (159C4 patches A+B, WT sentinel, v1 interposer, lr strip)
+- Patch A (152): BIN_PATCH sub_101A02500 -> ret. Real-install
+  verified (first TrollStore install silently failed; user spotted
+  it — always verify installed bytes). Death moved: 159C4 cbz-arm
+  SIGABRT in libswiftCore (FATALFP ...15afc/15b80/14dac/1170c40).
+- Patch B (153): nop cbz x25 @0x1A15AB4 (force entry-triple return).
+  Result: crash -> alive silent spin (registration loop persists,
+  GDB/SAMP: pc libdispatch-loop <- thunk 1170A4C). winctx=0.
+- WT sentinel (154): swift_getWitnessTable returns sentinelWT
+  instead of NULL so app memoizer (sub_100019748 stlr) stabilizes.
+  Never fired in sampled launches (deaths moved upstream).
+- v1 interposer (155): swift_getTypeByMangledNameInContext now
+  rebound to compat, canonical-first (18842a0 note fix b; the
+  DictionaryStorage.allocate pattern-buffer poisoning path).
+- lr strip (156): handler resume-at-lr also writes stripped slr
+  into x30 (18842a0 note fix a; PAC-signed lr ret fetch sled).
+  3 launches: 1 alive-spin (1045 lines), 2x SIGABRT ~460 lines at
+  pc VA-off 0x2383ebc (beyond __LINKEDIT end — wild branch in
+  WindowRoot-init garbage flow; FP frames stale). winctx=0 all.
+- INSTALL: ios-mcp install_app works ONLY while registration is
+  ios-mcp-clean; switching TrollStore<->ios-mcp breaks LS open
+  (openApplicationWithBundleID: NO) deterministically; TrollStore
+  Force Installation (Error 171 dialog) repairs. Fake-signing NOT
+  needed (AppSync hooks in ios-mcp; main binary Apple CMS intact —
+  notes/fakesign-direct-install.md, work/direct_install.py).
+  Currently TrollStore-registered; probing via TrollStore.
+  Subagent tasked: fork witchan/ios-mcp + fix install_app LS bug
+  vs TrollStore code + survey its 128 forks for prior fixes
+  (notes/ios-mcp-fork-fix.md pending).
+
 ## touchlog147 (revert 146 + MANUALBAIL logs)
 - Sledded again (1.78M lines, brk cluster at app+0x44f6c8,
   walkCount never trips due interleaved faults). MANUALCHECK only
