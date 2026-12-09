@@ -193,6 +193,31 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             decInHandler = 0;
             return;
           }
+          /* EE8-family generic-arg reads at 6.2 offsets (+0x50/+0x58)
+           * on canonical metas (args at +0x10/+0x18): translate. */
+          {
+            static const struct {
+              uint64_t off;
+              unsigned dst;
+              unsigned srcOff;
+            } sites[] = {
+                {0x1a08f1cULL, 22, 0x10}, /* LDR X22,[X8,#0x50] */
+                {0x1a08f50ULL, 1, 0x18},  /* LDR X1,[X8,#0x58]  */
+                {0x1a028e4ULL, 25, 0x10}, /* LDR X25,[X8,#0x50] */
+            };
+            for (size_t si = 0; si < sizeof(sites) / sizeof(sites[0]); si++) {
+              if (off == sites[si].off) {
+                uint64_t base = uc->uc_mcontext->__ss.__x[8];
+                uint64_t val = 0;
+                if (base && pageMapped((const void *)(base + sites[si].srcOff)))
+                  val = *(const uint64_t *)(base + sites[si].srcOff);
+                uc->uc_mcontext->__ss.__x[sites[si].dst] = val;
+                uc->uc_mcontext->__ss.__pc = pc + 4;
+                decInHandler = 0;
+                return;
+              }
+            }
+          }
         }
       }
       uint64_t slr = lr & 0x0000ffffffffffffULL;
@@ -669,6 +694,24 @@ void *swift_task_alloc(size_t size) {
   return r;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
+  /* Sanitize implausible size/align (EE8 reads them from 6.2-layout
+   * meta fields +0x30/+0x34; canonical metas hold garbage there). */
+  if ((size == 0 || size > 0x10000) && meta && pageMapped(meta) &&
+      pageMapped((const char *)meta - 8)) {
+    const void *vwt = *(const void *const *)((const char *)meta - 8);
+    if (vwt && pageMapped(vwt) && pageMapped((const char *)vwt + 0x58)) {
+      uint64_t csz = *(const uint64_t *)((const char *)vwt + 0x40);
+      if (csz >= 16 && csz <= 0x10000)
+        size = (size_t)csz + 16; /* + header */
+      if (alignMask > 0xFF)
+        alignMask = *(const uint32_t *)((const char *)vwt + 0x50) & 0xFF;
+    }
+  } else if (alignMask > 0xFF && meta && pageMapped(meta) &&
+             pageMapped((const char *)meta - 8)) {
+    const void *vwt = *(const void *const *)((const char *)meta - 8);
+    if (vwt && pageMapped((const char *)vwt + 0x50))
+      alignMask = *(const uint32_t *)((const char *)vwt + 0x50) & 0xFF;
+  }
   size_t asize = size < 128 ? 128 : size + 64;
   void *r = real_allocObjFn ? real_allocObjFn(meta, asize, alignMask) : NULL;
   const void *bm = boxMetaAddr();
