@@ -777,6 +777,36 @@ notWalker:
               return;
             }
           }
+          /* Tier G0 (touchlog164, research-dealloc-chain fix ii):
+           * fp==sp frame shape (callee frame below sp; Tier G's
+           * fp==sp+0x10 precondition rejects it). Validate saved-lr
+           * match, pop one frame. x19/x20 untouched — caller epilogue
+           * restores them. */
+          if (fpW == spW && pageMapped((void *)(fpW + 8)) &&
+              hStrip(*(const uint64_t *)(fpW + 8)) == slrW) {
+            uint64_t prevW = *(const uint64_t *)fpW;
+            if (prevW > fpW && pageMapped((void *)prevW) &&
+                pageMapped((void *)(prevW + 8))) {
+              if (witLogLeft > 0) {
+                witLogLeft--;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[160];
+                  int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=G0 lrOff=%llx\n",
+                                    (unsigned long long)lrOffW);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              }
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              uc->uc_mcontext->__ss.__sp = fpW + 0x10;
+              uc->uc_mcontext->__ss.__fp = prevW;
+              uc->uc_mcontext->__ss.__pc = slrW;
+              uc->uc_mcontext->__ss.__lr = slrW;
+              decInHandler = 0;
+              return;
+            }
+          }
         }
         if (appW && strstr(appW->name, "OpenCode.app/OpenCode") &&
             spW == fpW - 0x10) {
@@ -2147,9 +2177,27 @@ static void kpMarkBad(const void *kp) {
   int slot = __atomic_fetch_add(&kpBadNext, 1, __ATOMIC_RELAXED) & 127;
   __atomic_store_n(&kpBadSet[slot], key, __ATOMIC_RELAXED);
 }
+/* Full-buffer zero on KP -2 (touchlog164, research-dealloc-chain
+ * fix iii): trampoline zeroes only word 0; stale stack residue in the
+ * remaining words is later bridge-released as if it were a heap
+ * object. Zero the whole value (size from valueMeta VWT). */
+static void kpZeroOut(void *out, const void *kp) {
+  if (!out || !kp || !pageMapped(kp) || !pageMapped((const char *)kp + 8))
+    return;
+  const void *isa = (const void *)kpStrip(*(void *const *)kp);
+  if (!isa || !pageMapped((const char *)isa + 0x90))
+    return;
+  const void *vm =
+      (const void *)kpStrip(*(void *const *)((const char *)isa + 0x88));
+  size_t sz = 0;
+  if (vm && kpMetaSize(vm, &sz) && sz > 0 && sz <= 0x1000 &&
+      pageMapped(out) && pageMapped((char *)out + sz - 1))
+    memset(out, 0, sz);
+}
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
 int compat_tryWalk(void *out, void *root, const void *kp) {
   if (kpIsBad(kp)) {
+    kpZeroOut(out, kp);
     kpStage = "cached-bad";
     if (kpWalkLogLeft > 0) {
       kpWalkLogLeft--;
@@ -2197,6 +2245,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
     if (kpGetterPhase >= 1) {
       ok = -2;
       kpMarkBad(kp);
+      kpZeroOut(out, kp); /* touchlog164: full-buffer zero (fix iii) */
     }
   }
   if (kpWalkLogLeft > 0) {
