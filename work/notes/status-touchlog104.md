@@ -140,3 +140,26 @@ Device currently: touchlog104 installed.
   SimRun injection (dispatch_after harness already present) could
   drive buttons/pairing. Experiment: rebuild typerec18-era compat
   with only decSigHandler modernized, launch, check render+inject.
+
+## touchlog113-120 + zombie dynamic analysis
+- BIN_PATCH brk probe at 159C4: first call VALID args; nulls born
+  inside EE8 from PR pattern-buffer isa. PRARG: arg valid yet
+  builder returns pattern buffer (state=0, word0=VWTptr, sz=8).
+- Narrow hybridize for PersistentReference (Kind=0, usable-gated):
+  PRHYB usable=1; ASSOCNULL eliminated in PR-reaching launches.
+  Deaths moved: EE8 null-box (0x1a0258c/02780) + libswiftCore
+  null derefs; handler sites added: dealloc skip +0x3da11c ->
+  epilogue, enum-helper null-return +0x39f278 -> +104.
+- typerec18 IPA reinstalled (renders, zombie). Dynamic analysis:
+  Frida thread snapshot shows BOTH running threads cycling
+  decSigHandler -> _sigtramp -> UnwindCursor::step ->
+  _Unwind_Backtrace (handler faults inside its own walk on
+  corrupt Swift frames, re-enters forever; stack grows ~0xB00/
+  cycle). LLDB attaches (stops threads) but batch cmds stall on
+  unwind. Stub-patch _Unwind_Backtrace (mov x0,xzr;ret) does NOT
+  break in-flight cursor loop (no new signals; handler replace
+  via Frida registered but never invoked). Specimen left intact
+  (typerec18 installed, Frida detached). Next dynamic step if
+  pursued: patch libunwind step() entry or LLDB register-rewrite
+  to force-return the in-flight unwind, then replace handler
+  with skip-logic in memory and walk faults interactively.
