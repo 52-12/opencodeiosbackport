@@ -1742,21 +1742,38 @@ static const void *hybridize(const void *pat) {
   size_t off = (size_t)((const char *)pvwt - (const char *)pat);
   if (off < 0x40 || off > 0x400)
     return pat;
-  /* Copy size from the template's own size field (+0x30, EE8 reads it
-   * as instanceSize), page-bounded shrink. Avoids both truncation
-   * (0x200/0x800 caps) and malloc_usable_size on static templates. */
+  /* Copy size: heap buffers (accessor allocations) via
+   * malloc_usable_size (exact); static templates via template size
+   * field (+0x30, EE8 reads it as instanceSize) page-bounded shrink. */
   uint32_t szfield = 0;
-  if (pageMapped((const char *)pat + 0x34))
+  uint16_t alignfield = 0;
+  if (pageMapped((const char *)pat + 0x34)) {
     szfield = *(const uint32_t *)((const char *)pat + 0x30);
-  size_t usable = 0x200;
-  if (szfield > 0x100 && szfield < 0x10000)
-    usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
-  if (usable > 0x4000)
-    usable = 0x4000;
-  while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
-    usable -= 0x100;
-  if (!pageMapped((const char *)pat + 0x1f0))
-    return pat;
+    alignfield = *(const uint16_t *)((const char *)pat + 0x34);
+  }
+  size_t usable = 0;
+  int isHeap = 0;
+  {
+    Dl_info di;
+    isHeap = (dladdr((const void *)((uintptr_t)pat &
+                                     0x0000ffffffffffffULL),
+                      &di) == 0);
+  }
+  if (isHeap) {
+    usable = malloc_usable_size((void *)pat);
+    if (usable < 0x60 || usable > (1u << 20))
+      return pat;
+  } else {
+    usable = 0x200;
+    if (szfield > 0x100 && szfield < 0x10000)
+      usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
+    if (usable > 0x4000)
+      usable = 0x4000;
+    while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
+      usable -= 0x100;
+    if (!pageMapped((const char *)pat + 0x1f0))
+      return pat;
+  }
   {
     static int hybLogLeft = 30;
     if (hybLogLeft > 0) {
@@ -1765,9 +1782,11 @@ static const void *hybridize(const void *pat) {
       if (fd >= 0) {
         char buf[256];
         int n = snprintf(buf, sizeof(buf),
-                         "HYB pat=%p off=%zu usable=%zu kind=%llx szf=%u\n",
+                         "HYB pat=%p off=%zu usable=%zu kind=%llx szf=%u "
+                         "am=%u heap=%d\n",
                          pat, off, usable,
-                         (unsigned long long)decKindWord, szfield);
+                         (unsigned long long)decKindWord, szfield,
+                         alignfield, isHeap);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
       }
@@ -1781,6 +1800,16 @@ static const void *hybridize(const void *pat) {
   memcpy(vwt, pvwt, 0x60);
   uint32_t *flags = (uint32_t *)(vwt + 0x50);
   *flags &= ~0x400000u; /* clear Incomplete */
+  /* Representative pattern VWT size/stride are wrong for concrete
+   * generic args; correct from template instanceSize/align fields. */
+  if (szfield > 0 && szfield < 0x10000) {
+    *(uint64_t *)(vwt + 0x40) = szfield;
+    if (alignfield <= 0x3F) {
+      *(uint64_t *)(vwt + 0x48) =
+          ((uint64_t)szfield + alignfield) & ~(uint64_t)alignfield;
+      *flags = (*flags & ~0xFFu) | alignfield;
+    }
+  }
   *(void **)(buf + 8) = vwt;  /* [-1] VWT */
   *(void **)(buf + 0) = NULL; /* [-2] layoutString */
   *(uint64_t *)(buf + 16) = decKindWord;
