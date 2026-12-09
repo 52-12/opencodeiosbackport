@@ -261,6 +261,20 @@ Device currently: touchlog104 installed.
   Completer likely needs 6.2 runtime services (checkMetadataState
   semantics/layout-string) that 5.7 lacks; hybrid PR remains best.
 
+## touchlog137-138
+- swift_checkMetadataState interposer: logs show completer calls pass
+  (req=0x13F LayoutComplete|NonBlocking, state=0 returned, metas usable).
+  6.2 completer calls: checkMetadataState + getAssociatedTypeWitness +
+  initClassMetadata2 ONLY (IDA sub_101A03F30 audit).
+- Assoc req 0x13F faults inside 5.7 real lookup; mapped to 0xFF ->
+  ASSOC13F-RET usable meta ✓. Completer then faults inside
+  initClassMetadata2 internals (same service the builder fails in).
+  Manual completion would need reimplementing initClassMetadata2
+  (ppc performBasicLayout + superclass copy-down) — deferred.
+- Pattern layout corrected to packed 4-byte compact pointers
+  (Inst@+0, Comp@+4, Flags@+8, Destroy@+0xC, IVar@+0x10, ClassFlags
+  @+0x14, partials@+0x20 class/+0x10 value) — IDA-verified.
+
 ## touchlog135 (CompletionFunction completion attempt)
 - Implemented ppc-path completion in genericMeta (allocate per
   pattern bounds, headers, args, call completer swiftcc, side-cache).
