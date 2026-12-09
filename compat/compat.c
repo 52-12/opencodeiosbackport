@@ -12,6 +12,7 @@
 #include <ucontext.h>
 #include <pthread.h>
 #include <sys/time.h>
+#include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/thread_status.h>
 #include <os/log.h>
@@ -2289,6 +2290,10 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                          (const void *)args, a0, a1, desc);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
+        void *btbuf2[10];
+        int bn2 = backtrace(btbuf2, 10);
+        if (bn2 > 0)
+          backtrace_symbols_fd(btbuf2, bn2, fd);
       }
     }
   }
@@ -2963,6 +2968,10 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
                          (unsigned long)v.state);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
+        void *btbuf[8];
+        int bn = backtrace(btbuf, 8);
+        if (bn > 0)
+          backtrace_symbols_fd(btbuf, bn, fd);
       }
     }
     return v;
