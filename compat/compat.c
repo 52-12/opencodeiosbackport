@@ -55,6 +55,61 @@ static int decLogFd(void) {
 }
 extern int mincore(const void *, size_t, unsigned char *);
 static bool pageMapped(const void *p); /* defined below; used by handler */
+/* Precomputed image ranges for async-signal-safe lookup in the fatal
+ * handler (dladdr takes the dyld lock and can fault/deadlock in signal
+ * context -> handler re-entry _exit(42), the silent-death suspect).
+ * Filled once at constructor time; handler does numeric scans only. */
+extern uint32_t _dyld_image_count(void);
+extern const void *_dyld_get_image_header(uint32_t);
+extern const char *_dyld_get_image_name(uint32_t);
+struct imgRange {
+  uintptr_t base;
+  uintptr_t end;
+  const char *name;
+};
+static struct imgRange imgRanges[160];
+static int imgRangesN;
+static void imgRangesInit(void) {
+  uint32_t n = _dyld_image_count();
+  int cnt = 0;
+  for (uint32_t i = 0; i < n && cnt < 160; i++) {
+    const void *h = _dyld_get_image_header(i);
+    const char *nm = _dyld_get_image_name(i);
+    if (!h || !nm)
+      continue;
+    imgRanges[cnt].base = (uintptr_t)h;
+    imgRanges[cnt].end = 0;
+    imgRanges[cnt].name = nm;
+    cnt++;
+  }
+  /* sort by base ascending (insertion sort, tiny n) */
+  for (int i = 1; i < cnt; i++) {
+    struct imgRange tmp = imgRanges[i];
+    int j = i - 1;
+    while (j >= 0 && imgRanges[j].base > tmp.base) {
+      imgRanges[j + 1] = imgRanges[j];
+      j--;
+    }
+    imgRanges[j + 1] = tmp;
+  }
+  for (int i = 0; i < cnt; i++) {
+    uintptr_t next = (i + 1 < cnt) ? imgRanges[i + 1].base
+                                   : imgRanges[i].base + 0x4000000;
+    imgRanges[i].end = next;
+  }
+  imgRangesN = cnt;
+}
+static const struct imgRange *imgLookup(uintptr_t addr) {
+  for (int i = 0; i < imgRangesN; i++) {
+    if (addr >= imgRanges[i].base && addr < imgRanges[i].end)
+      return &imgRanges[i];
+  }
+  return NULL;
+}
+static int imgNameContains(uintptr_t addr, const char *sub) {
+  const struct imgRange *r = imgLookup(addr);
+  return r && r->name && strstr(r->name, sub) != NULL;
+}
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (decGuardDepth > 0 && decJmpPtr) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
@@ -72,10 +127,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (sig == SIGTRAP && uctx) {
     ucontext_t *uc0 = (ucontext_t *)uctx;
     uint64_t pc0 = uc0->uc_mcontext->__ss.__pc & 0x0000ffffffffffffULL;
-    Dl_info dpc0;
-    if (dladdr((void *)pc0, &dpc0) && dpc0.dli_fbase && dpc0.dli_fname &&
-        strstr(dpc0.dli_fname, "OpenCode.app/OpenCode") &&
-        pc0 - (uint64_t)dpc0.dli_fbase == 0x1a159c4ULL) {
+    const struct imgRange *pcImg0 = imgLookup(pc0);
+    if (pcImg0 && strstr(pcImg0->name, "OpenCode.app/OpenCode") &&
+        pc0 - pcImg0->base == 0x1a159c4ULL) {
       uint64_t *xr0 = uc0->uc_mcontext->__ss.__x;
       uint64_t x5 = xr0[5], x6 = xr0[6];
       int interesting = !x5 || !x6 || !pageMapped((const void *)x6) ||
@@ -108,20 +162,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (n > 0)
             (void)write(fd0, buf, (size_t)n);
           uint64_t f = uc0->uc_mcontext->__ss.__fp;
-          for (int depth = 0; depth < 10 && f && pageMapped((void *)f);
+          for (int depth = 0; depth < 10 && f && pageMapped((void *)f) &&
+               pageMapped((void *)(f + 8));
                depth++) {
             uint64_t next = *(const uint64_t *)f;
             uint64_t r = *(const uint64_t *)(f + 8) &
                          0x0000ffffffffffffULL;
             if (!r)
               break;
-            Dl_info di;
-            if (dladdr((void *)r, &di) && di.dli_fbase) {
-              const char *base = di.dli_fname ? di.dli_fname : "?";
+            const struct imgRange *ri = imgLookup(r);
+            if (ri) {
+              const char *base = ri->name ? ri->name : "?";
               const char *slash = strrchr(base, '/');
               n = snprintf(buf, sizeof(buf), "P159FP %d %s off=0x%llx\n",
                            depth, slash ? slash + 1 : base,
-                           (unsigned long long)(r - (uint64_t)di.dli_fbase));
+                           (unsigned long long)(r - ri->base));
               if (n > 0)
                 (void)write(fd0, buf, (size_t)n);
             }
@@ -165,52 +220,58 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       (void)write(fd, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
     (void)fp; /* FP walk below only for abort/EE8-region faults */
     {
-      Dl_info di;
-      if (dladdr((void *)pc, &di) && di.dli_fbase) {
-        const char *base = di.dli_fname ? di.dli_fname : "?";
+      const struct imgRange *ri;
+      ri = imgLookup(pc & 0x0000ffffffffffffULL);
+      if (ri) {
+        const char *base = ri->name ? ri->name : "?";
         const char *slash = strrchr(base, '/');
         n = snprintf(buf, sizeof(buf), "FATALIMG pc=%s off=0x%llx\n",
                      slash ? slash + 1 : base,
-                     (unsigned long long)(pc - (uint64_t)di.dli_fbase));
+                     (unsigned long long)((pc & 0x0000ffffffffffffULL) -
+                                          ri->base));
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
       }
-      if (dladdr((void *)lr, &di) && di.dli_fbase) {
-        const char *base = di.dli_fname ? di.dli_fname : "?";
+      ri = imgLookup(lr & 0x0000ffffffffffffULL);
+      if (ri) {
+        const char *base = ri->name ? ri->name : "?";
         const char *slash = strrchr(base, '/');
         n = snprintf(buf, sizeof(buf), "FATALIMG lr=%s off=0x%llx\n",
                      slash ? slash + 1 : base,
-                     (unsigned long long)(lr - (uint64_t)di.dli_fbase));
+                     (unsigned long long)((lr & 0x0000ffffffffffffULL) -
+                                          ri->base));
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
       }
     }
     int ee8Region = 0;
     if (sig == SIGSEGV) {
-      Dl_info dpc0;
       uint64_t spc1 = pc & 0x0000ffffffffffffULL;
-      if (dladdr((void *)spc1, &dpc0) && dpc0.dli_fbase && dpc0.dli_fname &&
-          strstr(dpc0.dli_fname, "OpenCode.app/OpenCode")) {
-        uint64_t o0 = spc1 - (uint64_t)dpc0.dli_fbase;
+      const struct imgRange *ri1 = imgLookup(spc1);
+      if (ri1 && strstr(ri1->name, "OpenCode.app/OpenCode")) {
+        uint64_t o0 = spc1 - ri1->base;
         ee8Region = (o0 >= 0x1a02000ULL && o0 <= 0x1a0b000ULL);
       }
     }
     if (sig == SIGABRT || ee8Region) {
       /* Abort/EE8 frames are sane C frames: walk FP chain to find caller. */
       uint64_t f = fp;
-      for (int depth = 0; depth < 14 && f && pageMapped((void *)f); depth++) {
+      for (int depth = 0; depth < 14 && f && pageMapped((void *)f) &&
+           pageMapped((void *)(f + 8));
+           depth++) {
         uint64_t next = *(const uint64_t *)f;
         uint64_t r = *(const uint64_t *)(f + 8);
         if (!r)
           break;
-        Dl_info di;
-        if (dladdr((void *)(r & 0x0000ffffffffffffULL), &di) && di.dli_fbase) {
-          const char *base = di.dli_fname ? di.dli_fname : "?";
+        const struct imgRange *ri =
+            imgLookup(r & 0x0000ffffffffffffULL);
+        if (ri) {
+          const char *base = ri->name ? ri->name : "?";
           const char *slash = strrchr(base, '/');
           n = snprintf(buf, sizeof(buf), "FATALFP %d %s off=0x%llx\n", depth,
                        slash ? slash + 1 : base,
                        (unsigned long long)((r & 0x0000ffffffffffffULL) -
-                                            (uint64_t)di.dli_fbase));
+                                            ri->base));
           if (n > 0)
             (void)write(fd, buf, (size_t)n);
         }
@@ -250,10 +311,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * walker (+0x179xxx): x19 = result buffer — zero first word first
      * so caller reads nil instead of stack garbage. */
     if (sig == SIGTRAP || sig == SIGSEGV) {
-      Dl_info dpc;
       uint64_t spc0 = pc & 0x0000ffffffffffffULL;
-      if (dladdr((void *)spc0, &dpc) && dpc.dli_fname &&
-          strstr(dpc.dli_fname, "libswiftCore")) {
+      const struct imgRange *coreImg = imgLookup(spc0);
+      if (coreImg && strstr(coreImg->name, "libswiftCore")) {
+        Dl_info dpc;
+        dpc.dli_fbase = (void *)coreImg->base;
+        dpc.dli_fname = (char *)coreImg->name;
         /* _convertToAnyHashable meta loads: +0x29364 `ldr x8,[x9,#-8]!`
          * (x9=x20=meta arg) and +0x29440 same shape (x9=x2=meta arg).
          * EE8-flow associated-witness failures pass meta=NULL here;
@@ -295,8 +358,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               }
             }
           }
-          if (!cachedAnyMeta)
-            cachedAnyMeta = anyMetadata();
+          /* cachedAnyMeta pre-cached in constructor; never call the
+           * runtime from signal context (re-entry/lock hazard). */
           uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
           if (woff0 == 0x29364ULL) {
             uint64_t mx = uc->uc_mcontext->__ss.__x[9];
@@ -333,9 +396,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                pageMapped((void *)(f + 8))) {
           uint64_t next = *(const uint64_t *)f;
           uint64_t r = *(const uint64_t *)(f + 8) & 0x0000ffffffffffffULL;
-          Dl_info dri;
-          if (r && dladdr((void *)r, &dri) && dri.dli_fname &&
-              !strstr(dri.dli_fname, "libswiftCore")) {
+          const struct imgRange *ri = r ? imgLookup(r) : NULL;
+          if (ri && !strstr(ri->name, "libswiftCore")) {
             uc->uc_mcontext->__ss.__pc = r;
             uc->uc_mcontext->__ss.__sp = f + 16;
             uc->uc_mcontext->__ss.__x[0] = 0;
@@ -360,9 +422,11 @@ notWalker:
        * field at [X19 + [isa+0xA0]]; canonical-meta isa makes the offset
        * garbage. HeapLocalVariable value offset is 0x20 — retry with it. */
       {
-        Dl_info dpc;
-        if (dladdr((void *)spc, &dpc) && dpc.dli_fbase &&
-            dpc.dli_fname && strstr(dpc.dli_fname, "OpenCode.app/OpenCode")) {
+        const struct imgRange *appImg = imgLookup(spc);
+        if (appImg && strstr(appImg->name, "OpenCode.app/OpenCode")) {
+          Dl_info dpc;
+          dpc.dli_fbase = (void *)appImg->base;
+          dpc.dli_fname = (char *)appImg->name;
           uint64_t off = spc - (uint64_t)dpc.dli_fbase;
           /* EE8-family VWT dispatch at +0x1a00ca0 `ldur x8,[x2,#-8]`:
            * x2=[meta+0x50] is null (pattern-buffer isa). Abandon the
@@ -440,12 +504,12 @@ notWalker:
       if (!pcMapped && !lrMapped)
         goto die; /* wild jump both ends: clean death, no log spam */
       if (pcMapped && lrMapped) {
-        Dl_info dpc, dlr;
-        int havePc = dladdr((void *)spc, &dpc) && dpc.dli_fbase;
-        int haveLr = dladdr((void *)slr, &dlr) && dlr.dli_fbase;
+        const struct imgRange *ipc = imgLookup(spc);
+        const struct imgRange *ilr = imgLookup(slr);
+        int havePc = ipc != NULL;
+        int haveLr = ilr != NULL;
         uint64_t dist = spc > slr ? spc - slr : slr - spc;
-        if (havePc && haveLr && dpc.dli_fbase == dlr.dli_fbase &&
-            dist < 0x200000ULL) {
+        if (havePc && haveLr && ipc == ilr && dist < 0x200000ULL) {
           /* Intra-function fault (e.g. Foundation URL.appending+160,
            * lr=appending+132): pc=lr loops forever; skip insn. If the
            * faulting insn is a load, zero its destination register so
@@ -536,6 +600,8 @@ __attribute__((constructor)) static void init_decGuard(void) {
   sigaction(SIGTRAP, &sa, NULL);
   sigaction(SIGILL, &sa, NULL);
   cachedAnyMeta = anyMetadata(); /* handler-side Any substitution source */
+  imgRangesInit();               /* signal-safe image lookup table */
+  (void)decLogFd();              /* pre-open log fd outside signal context */
 }
 static os_log_t compat_log;
 __attribute__((constructor)) static void init_compat_log(void) {
