@@ -155,7 +155,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   static volatile uint64_t lastPc;
   static volatile uint64_t lastLr;
   static volatile sig_atomic_t walkCount;
-  if (uctx && sig != SIGABRT && ++skipCount <= 2000) {
+  if (uctx && sig != SIGABRT && ++skipCount <= 1000000) {
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
