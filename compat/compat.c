@@ -1582,8 +1582,47 @@ done:
   return result;
 }
 static volatile sig_atomic_t kpWalkLogLeft = 120;
+/* Faulted-getter memo: a getter that faults under our walker re-faults
+ * deterministically; app-level retries (AG invalidation loops) then
+ * spin in fault->longjmp->gate-reset->retry forever (observed silent
+ * stick with _longjmp sampled as main-thread pc). Memoize faulted kp
+ * pointers: later calls return -2 immediately without invoking getter. */
+static volatile uintptr_t kpBadSet[128];
+static volatile int kpBadNext;
+static int kpIsBad(const void *kp) {
+  uintptr_t key = kpStrip(kp);
+  if (!key)
+    return 0;
+  for (int i = 0; i < 128; i++) {
+    if (__atomic_load_n(&kpBadSet[i], __ATOMIC_RELAXED) == key)
+      return 1;
+  }
+  return 0;
+}
+static void kpMarkBad(const void *kp) {
+  uintptr_t key = kpStrip(kp);
+  if (!key)
+    return;
+  int slot = __atomic_fetch_add(&kpBadNext, 1, __ATOMIC_RELAXED) & 127;
+  __atomic_store_n(&kpBadSet[slot], key, __ATOMIC_RELAXED);
+}
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
 int compat_tryWalk(void *out, void *root, const void *kp) {
+  if (kpIsBad(kp)) {
+    kpStage = "cached-bad";
+    if (kpWalkLogLeft > 0) {
+      kpWalkLogLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf), "KPWALK ok=-2 cached-bad kp=%p\n",
+                         kp);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+    return -2;
+  }
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
@@ -1613,8 +1652,10 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
      * to the real walker re-enters getter -> libdispatch "lock
      * recursively" __dispatch_fatal storm. Report -2 instead: caller
      * (trampoline) zeroes the result and returns without re-entry. */
-    if (kpGetterPhase >= 1)
+    if (kpGetterPhase >= 1) {
       ok = -2;
+      kpMarkBad(kp);
+    }
   }
   if (kpWalkLogLeft > 0) {
     kpWalkLogLeft--;
@@ -1696,7 +1737,7 @@ static volatile sig_atomic_t sampAlarms;
 static void sampArm(void) {
   struct itimerval it;
   memset(&it, 0, sizeof(it));
-  it.it_value.tv_usec = 20000;
+  it.it_value.tv_usec = 100000;
   setitimer(ITIMER_REAL, &it, NULL);
 }
 static void sampAlarmHandler(int sig, siginfo_t *info, void *uctx) {
