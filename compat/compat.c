@@ -2624,14 +2624,14 @@ static const void *compat_completeGeneric(const void *desc,
   const unsigned char *pat = gh + 4 + praw;
   if (!pageMapped(pat) || !pageMapped((const char *)pat + 0x30))
     return NULL;
-  uint32_t pflags = *(const uint32_t *)(pat + 0x10);
+  uint32_t pflags = *(const uint32_t *)(pat + 8);
   int hasExtra = (pflags & 1u) != 0;
   /* partial pattern (extra-data first if bit0) */
   const unsigned char *basePat = pat;
   const unsigned char *partial = NULL;
   uint32_t partOffWords = 0, partSizeWords = 0;
   if (hasExtra) {
-    partial = basePat + (isClass ? 0x30 : 0x20);
+    partial = basePat + (isClass ? 0x20 : 0x10);
     if (!pageMapped(partial + 8))
       return NULL;
     partOffWords = *(const uint16_t *)(partial + 4);
@@ -2663,7 +2663,7 @@ static const void *compat_completeGeneric(const void *desc,
       return NULL;
     memset(buf, 0, total);
     canon = (unsigned char *)buf + 8;
-    uint64_t tmplVWT = resolveIndirectable(pat + 0x18);
+    uint64_t tmplVWT = resolveIndirectable(pat + 0x0C);
     if (!tmplVWT || !pageMapped((const void *)(uintptr_t)tmplVWT)) {
       free(buf);
       return NULL;
@@ -2699,8 +2699,8 @@ static const void *compat_completeGeneric(const void *desc,
       return NULL;
     memset(buf, 0, total);
     canon = (unsigned char *)buf + (size_t)negW * 8;
-    uint64_t destroyFn = resolveCompactPtr(pat + 0x18);
-    uint64_t ivarDestroyer = resolveCompactPtr(pat + 0x20);
+    uint64_t destroyFn = resolveCompactPtr(pat + 0x0C);
+    uint64_t ivarDestroyer = resolveCompactPtr(pat + 0x10);
     void *objVWT = getObjectVWT();
     if (!objVWT && builderBuf && pageMapped((const char *)builderBuf - 8))
       objVWT = *(void **)((const char *)builderBuf - 8);
@@ -2712,7 +2712,7 @@ static const void *compat_completeGeneric(const void *desc,
     *(void **)(canon - 8) = objVWT;
     *(uint64_t *)(canon + 0) = 0; /* completer sets class isa/Data */
     *(void **)(canon + 8) = NULL; /* superclass: completer fills */
-    *(uint32_t *)(canon + 40) = *(const uint32_t *)(pat + 0x28);
+    *(uint32_t *)(canon + 40) = *(const uint32_t *)(pat + 0x14);
     *(uint32_t *)(canon + 56) = (negW + posW) * 8;
     *(uint32_t *)(canon + 60) = negW * 8;
     *(void **)(canon + 64) = (void *)(uintptr_t)((uint64_t)desc &
@@ -2751,7 +2751,7 @@ static const void *compat_completeGeneric(const void *desc,
       memcpy(canon + (size_t)immOffW * 8, args, (size_t)numKeyArgs * 8);
   }
   /* Completer (preferred path): pattern.CompletionFunction(canon, ctx, pat) */
-  uint64_t compFn = resolveCompactPtr(pat + 8);
+  uint64_t compFn = resolveCompactPtr(pat + 4);
   if (!compFn) {
     free(buf);
     return NULL;
