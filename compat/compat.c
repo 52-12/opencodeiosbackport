@@ -2622,13 +2622,39 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       break;
     }
   }
-  if (!ours)
+  if (!ours) {
+    static volatile sig_atomic_t mbLeft = 10;
+    if (mbLeft > 0) {
+      mbLeft--;
+      int _fd = decLogFd();
+      if (_fd >= 0) {
+        char _b[192];
+        int _n = snprintf(_b, sizeof(_b), "MANUALBAIL not-ours self=%p\n",
+                          self);
+        if (_n > 0)
+          (void)write(_fd, _b, (size_t)_n);
+      }
+    }
     return 0;
+  }
   unsigned char *canon = (unsigned char *)self;
   if (!pageMapped(canon + 64))
     return 0;
-  if (*(void **)(canon + 8) != NULL)
+  if (*(void **)(canon + 8) != NULL) {
+    static volatile sig_atomic_t mbLeft2 = 10;
+    if (mbLeft2 > 0) {
+      mbLeft2--;
+      int _fd = decLogFd();
+      if (_fd >= 0) {
+        char _b[192];
+        int _n = snprintf(_b, sizeof(_b), "MANUALBAIL super=%p self=%p\n",
+                          *(void **)(canon + 8), self);
+        if (_n > 0)
+          (void)write(_fd, _b, (size_t)_n);
+      }
+    }
     return 0; /* non-root superclass: bail to real init */
+  }
   const void *const *fts = (const void *const *)fieldTypes;
   uint64_t *foffs = (uint64_t *)fieldOffsets;
   if (!pageMapped(fts) || !pageMapped(foffs))
@@ -2637,8 +2663,21 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
   uint64_t maxAlign = 8;
   for (uintptr_t i = 0; i < numFields; i++) {
     const void *tl = fts[i];
-    if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x14))
+    if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x14)) {
+      static volatile sig_atomic_t mbLeft3 = 10;
+      if (mbLeft3 > 0) {
+        mbLeft3--;
+        int _fd = decLogFd();
+        if (_fd >= 0) {
+          char _b[192];
+          int _n = snprintf(_b, sizeof(_b), "MANUALBAIL badtl i=%lu tl=%p\n",
+                            (unsigned long)i, tl);
+          if (_n > 0)
+            (void)write(_fd, _b, (size_t)_n);
+        }
+      }
       return 0;
+    }
     uint64_t sz = *(const uint64_t *)tl;
     uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
     uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
@@ -3457,13 +3496,8 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         break; /* record found but unusable: stop probing */
       }
     }
-    if (!metaUsable(r.meta) && r.meta) {
-      /* Keep the pattern-copy buffer with Incomplete state instead of
-       * fabricating Any (research-dependency-retry: Any pairs collapse
-       * cache identity and manufacture invalidation loops; incomplete
-       * pattern metas settle via caller deferral/default paths). */
-      r.state = 1;
-    }
+    if (!metaUsable(r.meta))
+      r.meta = anyMetadata();
   }
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
@@ -3988,7 +4022,6 @@ struct assocCacheEntry {
   const void *a1, *a2, *a3, *a4;
   struct MetaResp val;
   bool used;
-  uint8_t fails; /* consecutive NULL results (memoize-failure policy) */
 };
 static struct assocCacheEntry assocCache[1024];
 static pthread_mutex_t assocCacheLock = PTHREAD_MUTEX_INITIALIZER;
@@ -4022,30 +4055,8 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
     if (e->req == req && e->a1 == a1 && e->a2 == a2 && e->a3 == a3 &&
         e->a4 == a4) {
       struct MetaResp v = e->val;
-      uint8_t fl = e->fails;
       pthread_mutex_unlock(&assocCacheLock);
-      if (v.meta)
-        return v;
-      if (fl >= 2) {
-        /* Memoized failure: return nil fast without re-calling real
-         * (research-dependency-retry: failure memoization converges;
-         * repeated real calls fault-storm). */
-        static volatile sig_atomic_t ancLeft = 20;
-        if (ancLeft > 0) {
-          ancLeft--;
-          int fd = decLogFd();
-          if (fd >= 0) {
-            char buf[256];
-            int n = snprintf(buf, sizeof(buf),
-                             "ASSOCNULLCACHED req=%#llx a1=%p a2=%p\n",
-                             (unsigned long long)req, a1, a2);
-            if (n > 0)
-              (void)write(fd, buf, (size_t)n);
-          }
-        }
-        return v;
-      }
-      break; /* fails<2: retry real below */
+      return v;
     }
   }
   pthread_mutex_unlock(&assocCacheLock);
@@ -4093,27 +4104,6 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
           backtrace_symbols_fd(btbuf, bn, fd);
       }
     }
-    /* Memoize failure (fails++): after 2 consecutive NULLs for this
-     * exact tuple, lookup returns nil-fast (see cache-hit path). */
-    pthread_mutex_lock(&assocCacheLock);
-    for (int probe = 0; probe < 1024; probe++) {
-      struct assocCacheEntry *e = &assocCache[(slot + probe) & 1023];
-      if (!e->used) {
-        e->used = true;
-        e->req = req; e->a1 = a1; e->a2 = a2; e->a3 = a3; e->a4 = a4;
-        e->val = v;
-        e->fails = 1;
-        break;
-      }
-      if (e->req == req && e->a1 == a1 && e->a2 == a2 && e->a3 == a3 &&
-          e->a4 == a4) {
-        e->val = v;
-        if (e->fails < 250)
-          e->fails++;
-        break;
-      }
-    }
-    pthread_mutex_unlock(&assocCacheLock);
     return v;
   }
   if (req == 0x13F) {
