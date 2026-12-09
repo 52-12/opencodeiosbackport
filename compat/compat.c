@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
 #include <dlfcn.h>
@@ -643,6 +644,58 @@ static void compat_resetOnceTokens(void) {
     }
   }
   onceTokDepth = lo;
+}
+/* Manual __swift5_proto registration (research-conformance-registration):
+ * the 5.7 runtime's image-callback registration SKIPS sections dyld
+ * considers pre-optimized, so 6.2 app conformances never enter
+ * SectionsToScan and SwiftUI-boundary lookups return NULL contexts.
+ * swift_registerProtocolConformances (exported C symbol) pushes the
+ * section directly. Register every loaded image's section once. */
+__attribute__((constructor)) static void init_confReg(void) {
+  typedef void (*regConfFn)(const void *, const void *);
+  regConfFn reg = (regConfFn)dlsym(RTLD_DEFAULT,
+                                   "swift_registerProtocolConformances");
+  if (!reg)
+    reg = (regConfFn)dlsym(RTLD_DEFAULT,
+                           "_swift_registerProtocolConformances");
+  /* Disable the dyld-cache conformance path (env read at first lookup). */
+  setenv("SWIFT_DEBUG_ENABLE_SHARED_CACHE_PROTOCOL_CONFORMANCES", "0", 1);
+  int fd = decLogFd();
+  if (!reg) {
+    if (fd >= 0) {
+      const char *m = "CONFREG unavailable\n";
+      (void)write(fd, m, strlen(m));
+    }
+    return;
+  }
+  uint32_t n = _dyld_image_count();
+  int done = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    const struct mach_header *mh =
+        (const struct mach_header *)_dyld_get_image_header(i);
+    if (!mh)
+      continue;
+    uint64_t sz = 0;
+    const void *sec = getsectiondata(mh, "__TEXT", "__swift5_proto", &sz);
+    if (!sec || sz < 4)
+      continue;
+    reg(sec, (const char *)sec + sz);
+    done++;
+    if (fd >= 0) {
+      const char *nm = _dyld_get_image_name(i);
+      char buf[320];
+      int nn = snprintf(buf, sizeof(buf), "CONFREG img=%s sec=%p sz=%llu\n",
+                        nm ? nm : "?", sec, (unsigned long long)sz);
+      if (nn > 0)
+        (void)write(fd, buf, (size_t)nn);
+    }
+  }
+  if (fd >= 0) {
+    char buf[128];
+    int nn = snprintf(buf, sizeof(buf), "CONFREG done=%d\n", done);
+    if (nn > 0)
+      (void)write(fd, buf, (size_t)nn);
+  }
 }
 __attribute__((constructor)) static void init_decGuard(void) {
   struct sigaction sa;
