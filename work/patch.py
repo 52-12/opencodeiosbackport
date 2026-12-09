@@ -289,9 +289,9 @@ def dylib_name(raw, off):
 # sub_101128994 = SystemActionInbox synchronous send path that traps on 5.7
 # (inlined Mutex/Optional witness layout mismatch). RET = drop the send.
 BIN_PATCHES = [
-    # (EE8 retargeting experiments touchlog71/73 both regressed:
-    # EE8 head bindings source misunderstood. Handler EE8-tail
-    # rescue in compat.c retained. See notes.)
+    # (EE8-family retargeting touchlog71/73/76 all regressed:
+    # context semantics misunderstood at each site. Handler
+    # fault-only translations in compat.c retained. See notes.)
 ]
 
 def patch_macho(path, force_weak, overlays):
