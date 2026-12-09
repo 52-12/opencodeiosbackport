@@ -354,6 +354,28 @@ Device currently: touchlog104 installed.
   registration slot-seeding; memo split + Any-guard (§5
   walk-rescue note) as touchlog162 candidates.
 
+## touchlog162-163 (memo split + SEED162 + slide fix)
+- Memo split (ns C for v1) + v1 Any-guard/usable-gate + V1TRES
+  discriminator implemented. SEED162 initially no-oped:
+  _dyld_get_image_header(0) slide wrong (0x254c000 vs true
+  0x1fc000) — fixed by locating main image by name (163:
+  SEED162 meta=1 wt=1 verified, slots seeded Any|1 +
+  sentinelWT). V1TRES never fired in sampled launches.
+- Death (3/3 deterministic, ~835 lines): root sig11 at
+  libswiftCore+0x3da11c (dealloc dispatch, x20=0, lr=app+
+  0xa39cf4) -> existing dealloc-skip rescue jumps epilogue ->
+  pc=0 -> garbage concurrency frame (x19=DATA ptr) -> SIGBUS
+  fetch-walk through __DATA app+0x206b980..0x206ba84 (65
+  skips) -> DIELOG walk. Tier G does NOT fire here (frame
+  shape mismatch at root). winctx=0, runtimer fired=0.
+- gdbsnap same-launch capture attempts: app dies <1-2s;
+  freeze-at-exec snapshots pre-IMGMAP (too early). Snap at
+  +3s (161) showed all threads kernel-blocked (mach_msg),
+  one bg thread malloc-lock-blocked (matches SAMP x53).
+- Subagent tracing dealloc-chain provenance
+  (research-dealloc-chain.md): candidates = fix/disable
+  dealloc-skip rescue vs upstream object-creation fix.
+
 ## touchlog157-158 (abort forensics)
 - SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
   attributed to libswiftSymbolsCompat by imgLookup is WRONG
