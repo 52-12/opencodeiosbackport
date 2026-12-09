@@ -163,3 +163,12 @@ Device currently: touchlog104 installed.
   pursued: patch libunwind step() entry or LLDB register-rewrite
   to force-return the in-flight unwind, then replace handler
   with skip-logic in memory and walk faults interactively.
+- Attempted: Frida detach restores patchCode (stub/step patches lost
+  between sessions; stub adrp left as nop -> threads fault-looped on
+  br x16). Restored adrp + step()->retab + handler-entry->ret in one
+  session: threads froze at stub+4 with no logging/signaling
+  (likely stdio-lock deadlock from fault-interrupted fprintf in
+  handler). Frida context reads may also be stale for these threads.
+  Next dynamic step needs LLDB register-rewrite on stopped threads
+  (LLDB attach stops them cleanly; batch cmds stall on unwind).
+  Specimen left installed/alive (typerec18, GUI up).
