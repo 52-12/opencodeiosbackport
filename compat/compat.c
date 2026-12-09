@@ -123,6 +123,9 @@ static int imgNameContains(uintptr_t addr, const char *sub) {
 static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
                                      uintptr_t numFields, void *fieldTypes,
                                      void *fieldOffsets);
+static int compat_tryManualStructInit(void *self, uintptr_t flags,
+                                      uintptr_t numFields, void *fieldTypes,
+                                      void *fieldOffsets);
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (decGuardDepth > 0 && decJmpPtr) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
@@ -1938,6 +1941,8 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
                           uintptr_t a2, void *a3, void *a4) {
   if (compat_tryManualClassInit(id, self, a1, a2, a3, a4))
     return;
+  if (id == 2 && compat_tryManualStructInit(self, a1, a2, a3, a4))
+    return;
   if (initLogLeft <= 0)
     return;
   initLogLeft--;
@@ -2664,6 +2669,97 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
   initSkipFlag = 1;
   return 1;
 }
+/* Manual struct layout (ppc performBasicLayout) for our completion
+ * canons: compute offsets, clone+publish VWT layout, clear Incomplete.
+ * Replaces faulting real swift_initStructMetadata (5.7) on 6.2
+ * descriptors. Enum init variants (trampoline ids 3/4/5) not handled. */
+static int compat_tryManualStructInit(void *self, uintptr_t flags,
+                                      uintptr_t numFields, void *fieldTypes,
+                                      void *fieldOffsets) {
+  if (!self || !fieldTypes || !fieldOffsets || numFields > 1024)
+    return 0;
+  int ours = 0;
+  for (int i = 0; i < 64; i++) {
+    if (completeCache[i].canon == self) {
+      ours = 1;
+      break;
+    }
+  }
+  if (!ours)
+    return 0;
+  unsigned char *canon = (unsigned char *)self;
+  if (!pageMapped(canon) || !pageMapped(canon - 8))
+    return 0;
+  void *tmpl = *(void **)(canon - 8);
+  if (!tmpl || !pageMapped(tmpl) || !pageMapped((const char *)tmpl + 0x58))
+    return 0;
+  const void *const *fts = (const void *const *)fieldTypes;
+  uint32_t *foffs = (uint32_t *)fieldOffsets;
+  if (!pageMapped(fts) || !pageMapped(foffs))
+    return 0;
+  uint64_t size = 0;
+  uint32_t alignMask = 0;
+  uint32_t outFlags = 0;
+  uint32_t extra = 0;
+  for (uintptr_t i = 0; i < numFields; i++) {
+    const void *tl = fts[i];
+    if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x18))
+      return 0;
+    uint64_t fsz = *(const uint64_t *)tl;
+    uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
+    uint32_t fextra = *(const uint32_t *)((const char *)tl + 0x14);
+    uint64_t fm = (uint64_t)(fl & 0xFFu);
+    if (fsz > 0x100000 || fm > 4095)
+      return 0;
+    size = (size + fm) & ~fm;
+    foffs[i] = (uint32_t)size;
+    size += fsz;
+    if (fm > alignMask)
+      alignMask = (uint32_t)fm;
+    if (fl & (1u << 16))
+      outFlags |= (1u << 16);
+    if (fl & (1u << 20))
+      outFlags |= (1u << 20);
+    if (fextra > extra)
+      extra = fextra;
+  }
+  uint64_t stride = (size < 1 ? 1 : size);
+  stride = (stride + alignMask) & ~(uint64_t)alignMask;
+  if ((outFlags & (1u << 20)) || size > 24 || alignMask > 7)
+    outFlags |= (1u << 17);
+  outFlags |= alignMask;
+  unsigned char *vwt = NULL;
+  if (flags & 0x100u) {
+    vwt = (unsigned char *)tmpl;
+  } else {
+    vwt = (unsigned char *)malloc(0x60);
+    if (!vwt)
+      return 0;
+    memcpy(vwt, tmpl, 0x60);
+  }
+  *(uint32_t *)(vwt + 0x50) &= ~0x400000u;
+  *(uint64_t *)(vwt + 0x40) = size;
+  *(uint64_t *)(vwt + 0x48) = stride;
+  *(uint32_t *)(vwt + 0x50) = (*(uint32_t *)(vwt + 0x50) & ~0xFFu) | outFlags;
+  *(uint32_t *)(vwt + 0x54) = extra;
+  *(void **)(canon - 8) = vwt;
+  {
+    int _fd = decLogFd();
+    if (_fd >= 0) {
+      char _b[256];
+      int _n = snprintf(_b, sizeof(_b),
+                        "MANUALINIT-S self=%p fields=%lu size=%llu "
+                        "stride=%llu flags=%x\n",
+                        self, (unsigned long)numFields,
+                        (unsigned long long)size, (unsigned long long)stride,
+                        outFlags);
+      if (_n > 0)
+        (void)write(_fd, _b, (size_t)_n);
+    }
+  }
+  initSkipFlag = 1;
+  return 1;
+}
 static void callCompleter(void *fn, void *canon, void *ctx, const void *pat) {
   register void *r0 asm("x9") = canon;
   register void *r1 asm("x10") = ctx;
@@ -2992,6 +3088,28 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         decJmpPtr = _prev2;
       }
       if (dm && metaLoose(dm)) {
+        /* Try completion first: decoder pattern -> completed canonical
+         * (valid for both EE8 6.2-offset readers and runtime). */
+        const void *done = NULL;
+        {
+          sigjmp_buf _jb9;
+          sigjmp_buf *_prev9 = decJmpPtr;
+          decJmpPtr = &_jb9;
+          if (sigsetjmp(_jb9, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            done = compat_completeGeneric(desc, args, dm);
+            decGuardDepth--;
+            decJmpPtr = _prev9;
+          } else {
+            decGuardDepth--;
+            decJmpPtr = _prev9;
+          }
+        }
+        if (done && metaUsable(done)) {
+          struct MetaResp rr = {done, 0};
+          return rr;
+        }
         struct MetaResp rr = {dm, 0};
         return rr;
       }
