@@ -308,6 +308,27 @@ Device currently: touchlog104 installed.
   Subagent tasked: fork witchan/ios-mcp + fix install_app LS bug
   vs TrollStore code + survey its 128 forks for prior fixes
   (notes/ios-mcp-fork-fix.md pending).
+- NOTE segstats winctx metric counts substring
+  "windowWithContextId" (swizzle-install line) — real
+  `windowWithContextId ctx` = 0 in ALL segments (grep-verified
+  touches160.log). runtimer fired = 0 everywhere (scheduled=26).
+
+## touchlog160 (hybridize OFF A/B)
+- hybridize() early-return pat. Death flavor changes ABRT ->
+  SEGV walk (DIELOG walk skip=79 walk=65, pc/lr dist 0x104 —
+  same DictionaryStorage witness-thunk family, lr ~0x188425C
+  pattern). Segments longer (944-1714 vs ~460) but winctx=0,
+  runtimer fired=0 in 3/3 launches. Hybridize was implicated
+  in ABRT chain but is NOT the sole gate; keep OFF pending
+  walk-rescue research (subagent: research-walk-rescue.md).
+- ABSCAN libswiftCore offs resolved via Frida DebugSymbol in
+  SpringBoard: 0x3ece70=swift_checkMetadataState,
+  0x404c9c=swift_getTypeByMangledNode, others redacted
+  (0x3efc50 search-loop mid-function).
+- ios-mcp fork stability: server died twice after resprings
+  following Frida/LLDB attaches to SpringBoard; passive
+  health-checks stable 2min+. AVOID attaching debuggers to
+  SpringBoard; Frida spawn-sh (child process) is safe.
 
 ## touchlog157-158 (abort forensics)
 - SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
