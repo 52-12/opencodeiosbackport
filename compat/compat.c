@@ -698,6 +698,57 @@ notWalker:
           }
         }
       }
+      /* Core-brk rescues (touchlog172, research-release-abort):
+       * checkMetadataState helpers brk #0xc472 on garbage meta;
+       * handler pc+=4 manufactured the SIGABRT chain (getCache
+       * unreachable). Helper brk: resume at lr with x0=1 (leaf helper,
+       * no frame writes). F3 brk: jump to epilogue +0x3ecea4, x1=0
+       * (epilogue mov x0,x20 yields {metadata, Complete}). */
+      {
+        static volatile sig_atomic_t brkCoreLeft = 32;
+        uint64_t spcC = hStrip(pc);
+        const struct imgRange *coreC = imgLookup(spcC);
+        if (coreC && strstr(coreC->name, "libswiftCore")) {
+          uint64_t offC = spcC - coreC->base;
+          uint64_t slrC = hStrip(lr);
+          if ((offC == 0x3e0f58ULL || offC == 0x3e0ff8ULL) &&
+              slrC == coreC->base + 0x3ecea0ULL) {
+            if (brkCoreLeft > 0) {
+              brkCoreLeft--;
+              int _fd = decLogFd();
+              if (_fd >= 0) {
+                char _b[160];
+                int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=BRKHELPER off=%llx\n",
+                                  (unsigned long long)offC);
+                if (_n > 0)
+                  (void)write(_fd, _b, (size_t)_n);
+              }
+            }
+            uc->uc_mcontext->__ss.__x[0] = 1;
+            uc->uc_mcontext->__ss.__pc = slrC;
+            uc->uc_mcontext->__ss.__lr = slrC;
+            decInHandler = 0;
+            return;
+          }
+          if (offC == 0x3ecef4ULL || offC == 0x3ed0c0ULL) {
+            if (brkCoreLeft > 0) {
+              brkCoreLeft--;
+              int _fd = decLogFd();
+              if (_fd >= 0) {
+                char _b[160];
+                int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=BRKF3 off=%llx\n",
+                                  (unsigned long long)offC);
+                if (_n > 0)
+                  (void)write(_fd, _b, (size_t)_n);
+              }
+            }
+            uc->uc_mcontext->__ss.__x[1] = 0;
+            uc->uc_mcontext->__ss.__pc = coreC->base + 0x3ecea4ULL;
+            decInHandler = 0;
+            return;
+          }
+        }
+      }
       uc->uc_mcontext->__ss.__pc = hStrip(pc) + 4; /* stripped (161) */
       decInHandler = 0;
       return;
