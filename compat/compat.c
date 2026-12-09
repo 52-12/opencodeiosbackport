@@ -365,15 +365,15 @@ notWalker:
             dpc.dli_fname && strstr(dpc.dli_fname, "OpenCode.app/OpenCode")) {
           uint64_t off = spc - (uint64_t)dpc.dli_fbase;
           /* EE8-family VWT dispatch at +0x1a00ca0 `ldur x8,[x2,#-8]`:
-           * x2=[meta+0x50] is null (pattern-buffer isa). Substitute Any
-           * meta and retry: [Any-8] VWT + slot+0x20 call proceeds. */
+           * x2=[meta+0x50] is null (pattern-buffer isa). Abandon the
+           * witness call: jump to epilogue (+0x1a00cb4 mov x0,x20...)
+           * returning x20 unchanged. (Any-meta substitution tried in
+           * touchlog121 dispatched wrong-type assign -> death.) */
           if (off == 0x1a00ca0ULL) {
             uint64_t x2v = uc->uc_mcontext->__ss.__x[2];
-            if (!cachedAnyMeta)
-              cachedAnyMeta = anyMetadata();
-            if (cachedAnyMeta &&
-                (!x2v || !pageMapped((const void *)(x2v - 8)))) {
-              uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
+            if (!x2v || !pageMapped((const void *)(x2v - 8))) {
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase + 0x1a00cb4ULL;
               decInHandler = 0;
               return;
             }
