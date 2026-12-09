@@ -109,3 +109,21 @@ Device currently: touchlog104 installed.
   BIN_PATCH entry-log trampoline at 159C4 (X5/X6 + bt) in patch.py,
   or log inside sub_100019748-equivalent PLT... (app-internal, needs
   binary patch). Pack instantiation only if CONFGEN ever fires.
+
+## touchlog113-118 follow-ups
+- BIN_PATCH brk probe at 159C4 (patch.py + handler emulation):
+  first call has VALID x5/x6/w6 — nulls are born INSIDE EE8 from
+  the PR pattern-buffer isa, not at 159C4 entry.
+- PRARG: generic arg M valid (kind=0x200, usable) yet builder
+  returns pattern buffer (state=0 Complete, word0=VWT-ptr,
+  sz=8 template VWT) -> metaUsable Kind-gate rejects -> Any.
+- Narrow hybridize revival (touchlog118): for PersistentReference
+  descriptors only, hybridize(pattern, Kind=0) when real unusable;
+  heap-size fallback to template sizing (builder pool != malloc).
+  PRHYB usable=1 verified; ASSOCNULL eliminated in PR-reaching
+  launches (262 lines, deaths moved to EE8 null-box faults
+  0x1a0258c/0x1a02780 + libswiftCore null derefs).
+- Other launches die earlier (~91 lines): KP getter guard-fault
+  (ok=-2 zero result) -> caller derefs null+0x2c in libswiftCore
+  +0x3da11c. Race decides which wall hits first.
+- genericMeta table fallback now passes generic args (was NULL).
