@@ -313,7 +313,45 @@ _\NAME:
 .endm
 KP_TRAMP swift_getAtPartialKeyPath, compat_logPartialKeyPath, real_getAtPartialKeyPathFn
 
-KP_TRAMP swift_getAtKeyPath, compat_logKeyPath, real_getAtKeyPathFn
+.globl _swift_getAtKeyPath
+_swift_getAtKeyPath:
+    sub sp, sp, #48
+    str x0, [sp, #0]
+    str x1, [sp, #8]
+    str x8, [sp, #16]
+    str x30, [sp, #24]
+    mov x2, x1
+    mov x1, x0
+    mov x0, x8
+    ldr x3, [sp, #24]
+    bl _compat_logKeyPath
+    ldr x2, [sp, #8]
+    ldr x1, [sp, #0]
+    ldr x0, [sp, #16]
+    bl _compat_tryWalk
+    cmp w0, #1
+    b.eq 2f
+    cmp w0, #-2
+    b.eq 3f
+    b 1f
+2:  ldr x30, [sp, #24]
+    add sp, sp, #48
+    ret
+3:  /* Getter faulted under guard (may hold dispatch_once ulock):
+     * zero first result word and return; NEVER fall back. */
+    ldr x16, [sp, #16]
+    str xzr, [x16]
+    ldr x30, [sp, #24]
+    add sp, sp, #48
+    ret
+1:  ldr x0, [sp, #0]
+    ldr x1, [sp, #8]
+    ldr x8, [sp, #16]
+    ldr x30, [sp, #24]
+    add sp, sp, #48
+    adrp x16, _real_getAtKeyPathFn@PAGE
+    ldr x16, [x16, _real_getAtKeyPathFn@PAGEOFF]
+    br x16
 
 /* Classic metadata init logging trampolines (passthrough):
  * save x0-x4, log-before, call real, log-after (fieldOffsets). */

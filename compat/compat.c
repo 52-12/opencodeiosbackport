@@ -10,6 +10,9 @@
 #include <signal.h>
 #include <setjmp.h>
 #include <ucontext.h>
+#include <pthread.h>
+#include <mach/mach.h>
+#include <mach/thread_status.h>
 #include <os/log.h>
 
 /* Guard for risky decoder calls into metadata accessors / generic builder:
@@ -154,7 +157,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           strstr(dpc.dli_fname, "libswiftCore")) {
         uint64_t woff = spc0 - (uint64_t)dpc.dli_fbase;
         int inWalker = (woff >= 0x179000ULL && woff < 0x17A000ULL) ||
-                       (woff >= 0x37000ULL && woff < 0x39000ULL);
+                       (woff >= 0x37000ULL && woff < 0x39000ULL) ||
+                       (woff >= 0x29000ULL && woff < 0x2B000ULL);
         if (sig == SIGSEGV && !inWalker)
           goto notWalker;
         if (woff >= 0x179000ULL && woff < 0x17A000ULL) {
@@ -199,6 +203,18 @@ notWalker:
         if (dladdr((void *)spc, &dpc) && dpc.dli_fbase &&
             dpc.dli_fname && strstr(dpc.dli_fname, "OpenCode.app/OpenCode")) {
           uint64_t off = spc - (uint64_t)dpc.dli_fbase;
+          /* sub_101A02500 box reads with null box (upstream zero-rescue
+           * fallout): 0x1a02780 LDR X20,[X27,#0x10] and 0x1a02784
+           * LDR X8,[X20,#0x10] — the CBZ target +0x1a027ac zeroes the
+           * src existential; jump there instead of insn-skip looping. */
+          if ((off == 0x1a02780ULL && uc->uc_mcontext->__ss.__x[27] == 0) ||
+              (off == 0x1a02784ULL && uc->uc_mcontext->__ss.__x[20] == 0)) {
+            uc->uc_mcontext->__ss.__x[20] = 0;
+            uc->uc_mcontext->__ss.__pc =
+                (uint64_t)dpc.dli_fbase + 0x1a027acULL;
+            decInHandler = 0;
+            return;
+          }
           if (off >= 0x1a09398ULL && off <= 0x1a093a8ULL) {
             /* skip the offset load, substitute box value offset 0x20 */
             uc->uc_mcontext->__ss.__x[8] = 0x20;
@@ -804,12 +820,40 @@ static void kpLogLine(const char *tag, const void *out, const void *root,
     asm volatile(".inst 0xdac11949" : "+r"(xv) : "r"(mv));
     w0a = xv;
   }
-  char buf[768];
+  /* KPX: root/value meta derivation probe (isa+0x80/+0x88 per C++ walker) */
+  const void *rootM = NULL, *valM = NULL;
+  unsigned long long rootSz = 0, valSz = 0;
+  uint32_t bh = 0, comp0 = 0;
+  {
+    const void *isa = (const void *)(uintptr_t)w0s;
+    if (isa && pageMapped((const char *)isa + 0x90)) {
+      rootM = (const void *)((uintptr_t)(*(void *const *)((const char *)isa + 0x80)) &
+                              0x0000ffffffffffffULL);
+      valM = (const void *)((uintptr_t)(*(void *const *)((const char *)isa + 0x88)) &
+                             0x0000ffffffffffffULL);
+      if (rootM && pageMapped((const char *)rootM - 8)) {
+        const void *v = *(void *const *)((const char *)rootM - 8);
+        if (v && pageMapped((const char *)v + 0x48))
+          rootSz = *(const uint64_t *)((const char *)v + 0x40);
+      }
+      if (valM && pageMapped((const char *)valM - 8)) {
+        const void *v = *(void *const *)((const char *)valM - 8);
+        if (v && pageMapped((const char *)v + 0x48))
+          valSz = *(const uint64_t *)((const char *)v + 0x40);
+      }
+    }
+    if (kp && pageMapped((const char *)kp + 36)) {
+      bh = *(const uint32_t *)((const char *)kp + 24);
+      comp0 = *(const uint32_t *)((const char *)kp + 32);
+    }
+  }
+  char buf[1024];
   int n = snprintf(buf, sizeof(buf),
                    "%s out=%p root=%p kp=%p ra=%s+0x%llx w0=%llx w0s=%llx "
-                   "w0a=%llx w1=%llx w2=%llx w3=%llx w4=%llx w5=%llx\n",
+                   "w0a=%llx w1=%llx w2=%llx w3=%llx w4=%llx w5=%llx "
+                   "rootM=%p rootSz=%llu valM=%p valSz=%llu bh=%x comp0=%x\n",
                    tag, out, root, kp, img, off, w[0], w0s, w0a, w[1], w[2],
-                   w[3], w[4], w[5]);
+                   w[3], w[4], w[5], rootM, rootSz, valM, valSz, bh, comp0);
   if (n > 0)
     (void)write(fd, buf, (size_t)n);
 }
@@ -959,26 +1003,40 @@ static int kpMetaSize(const void *meta, size_t *outSize) {
   return 1;
 }
 static void kpCallGetter(void *getter, void *result, void *base,
-                         void *argBuf, size_t argSize) {
+                         void *argBuf, size_t argSize, uint64_t *ret0,
+                         uint64_t *ret1) {
   register void *rOut asm("x9") = result;
   register void *rBase asm("x10") = base;
   register void *rArg asm("x11") = argBuf;
   register size_t rSize asm("x12") = argSize;
   register void *rFn asm("x13") = getter;
-  asm volatile("mov x8, %[out]\n"
+  uint64_t o0 = 0, o1 = 0;
+  asm volatile("str x30, [sp, #-16]!\n"
+               "mov x8, %[out]\n"
                "mov x0, %[base]\n"
                "mov x1, %[arg]\n"
                "mov x2, %[sz]\n"
                "blr %[fn]\n"
-               :
+               "mov %[r0], x0\n"
+               "mov %[r1], x1\n"
+               "ldr x30, [sp], #16\n"
+               : [r0] "=r"(o0), [r1] "=r"(o1)
                : [out] "r"(rOut), [base] "r"(rBase), [arg] "r"(rArg),
                  [sz] "r"(rSize), [fn] "r"(rFn)
                : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
                  "x8", "x14", "x15", "x16", "x17");
+  *ret0 = o0;
+  *ret1 = o1;
 }
+static __thread int kpGetterPhase;
+static __thread const char *kpStage;
 int compat_kpWalk(void *out, void *root, const void *kp) {
-  if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 0x20))
+  kpGetterPhase = 0;
+  kpStage = "entry";
+  if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 0x20)) {
+    kpStage = "kp-unmapped";
     return 0;
+  }
   const unsigned char *k = (const unsigned char *)kp;
   uint32_t bh = *(const uint32_t *)(k + 24);
   size_t compSize = bh & 0xFFFFFFu;
@@ -1053,30 +1111,89 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
       uint32_t idRes = payload & 0xFu;
       int hasArgs = (payload >> 19) & 1u;
       int settable = (payload >> 22) & 1u;
-      if (hasArgs || idRes != 0)
+      int extArgs = (payload & 0x10u) != 0;
+      const unsigned char *argData = body + 12;
+      size_t argSize = 0;
+      if (idRes != 0) {
+        kpStage = "comp-unresolved";
         goto done;
+      }
       bodySize = 20 + (settable ? 8 : 0); /* skew4+id8+getter8(+setter8) */
-      if (!pageMapped(body + bodySize))
+      if (hasArgs) {
+        /* Argument header: {size, witnesses} after accessors, then data
+         * (5.7 _computedArgumentHeaderPointer). */
+        const unsigned char *argHdr =
+            body + 4 + 8 * (settable ? 3 : 2);
+        if (!pageMapped(argHdr + 16)) {
+          kpStage = "comp-arghdr";
+          goto done;
+        }
+        int64_t asz = *(const int64_t *)argHdr;
+        if (asz < 0 || asz > 0x10000) {
+          kpStage = "comp-asize";
+          goto done;
+        }
+        argData = argHdr + 16 + (extArgs ? 8 : 0);
+        argSize = (size_t)asz;
+        bodySize += 16 + argSize + (extArgs ? 8 : 0);
+        if (!pageMapped(argData + argSize) || body + bodySize > end + 8) {
+          kpStage = "comp-argdata";
+          goto done;
+        }
+      }
+      if (!pageMapped(body + bodySize)) {
+        kpStage = "comp-body-unmapped";
         goto done;
+      }
       void *getter = (void *)kpStrip(*(void *const *)(body + 12));
-      if (!getter || !pageMapped(getter))
+      if (!getter || !pageMapped(getter)) {
+        kpStage = "comp-getter-bad";
         goto done;
+      }
+      {
+        Dl_info di;
+        if (dladdr(getter, &di) == 0 || !di.dli_fname ||
+            !(strstr(di.dli_fname, "OpenCode.app/OpenCode") ||
+              strstr(di.dli_fname, "libswiftCore"))) {
+          kpStage = "comp-getter-image";
+          goto done;
+        }
+      }
       /* next meta (intermediate or value) for temp sizing */
       {
         const unsigned char *after = body + bodySize;
-        if (after < end - 8) {
+        if (after + 8 <= end) {
           nextMeta = (const void *)kpStrip(*(void *const *)after);
         } else {
           nextMeta = valueMeta;
         }
       }
       size_t tsize = 0;
-      if (!kpMetaSize(nextMeta, &tsize))
+      if (!kpMetaSize(nextMeta, &tsize) || tsize > 0x1000) {
+        kpStage = "comp-tsize";
         goto done;
+      }
       void *nt = malloc(tsize ? tsize : 8);
-      if (!nt)
+      if (!nt) {
+        kpStage = "comp-malloc";
         goto done;
-      kpCallGetter(getter, nt, (void *)cur, NULL, 0);
+      }
+      memset(nt, 0, tsize ? tsize : 8);
+      kpGetterPhase = 1;
+      {
+        uint64_t gr0 = 0, gr1 = 0;
+        /* Real walker passes accessors._value (getter slot addr) as the
+         * no-argument argument pointer, else the argument data pointer
+         * (5.7 KeyPath.swift). */
+        kpCallGetter(getter, nt, (void *)cur, (void *)argData, argSize, &gr0,
+                     &gr1);
+        if (tsize <= 16 && gr0 != (uint64_t)(uintptr_t)nt) {
+          /* Direct register return: value is in x0/x1, buffer untouched. */
+          uint64_t pair[2] = {gr0, gr1};
+          size_t cp = tsize < 16 ? tsize : 16;
+          memcpy(nt, pair, cp);
+        }
+      }
       if (temp)
         free(temp);
       temp = nt;
@@ -1121,7 +1238,7 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
   }
   {
     size_t vsz = 0;
-    if (!kpMetaSize(valueMeta, &vsz))
+    if (!kpMetaSize(valueMeta, &vsz) || vsz > 0x1000)
       goto done;
     if (vsz && !pageMapped((const char *)cur + vsz - 1))
       goto done;
@@ -1134,22 +1251,128 @@ done:
     free(temp);
   return result;
 }
+static volatile sig_atomic_t kpWalkLogLeft = 120;
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
 int compat_tryWalk(void *out, void *root, const void *kp) {
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   int ok = 0;
-  if (sigsetjmp(_jb, 1) == 0) {
+  int ljSig = 0;
+  int sjv = sigsetjmp(_jb, 1);
+  if (sjv == 0) {
     decGuardDepth++;
     ok = compat_kpWalk(out, root, kp);
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
+    ljSig = sjv;
     decGuardDepth--;
     decJmpPtr = _prev;
+    /* Fault landed here. If a getter was in flight it may hold a
+     * dispatch_once ulock (getter touching a lazy global): falling back
+     * to the real walker re-enters getter -> libdispatch "lock
+     * recursively" __dispatch_fatal storm. Report -2 instead: caller
+     * (trampoline) zeroes the result and returns without re-entry. */
+    if (kpGetterPhase >= 1)
+      ok = -2;
+  }
+  if (kpWalkLogLeft > 0) {
+    kpWalkLogLeft--;
+    int fd = decLogFd();
+    if (fd >= 0) {
+      unsigned long long w0 = 0;
+      if (kp && pageMapped(kp))
+        w0 = *(const uint64_t *)kp;
+      char buf[256];
+      int n = snprintf(buf, sizeof(buf),
+                       "KPWALK ok=%d lj=%d stage=%s kp=%p out0=%llx\n", ok,
+                       ljSig, kpStage ? kpStage : "?", kp, w0);
+      if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    }
   }
   return ok;
+}
+/* ---- main-thread sampler (diagnostic) -----------------------------------
+ * Background thread ticks every 2s and SIGURG-samples the main thread's
+ * FP chain into touches.log. Tells hang (ticks continue, same stack)
+ * from death (ticks stop) without a debugger. */
+static pthread_t sampMainThread;
+static volatile sig_atomic_t sampInHandler;
+static void sampHandler(int sig, siginfo_t *info, void *uctx) {
+  (void)sig;
+  (void)info;
+  if (sampInHandler)
+    return;
+  sampInHandler = 1;
+  int fd = decLogFd();
+  if (fd >= 0 && uctx) {
+    ucontext_t *uc = (ucontext_t *)uctx;
+    uint64_t addrs[14];
+    int n = 0;
+    addrs[n++] = uc->uc_mcontext->__ss.__pc;
+    uint64_t f = uc->uc_mcontext->__ss.__fp;
+    int tries = 0;
+    while (f && n < 14 && tries++ < 40 && pageMapped((void *)f) &&
+           pageMapped((void *)(f + 8))) {
+      uint64_t r = *(const uint64_t *)(f + 8) & 0x0000ffffffffffffULL;
+      if (r)
+        addrs[n++] = r;
+      uint64_t next = *(const uint64_t *)f;
+      if (!next || next <= f)
+        break;
+      f = next;
+    }
+    /* Async-safe only: manual hex (snprintf/dladdr take locks and can
+     * deadlock against the interrupted main thread). Raw addresses are
+     * resolved offline via a known pc/base pair from FATALIMG lines. */
+    static const char hexd[] = "0123456789abcdef";
+    for (int i = 0; i < n; i++) {
+      char buf[40];
+      int p = 0;
+      buf[p++] = 'S';
+      buf[p++] = 'A';
+      buf[p++] = 'M';
+      buf[p++] = 'P';
+      buf[p++] = ' ';
+      buf[p++] = '0' + (i / 10);
+      buf[p++] = '0' + (i % 10);
+      buf[p++] = ' ';
+      uint64_t v = addrs[i];
+      for (int s = 60; s >= 0; s -= 4)
+        buf[p++] = hexd[(v >> s) & 0xf];
+      buf[p++] = '\n';
+      (void)write(fd, buf, (size_t)p);
+    }
+  }
+  sampInHandler = 0;
+}
+/* Alarm-based sampler: SIGALRM handler (sampHandler, async-safe manual
+ * hex) dumps the interrupted main thread's FP chain. Armed at +5s from
+ * ctor, re-armed up to 3 times by the handler itself. Thread-based
+ * variants (pthread_kill/mach suspend) blocked in this environment;
+ * alarm delivery to the main thread is unconditional. */
+static volatile sig_atomic_t sampAlarms;
+static void sampAlarmHandler(int sig, siginfo_t *info, void *uctx) {
+  sampHandler(sig, info, uctx);
+  if (++sampAlarms < 3)
+    alarm(4);
+}
+__attribute__((constructor)) static void init_sampler(void) {
+  sampMainThread = pthread_self(); /* constructors run on the main thread */
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_sigaction = sampAlarmHandler;
+  sa.sa_flags = SA_SIGINFO;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGALRM, &sa, NULL);
+  alarm(5);
+  int fd0 = decLogFd();
+  if (fd0 >= 0) {
+    const char *msg = "HB2 alarm-armed\n";
+    (void)write(fd0, msg, strlen(msg));
+  }
 }
 void compat_fakeKeyPathOut(void *out) {
   if (out && pageMapped(out))
