@@ -1,0 +1,53 @@
+# Status touchlog104 (HEAD after 01752ed + metaUsable Kind gate)
+
+## Verified wins this round
+- KP walker v3: computed-with-arguments KPs walk OK (KPWALK ok=1);
+  getter-phase faults return -2 (no fallback re-entry).
+- libdispatch __dispatch_fatal storms root-caused (LLDB disasm):
+  guarded walker abandoned dispatch_once ulock -> fallback recursive
+  lock fatal. Fixed: swift_once interposer (TLS token stack) +
+  abandoned-gate reset (CAS->0 + __ulock_wake 0x01000102) on guard
+  longjmp, tryWalk-armed only.
+- _convertToAnyHashable NULL-meta loads (libswiftCore+0x29364/
+  +0x29440, LLDB-verified) substitute cached Any meta (lazy init).
+- metaUsable now requires Kind word <= 0x7FF. PRMETA probe showed
+  PersistentReference metas from real builder have a POINTER at word0
+  (0x1fd08ff40), i.e. pattern/incomplete buffers passing VWT checks.
+  genericMeta falls back to usable-only decoder, else Any.
+- Research subagents x3: work/notes/research-{backports,
+  keypath-62-vs-57,once-metadata-62}.md. No public equivalent;
+  canonical-relative metadata layout identical 5.7<->6.2 except
+  layoutString front word; keypath ABI unchanged (bit29 single-comp).
+
+## Current wall (upstream zero cascade)
+- ASSOCNULL/ASCONFNULL: EE8 flow (sub_101A02500) receives literal
+  NULL conforming (X4) and wtable (X5). Hot caller sub_101A159C4
+  (SharedKey.swift): conforming = its X5 arg; wtable = *(X6+8).
+  Both zeroed upstream (prior rescue-zeros in dependency context).
+- Frida spawn-gate hook on 02500/028AC: installed OK but process
+  dies before reaching EE8 flow under Frida too (no hits; READY
+  logged to frida02500.log). Deaths now often earlier:
+  libswiftCore retain-range faults (+0x3fd694) / KP getter wedges.
+- Launches: 147-402 lines, winctx=0, runtimer=0 always. No live
+  runloop since typerec18 zombie. Death typically <1s.
+
+## Device notes
+- Phone had safe-mode scare (transient; SpringBoard PID unchanged,
+  jailbreak + ios-mcp verified OK after). Keep launches gentle;
+  prefer file logs over debugger attach (Frida attach perturbs).
+
+## Next steps (ranked)
+1. Joint Frida file-logging: hook swift_getAtKeyPath returns +
+   02500 entry in ONE spawn-gated session to catch first zero.
+2. PRMETA word0 anomaly: dump returned meta words/metaUsable state
+   per PR call; check r.state (Incomplete?) handling in genericMeta.
+3. Assoc witness: when a1/a2 NULL, 02500 still calls lookup ->
+   NULL meta -> _convertToAnyHashable. Any-substitution lets it
+   limp; correct fix is upstream context values, see (1).
+4. Once winctx>0: touch ladder retest, LazyState _makeProperty,
+   pairing end-to-end (see summary Next Move).
+
+## Builds
+touchlog99 swift_once reset; 100 PRMETA; 101 Any-sub; 102 assoc logs;
+103 lazy Any; 104 metaUsable Kind gate. All committed/pushed.
+Device currently: touchlog104 installed.
