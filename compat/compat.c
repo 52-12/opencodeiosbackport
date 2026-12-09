@@ -2520,6 +2520,255 @@ static void gmDescName(const void *desc, char *out, size_t outsz) {
   }
   out[i] = 0;
 }
+/* ---- CompletionFunction-based generic completion (ppc-swift path) -------
+ * When the 5.7 builder returns a pattern-copy buffer for a 6.2 generic
+ * pattern (word0 = embedded VWT ptr, Incomplete), allocate a canonical
+ * buffer per ppc-swift (research-ppc-swift-instantiation.md), write
+ * headers, copy extra-data pattern + generic args, then call the
+ * pattern's compiler-generated CompletionFunction (swiftcc) which does
+ * layout/FOV/superclass/VWT-clone via 5.7 init entry points. Guarded;
+ * any failure falls back to hybrid/Any paths. Side-cache keyed by
+ * (desc,args0,args1); never inserted into the system cache. */
+static uint64_t resolveCompactPtr(const unsigned char *field) {
+  int32_t raw = *(const int32_t *)field;
+  if (raw == 0)
+    return 0;
+  const void *t = (const void *)(field + raw);
+  return (uint64_t)t & 0x0000ffffffffffffULL;
+}
+static uint64_t resolveIndirectable(const unsigned char *field) {
+  int32_t raw = *(const int32_t *)field;
+  if (raw == 0)
+    return 0;
+  const unsigned char *addr = field + (raw & ~1);
+  if (raw & 1) {
+    if (!pageMapped(addr))
+      return 0;
+    return (uint64_t)(*(void *const *)addr) & 0x0000ffffffffffffULL;
+  }
+  return (uint64_t)addr;
+}
+typedef void (*objectVWTfn)(void);
+static void *getObjectVWT(void) {
+  static void *cached;
+  static int tried;
+  if (!tried) {
+    tried = 1;
+    cached = dlsym(RTLD_NEXT, "swift_getObjectValueWitnessTable");
+    if (!cached)
+      cached = dlsym(RTLD_NEXT, "_swift_getObjectValueWitnessTable");
+  }
+  return cached;
+}
+struct completeCacheEntry {
+  const void *desc;
+  const void *a0;
+  const void *a1;
+  const void *canon;
+};
+static struct completeCacheEntry completeCache[64];
+static volatile int completeCacheNext;
+static void callCompleter(void *fn, void *canon, void *ctx, const void *pat) {
+  register void *r0 asm("x9") = canon;
+  register void *r1 asm("x10") = ctx;
+  register void *r2 asm("x11") = (void *)pat;
+  register void *rFn asm("x13") = fn;
+  asm volatile("str x30, [sp, #-16]!\n"
+               "mov x0, %[a0]\n"
+               "mov x1, %[a1]\n"
+               "mov x2, %[a2]\n"
+               "blr %[fn]\n"
+               "ldr x30, [sp], #16\n"
+               :
+               : [a0] "r"(r0), [a1] "r"(r1), [a2] "r"(r2), [fn] "r"(rFn)
+               : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+                 "x8", "x14", "x15", "x16", "x17");
+}
+static const void *compat_completeGeneric(const void *desc,
+                                          const void *const *args,
+                                          const void *builderBuf) {
+  if (!desc || !pageMapped((const char *)desc + 48))
+    return NULL;
+  uint32_t dflags = *(const uint32_t *)desc;
+  uint32_t dkind = dflags & 0x1Fu;
+  int isClass = (dkind == 16);
+  int isValue = (dkind == 17 || dkind == 18);
+  if (!isClass && !isValue)
+    return NULL;
+  size_t ghOff = isClass ? 44 : 28;
+  if (!pageMapped((const char *)desc + ghOff + 16))
+    return NULL;
+  const unsigned char *gh = (const unsigned char *)desc + ghOff;
+  uint16_t numKeyArgs = *(const uint16_t *)(gh + 8 + 4);
+  if (numKeyArgs > 16)
+    return NULL;
+  if (numKeyArgs > 0) {
+    if (!args || !pageMapped((const void *)args))
+      return NULL;
+    for (int i = 0; i < numKeyArgs; i++) {
+      if (!args[i] || !pageMapped(args[i]))
+        return NULL;
+    }
+  }
+  const void *a0 = numKeyArgs > 0 ? args[0] : NULL;
+  const void *a1 = numKeyArgs > 1 ? args[1] : NULL;
+  for (int i = 0; i < 64; i++) {
+    if (completeCache[i].desc == desc && completeCache[i].a0 == a0 &&
+        completeCache[i].a1 == a1 && completeCache[i].canon)
+      return completeCache[i].canon;
+  }
+  /* pattern = resolve(gh+4) */
+  int32_t praw = *(const int32_t *)(gh + 4);
+  if (!praw)
+    return NULL;
+  const unsigned char *pat = gh + 4 + praw;
+  if (!pageMapped(pat) || !pageMapped((const char *)pat + 0x30))
+    return NULL;
+  uint32_t pflags = *(const uint32_t *)(pat + 0x10);
+  int hasExtra = (pflags & 1u) != 0;
+  /* partial pattern (extra-data first if bit0) */
+  const unsigned char *basePat = pat;
+  const unsigned char *partial = NULL;
+  uint32_t partOffWords = 0, partSizeWords = 0;
+  if (hasExtra) {
+    partial = basePat + (isClass ? 0x30 : 0x20);
+    if (!pageMapped(partial + 8))
+      return NULL;
+    partOffWords = *(const uint16_t *)(partial + 4);
+    partSizeWords = *(const uint16_t *)(partial + 6);
+    if (partOffWords > 0x1000 || partSizeWords > 0x1000)
+      return NULL;
+  }
+  char *buf = NULL;
+  unsigned char *canon = NULL;
+  if (!isClass) {
+    /* value: total = 24 + extra */
+    size_t extraBytes;
+    if (hasExtra) {
+      extraBytes = ((size_t)partOffWords + partSizeWords) * 8;
+    } else {
+      uint32_t fovOff = (dkind == 17) ? *(const uint32_t *)((const char *)desc + 24) : 0;
+      uint32_t numFields = (dkind == 17) ? *(const uint32_t *)((const char *)desc + 20) : 0;
+      size_t needWords = 2 + numKeyArgs;
+      size_t fovWords = (size_t)fovOff + ((numFields * 4 + 7) / 8);
+      if (fovWords > needWords)
+        needWords = fovWords;
+      if (pflags & 2u)
+        needWords += 1;
+      extraBytes = (needWords > 2 ? (needWords - 2) * 8 : 0) + 0x200;
+    }
+    size_t total = 24 + extraBytes;
+    buf = (char *)malloc(total);
+    if (!buf)
+      return NULL;
+    memset(buf, 0, total);
+    canon = (unsigned char *)buf + 8;
+    uint64_t tmplVWT = resolveIndirectable(pat + 0x18);
+    if (!tmplVWT || !pageMapped((const void *)(uintptr_t)tmplVWT)) {
+      free(buf);
+      return NULL;
+    }
+    *(void **)(canon - 8) = (void *)(uintptr_t)tmplVWT;
+    *(uint64_t *)(canon + 0) = (pflags >> 21) & 0x7FFu;
+    *(void **)(canon + 8) = (void *)(uintptr_t)((uint64_t)desc &
+                                                0x0000ffffffffffffULL);
+    if (hasExtra) {
+      int32_t ppraw = *(const int32_t *)partial;
+      const unsigned char *src = partial + ppraw;
+      if (ppraw && pageMapped(src) && pageMapped(src + partSizeWords * 8)) {
+        memset(canon + 16, 0, (size_t)partOffWords * 8);
+        memcpy(canon + 16 + (size_t)partOffWords * 8, src,
+               (size_t)partSizeWords * 8);
+      }
+    }
+    if (numKeyArgs > 0)
+      memcpy(canon + 16, args, (size_t)numKeyArgs * 8);
+  } else {
+    uint32_t negW = *(const uint32_t *)((const char *)desc + 24);
+    uint32_t posW = *(const uint32_t *)((const char *)desc + 28);
+    uint32_t numImm = *(const uint32_t *)((const char *)desc + 32);
+    if (negW > 0x100 || posW > 0x1000 || numImm > 0x1000)
+      return NULL;
+    int32_t immOffW = (int32_t)posW - (int32_t)numImm;
+    if (immOffW < 0)
+      return NULL; /* negative immediate members: bail to fallback */
+    size_t extraWords = hasExtra ? ((size_t)partOffWords + partSizeWords) : 0;
+    size_t total = ((size_t)negW + posW + extraWords) * 8 + 0x400;
+    buf = (char *)malloc(total);
+    if (!buf)
+      return NULL;
+    memset(buf, 0, total);
+    canon = (unsigned char *)buf + (size_t)negW * 8;
+    uint64_t destroyFn = resolveCompactPtr(pat + 0x18);
+    uint64_t ivarDestroyer = resolveCompactPtr(pat + 0x20);
+    void *objVWT = getObjectVWT();
+    if (!objVWT && builderBuf && pageMapped((const char *)builderBuf - 8))
+      objVWT = *(void **)((const char *)builderBuf - 8);
+    if (!objVWT) {
+      free(buf);
+      return NULL;
+    }
+    *(void **)(canon - 16) = (void *)(uintptr_t)destroyFn;
+    *(void **)(canon - 8) = objVWT;
+    *(uint64_t *)(canon + 0) = 0; /* completer sets class isa/Data */
+    *(void **)(canon + 8) = NULL; /* superclass: completer fills */
+    *(uint32_t *)(canon + 40) = *(const uint32_t *)(pat + 0x28);
+    *(uint32_t *)(canon + 56) = (negW + posW) * 8;
+    *(uint32_t *)(canon + 60) = negW * 8;
+    *(void **)(canon + 64) = (void *)(uintptr_t)((uint64_t)desc &
+                                                 0x0000ffffffffffffULL);
+    *(void **)(canon + 72) = (void *)(uintptr_t)ivarDestroyer;
+    if (hasExtra) {
+      int32_t ppraw = *(const int32_t *)partial;
+      const unsigned char *src = partial + ppraw;
+      unsigned char *dst = canon + (size_t)posW * 8;
+      if (ppraw && pageMapped(src) && pageMapped(src + partSizeWords * 8) &&
+          pageMapped(dst + partSizeWords * 8)) {
+        memset(dst, 0, (size_t)partOffWords * 8);
+        memcpy(dst + (size_t)partOffWords * 8, src,
+               (size_t)partSizeWords * 8);
+      }
+    }
+    if (pflags & 0x80000000u) { /* immediate members pattern */
+      const unsigned char *ip = partial + (hasExtra ? 8 : 0);
+      if (pageMapped(ip + 8)) {
+        uint16_t iOff = *(const uint16_t *)(ip + 4);
+        uint16_t iSize = *(const uint16_t *)(ip + 6);
+        int32_t ppraw = *(const int32_t *)ip;
+        const unsigned char *src = ip + ppraw;
+        unsigned char *dst = canon + (size_t)immOffW * 8;
+        if (numImm > 0 && pageMapped(dst + (size_t)numImm * 8))
+          memset(dst, 0, (size_t)numImm * 8);
+        if (ppraw && iSize <= 0x1000 && pageMapped(src) &&
+            pageMapped(src + (size_t)iSize * 8) &&
+            pageMapped(dst + (size_t)iOff * 8 + (size_t)iSize * 8)) {
+          memset(dst, 0, (size_t)iOff * 8);
+          memcpy(dst + (size_t)iOff * 8, src, (size_t)iSize * 8);
+        }
+      }
+    }
+    if (numKeyArgs > 0)
+      memcpy(canon + (size_t)immOffW * 8, args, (size_t)numKeyArgs * 8);
+  }
+  /* Completer (preferred path): pattern.CompletionFunction(canon, ctx, pat) */
+  uint64_t compFn = resolveCompactPtr(pat + 8);
+  if (!compFn) {
+    free(buf);
+    return NULL;
+  }
+  uint64_t ctx4[4] = {0, 0, 0, 0};
+  callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
+  if (!metaUsable(canon)) {
+    free(buf);
+    return NULL;
+  }
+  int slot = __atomic_fetch_add(&completeCacheNext, 1, __ATOMIC_RELAXED) & 63;
+  completeCache[slot].desc = desc;
+  completeCache[slot].a0 = a0;
+  completeCache[slot].a1 = a1;
+  completeCache[slot].canon = canon;
+  return canon;
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -2745,6 +2994,38 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         decJmpPtr = _prev6;
         break;
       }
+    }
+  }
+  if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
+    /* CompletionFunction-based completion (ppc path): allocate canonical
+     * per pattern bounds, write headers + args, call completer. Guarded;
+     * falls through to hybrid/Any on any failure. */
+    const void *done = NULL;
+    {
+      sigjmp_buf _jb8;
+      sigjmp_buf *_prev8 = decJmpPtr;
+      decJmpPtr = &_jb8;
+      if (sigsetjmp(_jb8, 1) == 0) {
+        decGuardDepth++;
+        done = compat_completeGeneric(desc, args, r.meta);
+        decGuardDepth--;
+        decJmpPtr = _prev8;
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev8;
+      }
+    }
+    if (done && metaUsable(done)) {
+      int fd8 = decLogFd();
+      if (fd8 >= 0) {
+        char buf8[256];
+        int n8 = snprintf(buf8, sizeof(buf8), "COMPLETE desc=%p canon=%p\n",
+                          desc, done);
+        if (n8 > 0)
+          (void)write(fd8, buf8, (size_t)n8);
+      }
+      struct MetaResp cr = {done, 0};
+      return cr;
     }
   }
   if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
