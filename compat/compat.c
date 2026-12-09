@@ -2828,17 +2828,21 @@ static const void *compat_completeGeneric(const void *desc,
     free(buf);
     return NULL;
   }
-  uint64_t ctx4[4] = {0, 0, 0, 0};
-  callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
-  if (!metaUsable(canon)) {
-    free(buf);
-    return NULL;
-  }
+  /* Register canon BEFORE calling completer so the manual-init
+   * interception (compat_tryManualClassInit) recognizes it when the
+   * completer calls swift_initClassMetadata2. */
   int slot = __atomic_fetch_add(&completeCacheNext, 1, __ATOMIC_RELAXED) & 63;
   completeCache[slot].desc = desc;
   completeCache[slot].a0 = a0;
   completeCache[slot].a1 = a1;
   completeCache[slot].canon = canon;
+  uint64_t ctx4[4] = {0, 0, 0, 0};
+  callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
+  if (!metaUsable(canon)) {
+    completeCache[slot].canon = NULL;
+    free(buf);
+    return NULL;
+  }
   return canon;
 }
 /* swift_checkMetadataState(request, meta) interposer: 6.2 completers
