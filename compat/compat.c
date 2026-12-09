@@ -11,6 +11,7 @@
 #include <setjmp.h>
 #include <ucontext.h>
 #include <pthread.h>
+#include <sys/time.h>
 #include <mach/mach.h>
 #include <mach/thread_status.h>
 #include <os/log.h>
@@ -74,7 +75,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         (void *)xr[27], (void *)xr[28]);
     if (n > 0)
       (void)write(fd, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
-    (void)fp; /* no FP walk: corrupt chains fault inside the handler */
+    (void)fp; /* FP walk below only for abort/EE8-region faults */
     {
       Dl_info di;
       if (dladdr((void *)pc, &di) && di.dli_fbase) {
@@ -96,8 +97,18 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           (void)write(fd, buf, (size_t)n);
       }
     }
-    if (sig == SIGABRT) {
-      /* Abort frames are sane C frames: walk FP chain to find aborter. */
+    int ee8Region = 0;
+    if (sig == SIGSEGV) {
+      Dl_info dpc0;
+      uint64_t spc1 = pc & 0x0000ffffffffffffULL;
+      if (dladdr((void *)spc1, &dpc0) && dpc0.dli_fbase && dpc0.dli_fname &&
+          strstr(dpc0.dli_fname, "OpenCode.app/OpenCode")) {
+        uint64_t o0 = spc1 - (uint64_t)dpc0.dli_fbase;
+        ee8Region = (o0 >= 0x1a02000ULL && o0 <= 0x1a0b000ULL);
+      }
+    }
+    if (sig == SIGABRT || ee8Region) {
+      /* Abort/EE8 frames are sane C frames: walk FP chain to find caller. */
       uint64_t f = fp;
       for (int depth = 0; depth < 14 && f && pageMapped((void *)f); depth++) {
         uint64_t next = *(const uint64_t *)f;
@@ -212,6 +223,16 @@ notWalker:
             uc->uc_mcontext->__ss.__x[20] = 0;
             uc->uc_mcontext->__ss.__pc =
                 (uint64_t)dpc.dli_fbase + 0x1a027acULL;
+            decInHandler = 0;
+            return;
+          }
+          /* sub_101A028AC null-box reads: 0x1a02a00 LDR X20,[X24,#0x10],
+           * 0x1a02a04 LDR X8,[X20,#0x10] — zero-src path at +0x1a02a2c. */
+          if ((off == 0x1a02a00ULL && uc->uc_mcontext->__ss.__x[24] == 0) ||
+              (off == 0x1a02a04ULL && uc->uc_mcontext->__ss.__x[20] == 0)) {
+            uc->uc_mcontext->__ss.__x[20] = 0;
+            uc->uc_mcontext->__ss.__pc =
+                (uint64_t)dpc.dli_fbase + 0x1a02a2cULL;
             decInHandler = 0;
             return;
           }
@@ -1354,10 +1375,16 @@ static void sampHandler(int sig, siginfo_t *info, void *uctx) {
  * variants (pthread_kill/mach suspend) blocked in this environment;
  * alarm delivery to the main thread is unconditional. */
 static volatile sig_atomic_t sampAlarms;
+static void sampArm(void) {
+  struct itimerval it;
+  memset(&it, 0, sizeof(it));
+  it.it_value.tv_usec = 20000;
+  setitimer(ITIMER_REAL, &it, NULL);
+}
 static void sampAlarmHandler(int sig, siginfo_t *info, void *uctx) {
   sampHandler(sig, info, uctx);
-  if (++sampAlarms < 3)
-    alarm(4);
+  if (++sampAlarms < 50)
+    sampArm();
 }
 __attribute__((constructor)) static void init_sampler(void) {
   sampMainThread = pthread_self(); /* constructors run on the main thread */
@@ -1367,7 +1394,7 @@ __attribute__((constructor)) static void init_sampler(void) {
   sa.sa_flags = SA_SIGINFO;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGALRM, &sa, NULL);
-  alarm(5);
+  sampArm();
   int fd0 = decLogFd();
   if (fd0 >= 0) {
     const char *msg = "HB2 alarm-armed\n";
