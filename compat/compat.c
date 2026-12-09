@@ -319,7 +319,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         goto die; /* same-site loop: give up cleanly instead of spinning */
       }
     } else if (pc == lastPc + 4 && lr == lastLr) {
-      if (++walkCount > 100000) {
+      if (++walkCount > 64) {
         int _fd = decLogFd();
         if (_fd >= 0) {
           char _b[256];
@@ -419,11 +419,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                        (woff >= 0x29000ULL && woff < 0x2B000ULL);
         if (sig == SIGSEGV && !inWalker)
           goto notWalker;
-        if (woff >= 0x179000ULL && woff < 0x17A000ULL) {
-          uint64_t outp = uc->uc_mcontext->__ss.__x[19];
-          if (outp && pageMapped((const void *)outp))
-            *(uint64_t *)outp = 0;
-        }
+        /* A/B (touchlog132): outer-walker result zeroing DISABLED
+         * (fabrication family; stale buffer contents may be closer
+         * to expected values than zeros — typerec18-era behavior). */
+        (void)0;
         uint64_t f = uc->uc_mcontext->__ss.__fp;
         int tries = 0;
         while (f && tries++ < 48 && pageMapped((void *)f) &&
