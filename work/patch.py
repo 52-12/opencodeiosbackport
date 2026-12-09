@@ -85,6 +85,8 @@ _REGS = list(range(1, 16)) + list(range(19, 29))
 SHIM_SYMBOLS = {
     "___chkstk_darwin",
     "_swift_getTypeByMangledNameInContext",
+    "_$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlF",
+    "_$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlFTu",
     "_swift_getTypeByMangledNameInContext2",
     "_swift_getTypeByMangledNameInContextInMetadataState2",
     "_swift_getOpaqueTypeMetadata2",

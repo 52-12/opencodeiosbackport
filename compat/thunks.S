@@ -235,6 +235,18 @@ _$ss21withThrowingTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_Scgyxs
     mov x5, x7
     b _$ss21withThrowingTaskGroup2of9returning4bodyq_xm_q_mq_Scgyxs5Error_pGzYaKXEtYaKr0_lF
 
+// TaskLocal.withValue(isolation:) (touchlog170, research-pairing-
+// networking-gaps §1.3): 6.2 args x0=self, x1=value, x2=operation fn,
+// x3=operation ctx, x4/x5=isolation pair (dropped), x6=file len,
+// x7=file ptr, line on stack. 5.7 target wants x4=file len, x5=file
+// ptr, x6=line. Order: consume x6/x7 before overwriting.
+.globl _$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlF
+_$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlF:
+    mov x4, x6
+    mov x5, x7
+    ldr x6, [sp]
+    b _$ss9TaskLocalC9withValue_9operation4file4lineqd__x_qd__yYaKXESSSutYaKlF
+
 // ---- Tu async-function descriptors -----------------------------------------
 // The 6.2 caller reads only the +4 word (frame size) from these imported
 // data symbols (`ldr wN,[x8,#4]` then swift_task_alloc), verified at every
@@ -285,6 +297,11 @@ _$ss13withTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_ScGyxGzYaXEtYa
 _$ss21withThrowingTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_Scgyxs5Error_pGzYaKXEtYaKs8SendableRzr0_lFTu:
     .long _$ss21withThrowingTaskGroup2of9returning9isolation4bodyq_xm_q_mScA_pSgYiq_Scgyxs5Error_pGzYaKXEtYaKs8SendableRzr0_lF - .
     .long 336
+
+.globl _$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlFTu
+_$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlFTu:
+    .long _$ss9TaskLocalC9withValue_9operation9isolation4file4lineqd__x_qd__yYaKXEScA_pSgYiSSSutYaKlF - .
+    .long 128
 
 /* swift_getAtKeyPath / swift_getAtPartialKeyPath logging trampolines.
  * Swift sret convention: x8=out, x0=root, x1=keypath. Save, log via C

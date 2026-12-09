@@ -1157,7 +1157,13 @@ static const void *callRealInContext(const char *s, size_t n, const void *ctx,
 }
 extern const void *swift_getTypeByMangledNameInContextInMetadataState(
     size_t, const char *, size_t, const void *, const void *const *);
-extern const void *swift_getOpaqueTypeMetadata(
+/* touchlog170 (research-signature-audit #1): pair return in BOTH
+ * 5.7 and 6.2 (MetadataResponse); single-ptr decl truncated x1. */
+struct OpaqueResp {
+  const void *meta;
+  uintptr_t state;
+};
+extern struct OpaqueResp swift_getOpaqueTypeMetadata(
     size_t, const void *const *, const void *, size_t);
 extern const void *swift_getOpaqueTypeConformance(
     const void *const *, const void *, size_t);
@@ -5244,7 +5250,7 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
   }
   return v;
 }
-const void *swift_getOpaqueTypeMetadata2(
+struct OpaqueResp swift_getOpaqueTypeMetadata2(
     size_t req, const void *const *args, const void *desc, size_t idx) {
   return swift_getOpaqueTypeMetadata(req, args, desc, idx);
 }
@@ -5287,9 +5293,11 @@ void swift_task_deinitOnExecutor(void *obj, void (*work)(void *),
 extern const void *swift_getFunctionTypeMetadata(uint64_t, const void *const *,
                                                   const uint32_t *,
                                                   const void *);
+/* touchlog170 (audit #2): 6-arg form — diffKind is arg 2 (was
+ * dropped, shifting every subsequent register into the callee). */
 extern const void *swift_getFunctionTypeMetadataGlobalActor(
-    uint64_t, const void *const *, const uint32_t *, const void *,
-    const void *);
+    uint64_t, uint64_t, const void *const *, const uint32_t *,
+    const void *, const void *);
 struct MetaResp_fwd {
   const void *meta;
   uintptr_t state;
@@ -5298,11 +5306,12 @@ struct MetaResp_fwd swift_getExtendedFunctionTypeMetadata(
     uint64_t flags, uint64_t diffKind, const void *const *params,
     const uint32_t *paramFlags, const void *result, const void *globalActor,
     uint64_t extFlags, const void *thrownError) {
-  (void)diffKind; (void)extFlags; (void)thrownError;
+  (void)extFlags; (void)thrownError;
   struct MetaResp_fwd r;
   if (globalActor)
-    r.meta = swift_getFunctionTypeMetadataGlobalActor(flags, params, paramFlags,
-                                                      result, globalActor);
+    r.meta = swift_getFunctionTypeMetadataGlobalActor(flags, diffKind, params,
+                                                       paramFlags, result,
+                                                       globalActor);
   else
     r.meta = swift_getFunctionTypeMetadata(flags, params, paramFlags, result);
   r.state = 0;
