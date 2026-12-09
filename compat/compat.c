@@ -1372,6 +1372,30 @@ void *swift_task_alloc(size_t size) {
   return r;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
+  /* Pattern-buffer meta detector (touchlog158 abort forensics): a
+   * canonical meta's word0 is a small Kind enum (<0x1000); a pattern
+   * buffer's word0 is a template VWT pointer. Log caller + meta so the
+   * consumer feeding garbage metas to allocObject is identifiable. */
+  if (meta && pageMapped(meta)) {
+    uint64_t w0 = *(const uint64_t *)meta;
+    if (w0 >= 0x100000000ULL) {
+      static volatile sig_atomic_t patLeft = 40;
+      if (patLeft > 0) {
+        patLeft--;
+        int fd = decLogFd();
+        if (fd >= 0) {
+          char buf[320];
+          int n = snprintf(buf, sizeof(buf),
+                           "PATMETA meta=%p w0=%p size=%zu align=%zu "
+                           "caller=%p\n",
+                           meta, (void *)w0, size, alignMask,
+                           __builtin_return_address(0));
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+      }
+    }
+  }
   /* Sanitize implausible size/align (EE8 reads them from 6.2-layout
    * meta fields +0x30/+0x34; canonical metas hold garbage there). */
   if ((size == 0 || size > 0x10000) && meta && pageMapped(meta) &&
