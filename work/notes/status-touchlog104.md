@@ -193,3 +193,16 @@ Device currently: touchlog104 installed.
   is one-shot + IP-bound (192.168.50.30:12345, client on-device);
   kill -9 of tracer can kill inferior. Specimen unwedge via resume =
   dead end for now; touchlog120 lineage remains active path.
+
+## touchlog121-122 (post-hybrid downstream)
+- Recurring deaths: +0x1a00ca0 (EE8 VWT dispatch, x2=[meta+0x50]=0):
+  Any-substitution regressed (wrong-type assign); epilogue-jump
+  abandon (touchlog122) is current fix.
+- Then +0x1a0c7a4/+0x1a0c7e0 (x21=[x20]=0 loads): generic skip+zero
+  should rescue both (7e0: x8=0 -> cbz to +0x1a0c9d4), yet process
+  dies silently right after 7e0 FATAL log (suspect handler re-entry
+  _exit(42) during FATAL logging/dladdr). Launches ~366-370 lines,
+  fatal=20, winctx=0. Outlier runs reached runtimer-scheduled
+  (860-1091 lines, silent stick after swizzles, no runtimer fired).
+- Next: audit handler logging for re-entry safety (dladdr/snprintf
+  in signal context); consider pc-only logging + raw offsets.
