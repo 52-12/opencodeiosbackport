@@ -249,6 +249,36 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog148 (walk budget + log suppression)
+- Cumulative per-lr +4-step budget (die at 300) + FATAL log
+  suppression after 500 entries: sleds now die bounded (~2574
+  lines) instead of 5.7M-line explosions. winctx still 0.
+- Sled site app+0x44f6c8 = brk cluster (panic/trap stubs walking);
+  execution reaches it via garbage flow downstream of rescues.
+  Subagents pending: fault-containment patterns, brk-cluster ID.
+
+## touchlog149-151 (brk epilogue rescue + Incomplete retry)
+- 0x44f6c8 identified: last insn of AppLog autoclosure-log helper
+  (sub_10044F478); cold block of TBNZ after
+  swift_isEscapingClosureAtFileLocation (false-positive under compat
+  retain traffic). 4 clones (brk 44f6c8/44f91c/44fb70/44ff64), each
+  `ret; brk #1`, epilogue = brk-0x20. Handler pc+=4 fell into next
+  clone = the sled. Fix: exact-site rescue pc=base+off-0x20.
+  Verified: brk faults/run 250 -> 1 (BRKRESCUE hits=1).
+- Cumulative per-(pc,lr) pair budget (die >1000) added as backstop.
+- Silent-spin main thread sampled via on-device GDB-RSP (gdbwalk2):
+  pc libdispatch <- SwiftUI <- app 0x1170c40 thunk <- 14E4C <-
+  159C4 <- 02500 <- libswiftCore walker. Registration retry loop.
+- touchlog151: genericMeta returns Incomplete pattern (state=1)
+  instead of fabricated Any when real builder unusable (146 retry,
+  now unmasked). 3 launches: deterministic death ~750 lines,
+  DIELOG walk pc=app+0x1884360 lr=app+0x188425c skip=92 walk=65,
+  winctx=0 runtimer=0. Incomplete policy neutral on this wall.
+- New wall: array-append slow path around 0x18842a0 — witness
+  dispatch via GOT meta helpers (1884230/188426c/1884200) garbage;
+  handler +4-walks 65 loads then dies at b.ne 1884360. Subagent
+  pending on 159C4 loop break point (research-159c4-loop.md).
+
 ## touchlog147 (revert 146 + MANUALBAIL logs)
 - Sledded again (1.78M lines, brk cluster at app+0x44f6c8,
   walkCount never trips due interleaved faults). MANUALCHECK only
