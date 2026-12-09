@@ -172,3 +172,17 @@ Device currently: touchlog104 installed.
   Next dynamic step needs LLDB register-rewrite on stopped threads
   (LLDB attach stops them cleanly; batch cmds stall on unwind).
   Specimen left installed/alive (typerec18, GUI up).
+- GDB route (debugserver_azj15 + on-device python RSP client):
+  works read-only (threads/regs/fp-walk). Saved ucontext located via
+  handler-frame x21 slot: __ss at uctx+0x48, pc at +0x148 =
+  libswiftCore+0x3da11c (dealloc dispatch, garbage isa).
+  Force-return (restore ctx, pc+4) -> process died on resume.
+  debugserver is one-shot + IP-bound (192.168.50.30:12345, client
+  must run on-device); kill -9 of tracer can kill inferior.
+- Frida unwedge attempt (single session): stub->ret0, step()->false,
+  decSigHandler->JS skip(pc@uctx+0x148 verified). Result: in-flight
+  _Unwind_Backtrace (inlined step) loop persists; JS handler never
+  fires (signals blocked inside old handler invocation, sa_mask=all);
+  old handler manual-walk cycles slowly (typerec.log +957 lines).
+  Tap on Paste: no UI change. Specimen still wedged; patches from
+  patchCode persist in memory after detach (stub/step), hooks restored.
