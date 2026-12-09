@@ -777,6 +777,13 @@ static const void *lookup_ascii(const char *as, size_t an, const void *ctx,
  * typeref: non-null, kind word in range, VWT pointer mapped. */
 extern int mincore(const void *, size_t, unsigned char *);
 static bool pageMapped(const void *p) {
+  /* mincore reports RESIDENCY, not mapping: cold file-backed code/data
+   * pages (not yet faulted in) read as unmapped, which made valid
+   * lr-rescue paths fall through to die:. Known image ranges count as
+   * mapped (dyld maps whole images; segment holes are the only risk
+   * and guarded derefs fault into the handler). */
+  if (imgLookup((uintptr_t)p & 0x0000ffffffffffffULL))
+    return true;
   unsigned char vec = 0;
   return mincore((const void *)((uintptr_t)p & ~(uintptr_t)0xfff), 0x1000, &vec) == 0 &&
          (vec & 1);
