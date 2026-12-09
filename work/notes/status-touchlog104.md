@@ -309,6 +309,28 @@ Device currently: touchlog104 installed.
   vs TrollStore code + survey its 128 forks for prior fixes
   (notes/ios-mcp-fork-fix.md pending).
 
+## touchlog157-158 (abort forensics)
+- SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
+  attributed to libswiftSymbolsCompat by imgLookup is WRONG
+  (75KB dylib; ranges overlap — forensics caveat). ABSCAN real
+  chain: libswiftCore offs 0x3efc50/3e2b1c/40c4d8/3ece70/4050e0/
+  404c9c/405824 <- app (string-pointer false positives beyond).
+  Preceding ALLOCs: pattern-buffer meta (kind=ptr, vwtsz=8,
+  size=113) then class meta kind=0.
+- PATMETA (158): pattern-like metas reach swift_allocObject from
+  26 distinct app callers — ubiquitous tolerated regime under
+  decoder-first policy, not a unique abort cause. Callers incl.
+  registration wrapper 0x116f5b0.
+- Regimes rotate per launch (race): (i) alive silent spin in
+  registration thunk 1170A4C chain (SAMP: libdispatch loop pc,
+  outermost app frame thunk-end 0x1170d14), (ii) SIGABRT ~460
+  lines in WindowRoot-init garbage flow, (iii) walk death.
+  winctx=0/runtimer=0 always. Next candidates: constructor-seed
+  the 1170A4C-chain cache slots (16AD4 meta slot + 19748 wtable
+  slot, VAs 0x10204D370/378 per research-159c4-loop) to stabilize
+  the spin triple; identify libswiftCore abort offs via LLDB
+  image lookup during a spin run.
+
 ## touchlog147 (revert 146 + MANUALBAIL logs)
 - Sledded again (1.78M lines, brk cluster at app+0x44f6c8,
   walkCount never trips due interleaved faults). MANUALCHECK only
