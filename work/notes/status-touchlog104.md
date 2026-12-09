@@ -249,6 +249,21 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog141-144
+- Manual basic-layout init WORKS when reached (MANUALINIT size=192
+  for PR, COMPLETE fires) but completer faults before initClass call
+  on most attempts (GUARDLJ same-pc loop -> hybrid fallback).
+  Assoc req 0x13F mapped to 0xFF (ASSOC13F-RET usable=1).
+- Dest-zero OFF (130): 666/685 lines — keep. FP-unwind x19 zero OFF:
+  neutral. Walk-guard raise: FAILED (100k loop) -> restored 64.
+- Unconditional once-reset at all guards FAILED (351 lines) ->
+  onceArmed gate restored (touchlog144 = best-known config:
+  ~666-732 lines, walk-guard death at garbage-code pc 0x1884360).
+- Disabling Any-subst + KP -2 zeroing (143): FAILED (brk sled,
+  5.7M log lines) -> reverted in 144.
+- PR signature clean (Protocol req only); relative WT: none;
+  dyld SDK spoof: ruled out. ppc layout algorithm documented.
+
 ## touchlog135-136
 - CompletionFunction completion implemented (ppc path) but pattern
   layout was wrong: packed 4-byte compact pointers (Inst@+0, Comp@+4,
