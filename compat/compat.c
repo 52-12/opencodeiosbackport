@@ -1150,6 +1150,109 @@ void compat_logPartialKeyPath(void *out, const void *root, const void *kp,
                               const void *ra) {
   kpLogLine("KP partial", out, root, kp, ra);
 }
+/* Classic init logging (passthrough): capture 6.2-computed args at the
+ * deterministic abort during PersistentReference-class instantiation. */
+void *real_initClassMetadata2Fn;
+void *real_initStructMetadataFn;
+void *real_initEnumSinglePayloadFn;
+void *real_initEnumMultiPayloadFn;
+void *real_initEnumSingleCaseFn;
+__attribute__((constructor)) static void init_initLog(void) {
+  real_initClassMetadata2Fn = dlsym(RTLD_NEXT, "swift_initClassMetadata2");
+  if (!real_initClassMetadata2Fn)
+    real_initClassMetadata2Fn =
+        dlsym(RTLD_NEXT, "_swift_initClassMetadata2");
+  real_initStructMetadataFn = dlsym(RTLD_NEXT, "swift_initStructMetadata");
+  if (!real_initStructMetadataFn)
+    real_initStructMetadataFn =
+        dlsym(RTLD_NEXT, "_swift_initStructMetadata");
+  real_initEnumSinglePayloadFn =
+      dlsym(RTLD_NEXT, "swift_initEnumMetadataSinglePayload");
+  if (!real_initEnumSinglePayloadFn)
+    real_initEnumSinglePayloadFn =
+        dlsym(RTLD_NEXT, "_swift_initEnumMetadataSinglePayload");
+  real_initEnumMultiPayloadFn =
+      dlsym(RTLD_NEXT, "swift_initEnumMetadataMultiPayload");
+  if (!real_initEnumMultiPayloadFn)
+    real_initEnumMultiPayloadFn =
+        dlsym(RTLD_NEXT, "_swift_initEnumMetadataMultiPayload");
+  real_initEnumSingleCaseFn =
+      dlsym(RTLD_NEXT, "swift_initEnumMetadataSingleCase");
+  if (!real_initEnumSingleCaseFn)
+    real_initEnumSingleCaseFn =
+        dlsym(RTLD_NEXT, "_swift_initEnumMetadataSingleCase");
+}
+static const char *initNames[] = {"?",    "class", "struct",
+                                  "enum1", "enumM", "enumS"};
+static volatile sig_atomic_t initLogLeft = 3000;
+void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
+                          uintptr_t a2, void *a3, void *a4) {
+  if (initLogLeft <= 0)
+    return;
+  initLogLeft--;
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  char namebuf[48] = "?";
+  {
+    uint64_t kind = self && pageMapped(self) ? *(const uint64_t *)self : 999;
+    const void *dsp = NULL;
+    if (kind == 0 && pageMapped((const char *)self + 0x40))
+      dsp = (const void *)kpStrip(*(void *const *)((const char *)self + 0x40));
+    else if (pageMapped((const char *)self + 8))
+      dsp = (const void *)kpStrip(*(void *const *)((const char *)self + 8));
+    if (dsp && pageMapped((const char *)dsp + 12)) {
+      int32_t rel = *(const int32_t *)((const char *)dsp + 8);
+      const char *ns = (const char *)dsp + 8 + rel;
+      if (pageMapped(ns)) {
+        size_t i = 0;
+        while (i < sizeof(namebuf) - 1 && ns[i] && pageMapped(ns + i)) {
+          namebuf[i] = ns[i];
+          i++;
+        }
+        namebuf[i] = 0;
+      }
+    }
+  }
+  char buf[512];
+  int n = snprintf(buf, sizeof(buf),
+                   "INITB id=%s(%u) self=%p(%s) a1=%#llx a2=%zu a3=%p a4=%p\n",
+                   id <= 5 ? initNames[id] : "?", id, self, namebuf,
+                   (unsigned long long)a1, (size_t)a2, a3, a4);
+  if (n > 0)
+    (void)write(fd, buf, (size_t)n);
+}
+void compat_logInitAfter(unsigned id, void *self, void *fieldOffsets,
+                         uintptr_t numFields) {
+  int fd = decLogFd();
+  if (fd < 0 || !fieldOffsets)
+    return;
+  char buf[512];
+  int pos = snprintf(buf, sizeof(buf), "INIT A %s self=%p offs=",
+                     id <= 5 ? initNames[id] : "?", self);
+  size_t cnt = numFields > 8 ? 8 : (size_t)numFields;
+  if (id == 1) { /* class: size_t entries */
+    for (size_t i = 0; i < cnt && pos < 480; i++) {
+      if (!pageMapped((const char *)fieldOffsets + i * 8))
+        break;
+      pos += snprintf(buf + pos, sizeof(buf) - pos, "%llx ",
+                      (unsigned long long)
+                          *(const uint64_t *)((const char *)fieldOffsets +
+                                               i * 8));
+    }
+  } else if (id == 2) { /* struct: u32 entries */
+    for (size_t i = 0; i < cnt && pos < 480; i++) {
+      if (!pageMapped((const char *)fieldOffsets + i * 4))
+        break;
+      pos += snprintf(buf + pos, sizeof(buf) - pos, "%x ",
+                      *(const uint32_t *)((const char *)fieldOffsets +
+                                           i * 4));
+    }
+  }
+  pos += snprintf(buf + pos, sizeof(buf) - pos, "\n");
+  if (pos > 0)
+    (void)write(fd, buf, (size_t)pos);
+}
 /* swift_getKeyPath passthrough logger: identify who instantiates the
  * heap keypath objects reaching swift_getAtKeyPath (unsigned roots). */
 typedef const void *(*getKeyPathFn)(const void *, const void *);
@@ -1608,11 +1711,10 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
   struct MetaResp r = {NULL, 1};
-  /* Decoder-pattern-first for app records: EE8-family app code reads
-   * 6.2-layout fields (+0x30 size, +0x50 generic args) from returned
-   * metadata; 5.7 canonical layout breaks those readers. Direct
-   * accessor results (pattern buffers) carry the 6.2 template layout. */
-  if (desc) {
+  /* Decoder-pattern-first DISABLED (touchlog80): EE8 FOV/arg offsets
+   * coincide canonical-vs-6.2 for class metas (FOVOffset=13 both);
+   * pattern buffers poison accessor caches (garbage [-8] VWT). */
+  if (0 && desc) {
     /* Pattern descriptor may embed the typeref record past a header
      * word; probe small offsets for a table hit. */
     static const int probe_off[] = {0, 4, 8, 16, 24, 32};
@@ -1660,9 +1762,38 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decJmpPtr = _prev;
   }
   if (metaSane(r.meta)) {
-    /* hybridFromCanonical DISABLED: deterministic dyld abort (72 lines
-     * x3) — runtime completion asserts clash with shifted layout even
-     * for Complete-state results. See notes. */
+    /* Descriptor probe (diagnostic): log FOV offset/NumFields for
+     * app-image metas to ground EE8 FOV translation constants. */
+    if (descIsAppImage(desc)) {
+      static int probeLeft = 400;
+      uint64_t kind0 = *(const uint64_t *)r.meta;
+      if (probeLeft > 0 && kind0 == 0) {
+        probeLeft--;
+        uint64_t kind = kind0;
+        const void *dsp = NULL;
+        if (kind == 0 && pageMapped((const char *)r.meta + 0x40))
+          dsp = (const void *)kpStrip(*(void *const *)((const char *)r.meta + 0x40));
+        else if (pageMapped((const char *)r.meta + 8))
+          dsp = (const void *)kpStrip(*(void *const *)((const char *)r.meta + 8));
+        int fd = decLogFd();
+        if (fd >= 0 && dsp && pageMapped((const char *)dsp + 44)) {
+          Dl_info di2;
+          unsigned long long doff = 0;
+          if (dladdr(dsp, &di2) && di2.dli_fbase)
+            doff = (unsigned long long)((uintptr_t)dsp -
+                                         (uintptr_t)di2.dli_fbase);
+          const uint32_t *dw = (const uint32_t *)dsp;
+          char buf[512];
+          int n = snprintf(buf, sizeof(buf),
+                           "DESC kind=%llx off=%llx w0=%x w4=%x w5=%x "
+                           "w6=%x w7=%x w8=%x w9=%x w10=%x\n",
+                           (unsigned long long)kind, doff, dw[0], dw[4],
+                           dw[5], dw[6], dw[7], dw[8], dw[9], dw[10]);
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+      }
+    }
     return r;
   }
   size_t an = 0;

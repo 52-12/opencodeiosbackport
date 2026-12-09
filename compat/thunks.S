@@ -315,3 +315,49 @@ KP_TRAMP swift_getAtPartialKeyPath, compat_logPartialKeyPath, real_getAtPartialK
 
 KP_TRAMP swift_getAtKeyPath, compat_logKeyPath, real_getAtKeyPathFn
 
+/* Classic metadata init logging trampolines (passthrough):
+ * save x0-x4, log-before, call real, log-after (fieldOffsets). */
+.macro INIT_TRAMP NAME, REALFN, IDNUM
+    .globl _\NAME
+_\NAME:
+    sub sp, sp, #112
+    str x0, [sp, #0]
+    str x1, [sp, #8]
+    str x2, [sp, #16]
+    str x3, [sp, #24]
+    str x4, [sp, #32]
+    str x30, [sp, #40]
+    mov x5, x4
+    mov x4, x3
+    mov x3, x2
+    mov x2, x1
+    mov x1, x0
+    mov x0, #\IDNUM
+    bl _compat_logInitBefore
+    ldr x0, [sp, #0]
+    ldr x1, [sp, #8]
+    ldr x2, [sp, #16]
+    ldr x3, [sp, #24]
+    ldr x4, [sp, #32]
+    adrp x16, _\REALFN@PAGE
+    ldr x16, [x16, _\REALFN@PAGEOFF]
+    blr x16
+    str x0, [sp, #48]
+    str x1, [sp, #56]
+    ldr x3, [sp, #16]
+    ldr x2, [sp, #32]
+    ldr x1, [sp, #0]
+    mov x0, #\IDNUM
+    bl _compat_logInitAfter
+    ldr x0, [sp, #48]
+    ldr x1, [sp, #56]
+    ldr x30, [sp, #40]
+    add sp, sp, #112
+    ret
+.endm
+INIT_TRAMP swift_initClassMetadata2, real_initClassMetadata2Fn, 1
+INIT_TRAMP swift_initStructMetadata, real_initStructMetadataFn, 2
+INIT_TRAMP swift_initEnumMetadataSinglePayload, real_initEnumSinglePayloadFn, 3
+INIT_TRAMP swift_initEnumMetadataMultiPayload, real_initEnumMultiPayloadFn, 4
+INIT_TRAMP swift_initEnumMetadataSingleCase, real_initEnumSingleCaseFn, 5
+
