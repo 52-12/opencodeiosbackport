@@ -302,6 +302,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         goto die; /* pc walking through unmapped memory: wild jump, die */
     } else {
       walkCount = 0;
+      lastPcCount = 0;
     }
     lastPc = pc;
     lastLr = lr;
@@ -520,7 +521,8 @@ notWalker:
             uint32_t insn = *ip;
             int isLoad = ((insn & 0x3F000000u) == 0x39000000u &&
                           (insn & 0x00400000u)) ||
-                         ((insn & 0xFFE00C00u) == 0x38400000u);
+                         ((insn & 0xFFE00C00u) == 0x38400000u) ||
+                         ((insn & 0x3FE00C00u) == 0x38400000u);
             if (isLoad) {
               unsigned rt = insn & 0x1Fu;
               if (rt < 29)
