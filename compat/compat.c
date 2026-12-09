@@ -2823,6 +2823,32 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
   }
   if (!res)
     res = anyMetadata();
+  /* touchlog167 (research-tasklocal-fault §4.1b): for the faulting
+   * TaskLocal<FailureObserver?> record (0x1CF5164) every path failed
+   * (src=any) and the returned Any meta has generic-arg slot +0x50==0,
+   * which init/get copy loads as Value.Type -> 0 -> ldur fault.
+   * Clone the Any meta (heap, memoized) with +0x50 := Any so generic-
+   * arg loads yield a valid mapped meta. Working contrast record
+   * 0x1CF6C54 has mapped +0x50 and is untouched. */
+  if (res == anyMetadata()) {
+    Dl_info diCP;
+    uintptr_t roffCP = 0;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diCP) &&
+        diCP.dli_fbase)
+      roffCP = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diCP.dli_fbase;
+    if (roffCP == 0x1cf5164ULL && pageMapped((const char *)res - 8) &&
+        pageMapped((const char *)res + 0xf8)) {
+      unsigned char *buf =
+          (unsigned char *)malloc(0x120);
+      if (buf) {
+        memcpy(buf + 8, (const char *)res - 8, 0x108); /* [meta-8..+0x100] */
+        unsigned char *cm = buf + 16;
+        *(void **)(cm + 0x50) = (void *)anyMetadata();
+        res = cm;
+        src162 = "clonepatch";
+      }
+    }
+  }
   res = patchTupleVWT(s, res);
   if (!res)
     res = anyMetadata();
