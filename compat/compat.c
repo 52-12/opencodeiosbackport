@@ -25,6 +25,15 @@
 static __thread sigjmp_buf *decJmpPtr;
 static __thread int decGuardDepth;
 static volatile sig_atomic_t decInHandler;
+/* swift_once token tracking for abandoned-lock reset (see reset fn). */
+static __thread void *onceTokStack[32];
+static __thread int onceTokDepth;
+static __thread int onceGuardDepth;
+static __thread int onceArmed;
+static const void *anyMetadata(void);
+static const void *cachedAnyMeta;
+static int (*compat_ulockWakeFn)(uint32_t, void *, uint64_t);
+static void compat_resetOnceTokens(void);
 #include <unistd.h>
 #include <fcntl.h>
 static int decLogFd(void) {
@@ -44,8 +53,13 @@ static int decLogFd(void) {
 extern int mincore(const void *, size_t, unsigned char *);
 static bool pageMapped(const void *p); /* defined below; used by handler */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
-  if (decGuardDepth > 0 && decJmpPtr)
+  if (decGuardDepth > 0 && decJmpPtr) {
+    /* Abandon path only: undo dispatch_once gate entry for tokens
+     * pushed inside the guard frame, else later touches trap
+     * "lock recursively" in libdispatch. */
+    compat_resetOnceTokens();
     siglongjmp(*decJmpPtr, sig);
+  }
   if (decInHandler)
     _exit(42);
   decInHandler = 1;
@@ -166,6 +180,32 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t spc0 = pc & 0x0000ffffffffffffULL;
       if (dladdr((void *)spc0, &dpc) && dpc.dli_fname &&
           strstr(dpc.dli_fname, "libswiftCore")) {
+        /* _convertToAnyHashable meta loads: +0x29364 `ldr x8,[x9,#-8]!`
+         * (x9=x20=meta arg) and +0x29440 same shape (x9=x2=meta arg).
+         * EE8-flow associated-witness failures pass meta=NULL here;
+         * substitute cached Any metadata and retry the load so the
+         * conversion proceeds with a valid VWT instead of unwinding
+         * into a garbage AnyHashable for the caller. */
+        if (sig == SIGSEGV && cachedAnyMeta) {
+          uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woff0 == 0x29364ULL) {
+            uint64_t mx = uc->uc_mcontext->__ss.__x[9];
+            if (!mx || !pageMapped((const void *)(mx - 8))) {
+              uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
+              uc->uc_mcontext->__ss.__x[20] = (uint64_t)cachedAnyMeta;
+              decInHandler = 0;
+              return;
+            }
+          } else if (woff0 == 0x29440ULL) {
+            uint64_t mx = uc->uc_mcontext->__ss.__x[9];
+            if (!mx || !pageMapped((const void *)(mx - 8))) {
+              uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
+              uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
         uint64_t woff = spc0 - (uint64_t)dpc.dli_fbase;
         int inWalker = (woff >= 0x179000ULL && woff < 0x17A000ULL) ||
                        (woff >= 0x37000ULL && woff < 0x39000ULL) ||
@@ -319,6 +359,47 @@ die:
   signal(sig, SIG_DFL);
   raise(sig);
 }
+/* Abandoned dispatch_once gate reset (research-once-metadata-62.md A.5):
+ * for tokens pushed inside the guard frame and still owned by this
+ * thread (owner = mach port & ~3, high word 0, low bits != GEN(2)),
+ * CAS token -> 0 and __ulock_wake to release any waiters. Reset to 0
+ * (re-run init next touch), never to DONE (~0). Runs on the faulting
+ * thread immediately before siglongjmp; tokens at/below onceGuardDepth
+ * belong to live outer callouts and are left alone. */
+static void compat_resetOnceTokens(void) {
+  if (!onceArmed)
+    return; /* only tryWalk guard frames abandon swift_once callouts */
+  int lo = onceGuardDepth;
+  if (lo < 0)
+    lo = 0;
+  if (lo > onceTokDepth)
+    lo = onceTokDepth;
+  uintptr_t self = (uintptr_t)pthread_mach_thread_np(pthread_self()) & ~3u;
+  for (int i = onceTokDepth - 1; i >= lo; i--) {
+    volatile uintptr_t *tok = (volatile uintptr_t *)onceTokStack[i];
+    if (!tok || !pageMapped((const void *)tok))
+      continue;
+    for (;;) {
+      uintptr_t t = *tok;
+      if (t == ~(uintptr_t)0)
+        break; /* DONE */
+      if ((t & 3) == 2)
+        break; /* GEN/quiescing: callout already returned */
+      if (t == 0)
+        break; /* already unlocked */
+      if ((t & ~3ull) != self || (t >> 32) != 0)
+        break; /* not this thread's gate */
+      if (__atomic_compare_exchange_n(tok, &t, 0, 1, __ATOMIC_RELEASE,
+                                      __ATOMIC_RELAXED)) {
+        if (compat_ulockWakeFn)
+          compat_ulockWakeFn(0x01000102, (void *)tok, 0);
+        break;
+      }
+      /* CAS lost (waiter set bit0): reload and retry. */
+    }
+  }
+  onceTokDepth = lo;
+}
 __attribute__((constructor)) static void init_decGuard(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
@@ -330,6 +411,7 @@ __attribute__((constructor)) static void init_decGuard(void) {
   sigaction(SIGABRT, &sa, NULL);
   sigaction(SIGTRAP, &sa, NULL);
   sigaction(SIGILL, &sa, NULL);
+  cachedAnyMeta = anyMetadata(); /* handler-side Any substitution source */
 }
 static os_log_t compat_log;
 __attribute__((constructor)) static void init_compat_log(void) {
@@ -656,6 +738,37 @@ __attribute__((constructor)) static void init_allocLog(void) {
   real_allocObjFn = (allocObjFn)dlsym(RTLD_NEXT, "swift_allocObject");
   if (!real_allocObjFn)
     real_allocObjFn = (allocObjFn)dlsym(RTLD_NEXT, "_swift_allocObject");
+}
+/* swift_once interposer: track active gate tokens per thread so the
+ * guard-fault path can reset abandoned gates (compat_resetOnceTokens).
+ * Signature (5.7/6.2 Darwin): void swift_once(dispatch_once_t *token)
+ * where the runtime calls dispatch_once_f with its own init thunk;
+ * we must call the real swift_once, which re-enters our tracked frame. */
+typedef void (*onceRealFn)(void *, void (*)(void *), void *);
+static onceRealFn real_swift_onceFn;
+__attribute__((constructor)) static void init_onceLog(void) {
+  real_swift_onceFn = (onceRealFn)dlsym(RTLD_NEXT, "swift_once");
+  if (!real_swift_onceFn)
+    real_swift_onceFn = (onceRealFn)dlsym(RTLD_NEXT, "_swift_once");
+  compat_ulockWakeFn =
+      (int (*)(uint32_t, void *, uint64_t))dlsym(RTLD_NEXT, "__ulock_wake");
+  if (!compat_ulockWakeFn)
+    compat_ulockWakeFn =
+        (int (*)(uint32_t, void *, uint64_t))dlsym(RTLD_NEXT, "___ulock_wake");
+}
+void swift_once(void *token, void (*fn)(void *), void *ctx) {
+  int pushed = 0;
+  if (onceTokDepth < 32) {
+    onceTokStack[onceTokDepth] = token;
+    onceTokDepth++;
+    pushed = 1;
+  }
+  if (real_swift_onceFn)
+    real_swift_onceFn(token, fn, ctx);
+  else if (token && pageMapped(token))
+    *(volatile uintptr_t *)token = ~(uintptr_t)0; /* no real fn: mark done */
+  if (pushed)
+    onceTokDepth--;
 }
 /* ---- continuation-box lifetime trace (diagnostic) -----------------------
  * VoiceCallLogRecorder box (meta fileoff 0x1F902B0): track alloc/retain/
@@ -1280,16 +1393,25 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
   decJmpPtr = &_jb;
   int ok = 0;
   int ljSig = 0;
+  int savedOnceDepth = onceTokDepth;
+  int savedGuardDepth = onceGuardDepth;
+  int savedArmed = onceArmed;
+  onceGuardDepth = onceTokDepth;
+  onceArmed = 1;
   int sjv = sigsetjmp(_jb, 1);
   if (sjv == 0) {
     decGuardDepth++;
     ok = compat_kpWalk(out, root, kp);
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedGuardDepth;
+    onceArmed = savedArmed;
   } else {
     ljSig = sjv;
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedGuardDepth;
+    onceArmed = savedArmed;
     /* Fault landed here. If a getter was in flight it may hold a
      * dispatch_once ulock (getter touching a lazy global): falling back
      * to the real walker re-enters getter -> libdispatch "lock
@@ -1972,6 +2094,67 @@ static int descIsAppImage(const void *desc) {
          !strstr(di.dli_fname, ".dylib");
 }
 
+/* PersistentReference meta provenance probe: EE8-family readers consume
+ * [isa+0x50]/[isa+0x58] args + FOV at canonical offsets; log what this
+ * interposer actually hands out for those types (kind/VWT/arg sanity). */
+static void logPRMeta(const void *desc, const void *meta, const char *src) {
+  static volatile sig_atomic_t prLeft = 60;
+  if (prLeft <= 0 || !desc || !pageMapped((const char *)desc + 12))
+    return;
+  int32_t rel = *(const int32_t *)((const char *)desc + 8);
+  const char *nm = (const char *)desc + 8 + rel;
+  if (!pageMapped(nm))
+    return;
+  /* bounded substring check without strlen on wild pointers */
+  int isPR = 0;
+  for (int i = 0; i < 200 && pageMapped(nm + i) && nm[i]; i++) {
+    if (i + 17 < 200 && strncmp(nm + i, "PersistentReference", 19) == 0) {
+      isPR = 1;
+      break;
+    }
+    if (nm[i] == '_')
+      break; /* mangled suffix/prefix forms differ; keep scanning cheaply */
+    if (i > 4 && nm[i] == 'P')
+      continue;
+  }
+  if (!isPR) {
+    /* retained for the '_' mangled form used by the app binary */
+    for (int i = 0; i < 200 && pageMapped(nm + i) && nm[i]; i++) {
+      if (strncmp(nm + i, "PersistentReference", 19) == 0) {
+        isPR = 1;
+        break;
+      }
+    }
+  }
+  if (!isPR)
+    return;
+  prLeft--;
+  int fd = decLogFd();
+  if (fd < 0)
+    return;
+  uint64_t kind = 0xffff;
+  const void *vwt = NULL;
+  const void *arg0 = NULL;
+  if (meta && pageMapped(meta)) {
+    kind = *(const uint64_t *)meta;
+    if (pageMapped((const char *)meta - 8))
+      vwt = *(void *const *)((const char *)meta - 8);
+    if (pageMapped((const char *)meta + 0x58))
+      arg0 = *(void *const *)((const char *)meta + 0x50);
+  }
+  int vwtOk = vwt && pageMapped(vwt) && pageMapped((const char *)vwt + 0x48);
+  int arg0Ok = arg0 && pageMapped(arg0) && pageMapped((const char *)arg0 - 8) &&
+               (*(void *const *)((const char *)arg0 - 8) != NULL) &&
+               pageMapped(*(void *const *)((const char *)arg0 - 8));
+  char buf[384];
+  int n = snprintf(buf, sizeof(buf),
+                   "PRMETA src=%s meta=%p kind=%llx vwt=%p vwtOk=%d "
+                   "arg0=%p arg0Ok=%d\n",
+                   src, meta, (unsigned long long)kind, vwt, vwtOk, arg0,
+                   arg0Ok);
+  if (n > 0)
+    (void)write(fd, buf, (size_t)n);
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -2059,6 +2242,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         }
       }
     }
+    logPRMeta(desc, r.meta, "real");
     return r;
   }
   size_t an = 0;
@@ -2066,10 +2250,12 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   if (as) {
     r.meta = lookup_ascii(as, an, NULL, NULL);
     r.state = 0; /* Complete */
+    logPRMeta(desc, r.meta, "table");
     return r;
   }
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
+  logPRMeta(desc, r.meta, r.meta == anyMetadata() ? "any" : "real-unusable");
   return r;
 }
 

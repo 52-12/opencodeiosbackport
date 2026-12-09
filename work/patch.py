@@ -107,6 +107,7 @@ SHIM_SYMBOLS = {
     "_swift_getKeyPath",
     "_swift_task_create",
     "_swift_task_create_common",
+    "_swift_once",
     "_swift_initClassMetadata2",
     "_swift_initStructMetadata",
     "_swift_initEnumMetadataSinglePayload",
