@@ -228,7 +228,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * re-enters this handler forever, wedging the main thread (that was
    * the zombie-app bug: rendered once, runloop/touch dispatch dead). */
   int fd = decLogFd();
-  if (fd >= 0 && uctx) {
+  static volatile sig_atomic_t fatalLogLeft = 500;
+  if (fd >= 0 && uctx && fatalLogLeft > 0) {
+    fatalLogLeft--;
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t *xr = uc->uc_mcontext->__ss.__x;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
@@ -321,6 +323,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   static volatile uint64_t lastPc;
   static volatile uint64_t lastLr;
   static volatile sig_atomic_t walkCount;
+  /* Cumulative per-lr +4-step budget: consecutive-only walkCount is
+   * reset by interleaved faults, letting brk sleds burn millions of
+   * faults (touchlog147). Count +4-steps per raw lr across the whole
+   * launch; die at 300. */
+  static uint64_t lrBudgetKeys[32];
+  static volatile int lrBudgetCounts[32];
+  static volatile sig_atomic_t lrBudgetNext;
   if (uctx && sig != SIGABRT && ++skipCount <= 1000000) {
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
@@ -341,6 +350,38 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         goto die; /* same-site loop: give up cleanly instead of spinning */
       }
     } else if (pc == lastPc + 4 && lr == lastLr) {
+      /* cumulative per-lr budget (survives interleaved faults) */
+      {
+        int _slot = -1;
+        for (int _i = 0; _i < 32; _i++) {
+          if (lrBudgetKeys[_i] == lr) {
+            _slot = _i;
+            break;
+          }
+          if (_slot < 0 && lrBudgetKeys[_i] == 0)
+            _slot = _i;
+        }
+        if (_slot < 0)
+          _slot = (int)((lrBudgetNext++) & 31);
+        if (lrBudgetKeys[_slot] != lr) {
+          lrBudgetKeys[_slot] = lr;
+          lrBudgetCounts[_slot] = 0;
+        }
+        if (++lrBudgetCounts[_slot] > 300) {
+          int _fd = decLogFd();
+          if (_fd >= 0) {
+            char _b[256];
+            int _n = snprintf(_b, sizeof(_b),
+                              "DIELOG reason=walkbudget pc=%p lr=%p "
+                              "skip=%d budget=%d\n",
+                              (void *)pc, (void *)lr, (int)skipCount,
+                              (int)lrBudgetCounts[_slot]);
+            if (_n > 0)
+              (void)write(_fd, _b, (size_t)_n);
+          }
+          goto die;
+        }
+      }
       if (++walkCount > 64) {
         int _fd = decLogFd();
         if (_fd >= 0) {
