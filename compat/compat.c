@@ -2254,6 +2254,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   int gmFaultSig = 0;
+  int gmFaulted = 0;
   int sjvGm = sigsetjmp(_jb, 1);
   if (sjvGm == 0) {
     decGuardDepth++;
@@ -2262,6 +2263,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decJmpPtr = _prev;
   } else {
     gmFaultSig = sjvGm;
+    gmFaulted = 1;
     decGuardDepth--;
     decJmpPtr = _prev;
     static volatile sig_atomic_t gmFaultLeft = 40;
@@ -2288,6 +2290,28 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
       }
+    }
+  }
+  if (gmFaulted && !r.meta) {
+    /* Builder faulted (typically null generic arg in incomplete
+     * substitution). Retry with Initializer request: the correct
+     * protocol answer is the real incomplete instantiation with
+     * state=Incomplete so accessors defer, not Any+Complete. */
+    sigjmp_buf _jb4;
+    sigjmp_buf *_prev4 = decJmpPtr;
+    decJmpPtr = &_jb4;
+    if (sigsetjmp(_jb4, 1) == 0) {
+      decGuardDepth++;
+      r = real_genericMetaFn(1, args, desc);
+      decGuardDepth--;
+      decJmpPtr = _prev4;
+      if (r.meta) {
+        r.state = 1; /* Incomplete */
+        return r;
+      }
+    } else {
+      decGuardDepth--;
+      decJmpPtr = _prev4;
     }
   }
   if (metaUsable(r.meta)) {
