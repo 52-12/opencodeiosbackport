@@ -51,3 +51,20 @@
 touchlog99 swift_once reset; 100 PRMETA; 101 Any-sub; 102 assoc logs;
 103 lazy Any; 104 metaUsable Kind gate. All committed/pushed.
 Device currently: touchlog104 installed.
+
+## touchlog105 follow-ups
+- Joint spawn-gated Frida session (swift_getAtKeyPath body +
+  swift_getAssociatedTypeWitness + 02500 entry, file-logged):
+  hooks resolved (core base 0x1a083d000) but ZERO hits — process
+  dies before any fallback walk/EE8 entry under Frida too
+  (libswiftCore+0x3fd694 fault=0).
+- LLDB disasm libswiftCore+0x3fd694: generic-cache helper switch;
+  case for (w1==1 && w3==0) sets x2=0 then `ldr w8,[x2]` faults.
+  Generic insn-skip (w8=0) would return NULL gracefully — but
+  handler FP-unwind/skip paths get there only sometimes.
+- Handler skip budget 2000 -> 1M (touchlog105): launches still
+  ~230 lines, winctx=0. Budget was not the (only) killer.
+- Static: 02500 hot caller sub_101A159C4 (SharedKey.swift):
+  conforming=arg X5, wtable=*(argX6+8). Both NULL upstream.
+  FATALFP chain SwiftUI+0x11b4ac -> app thunks (+0x13653c is a
+  tail-call thunk, uninformative).
