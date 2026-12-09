@@ -462,6 +462,27 @@ Device currently: touchlog104 installed.
   statics via OpenCode-process LLDB (NOT SpringBoard —
   attach hang caused watchdog reboot this session).
 
+## touchlog170-173 (signature fixes, FP tokens, brk rescues, ranges)
+- 170: withValue(isolation:) asm forwarder + Tu{128} + patch.py
+  symbols; swift_getOpaqueTypeMetadata2 pair-return fix;
+  GlobalActor diffKind forward fix (research-signature-audit #1/#2).
+- 171: FP-2/FP-3 overlay tokens (CUV convenience inits x2 incl
+  silgen forged generic, TextRenderer protocol + modifier +
+  silgen Tq forwarders, glassEffectUnion decl fix) — all 14
+  symbols nm-verified exact in built overlay.
+- 172: core-brk rescues (helper brk -> x0=1 resume at lr; F3 brk
+  -> epilogue +0x3ecea4 x1=0) per research-release-abort.md.
+  Did not fire in sampled launch (wild flavor instead).
+- 173: imgRanges end = segSize span (was next-base partition;
+  FATALIMG offs now TRUE offs — note 172-era spec offs were
+  handler-convention under buggy ranges; re-verify gates) +
+  helper lr gate widened {0x3ecea0, 0x11ea0}. Single launch:
+  death at NEW brk site libswiftCore+0x3f22e0 (sig5, lr=app+
+  0x19a783c TaskLocal init) after clone alloc, then silent
+  exit (suspected handler re-entry _exit). winctx=0.
+- Launches throttled to ONE per build (user direction).
+  Subagent identifying +0x3f22e0 (research-brk3f22e0.md).
+
 ## touchlog165-167 (TaskLocal init retry + clone-patch)
 - research-tasklocal-fault.md: init fault = pattern meta
   (record 0x1CF5164 TaskLocal<FailureObserver?>) generic-arg
