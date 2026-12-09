@@ -127,3 +127,16 @@ Device currently: touchlog104 installed.
   (ok=-2 zero result) -> caller derefs null+0x2c in libswiftCore
   +0x3da11c. Race decides which wall hits first.
 - genericMeta table fallback now passes generic args (was NULL).
+
+## touchlog119-120 follow-ups
+- Handler: dealloc destroy-dispatch skip at libswiftCore+0x3da11c
+  (bogus autda'd isa -> epilogue leak) + generic-enum helper
+  null-return at +0x39f278 (jump +104, state=0x3f). Both LLDB-verified.
+  Launches still 126-276 lines, winctx=0; next death rotates
+  (retain garbage +0x3d8e20...). Handler-rescue returns diminishing.
+- Alternative lever: typerec18 IPA (renders pairing screen, zombie
+  wedge in old handler) + modern minimal handler. Wedge masked
+  faults; modern handler may let it survive+render, then compat.m
+  SimRun injection (dispatch_after harness already present) could
+  drive buttons/pairing. Experiment: rebuild typerec18-era compat
+  with only decSigHandler modernized, launch, check render+inject.
