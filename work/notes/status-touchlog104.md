@@ -249,6 +249,16 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog147 (revert 146 + MANUALBAIL logs)
+- Sledded again (1.78M lines, brk cluster at app+0x44f6c8,
+  walkCount never trips due interleaved faults). MANUALCHECK only
+  reached id=2 builder inits; PR completion not reached in sled runs.
+- Best-known remains touchlog144 config (~732 lines). Sled appears
+  nondeterministic per launch (execution reaches brk cluster via
+  garbage flow on some runs). Handler walk-guard reset logic lets
+  interleaved faults reset the counter indefinitely — candidate fix:
+  cumulative walk budget per lr (not just consecutive).
+
 ## touchlog146-147 (assoc memo + Incomplete returns)
 - Assoc NULL memoization (2-fail threshold) + genericMeta returns
   Incomplete pattern buffers instead of fabricated Any (subagent
