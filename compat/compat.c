@@ -3617,8 +3617,14 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         break; /* record found but unusable: stop probing */
       }
     }
-    if (!metaUsable(r.meta))
-      r.meta = anyMetadata();
+    if (!metaUsable(r.meta) && r.meta) {
+      /* Keep pattern buffer + Incomplete state instead of fabricating
+       * Any (touchlog151 retry of 146's policy, now that the AppLog
+       * brk sled that masked its evaluation is rescued): Any pairs
+       * collapse cache identity and manufacture the DependencyKey
+       * registration retry loop (seg3 silent spin, GDB-sampled). */
+      r.state = 1; /* Incomplete */
+    }
   }
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
