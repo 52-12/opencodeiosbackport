@@ -88,3 +88,24 @@ Device currently: touchlog104 installed.
   swift_getAssociatedTypeWitness/swift_getAssociatedConformance-
   Witness against 6.2 descriptors (parse TargetProtocolConformance-
   Descriptor 6.2 layout), instead of passing nulls to real 5.7.
+
+## touchlog111-112 follow-ups
+- swift_getWitnessTable fixed to 3-arg (conformance,type,args);
+  own-scan __swift5_proto fallback in swift_conformsToProtocol
+  (kind1 plain -> real delegate; kind2 generic/pack -> CONFGEN log).
+  CONFHIT verified once. CONFGEN never fired in any launch ->
+  pack own-instantiation NOT implemented (unevidenced, risky).
+- Static trace of NULLorigin: sub_101A14E4C has ~40 call sites in
+  per-DependencyKey registration thunks (0x10001F004, 0x10001F940,
+  0x1006E8728, 0x1007A3864, +0x1170C40 chain...). Pattern per site:
+  meta via sub_100016AD4 (InContext2 PLT), existential pair via
+  sub_100019748 at ctx+off, then 14E4C(X2=meta, X3=ctx+off);
+  159C4 wtable = *(ctx+off+8) (pair word 1). Nulls enter via the
+  existential pair's witness word or SwiftUI-side context.
+- TRES generalized logging (touchlog112): ZERO any/decoder
+  fallbacks in a 254-line launch -> InContext2 resolutions all
+  real/table. PRMETA src=any is via genericMeta path instead.
+- ASSOCNULL persists every launch (159C4 entry nulls). Next lever:
+  BIN_PATCH entry-log trampoline at 159C4 (X5/X6 + bt) in patch.py,
+  or log inside sub_100019748-equivalent PLT... (app-internal, needs
+  binary patch). Pack instantiation only if CONFGEN ever fires.
