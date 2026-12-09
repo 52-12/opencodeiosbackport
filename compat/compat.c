@@ -2836,7 +2836,13 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diCP) &&
         diCP.dli_fbase)
       roffCP = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diCP.dli_fbase;
-    if (roffCP == 0x1cf5164ULL && pageMapped((const char *)res - 8) &&
+    /* touchlog169 P2: generalized TaskLocal-record trigger (was
+     * hardcoded 0x1CF5164 only); stamps are canonical TaskLocal
+     * layout constants (gen arg +0x50, FOV[0]=0x10 @+0x58,
+     * InstanceSize 48 @+0x30) — research-canonical-fail §D. */
+    int isTL162 = (roffCP == 0x1cf5164ULL) ||
+                  (as162 && !strncmp(as162, "s9TaskLocalC", 12));
+    if (isTL162 && pageMapped((const char *)res - 8) &&
         pageMapped((const char *)res + 0xf8)) {
       unsigned char *buf =
           (unsigned char *)malloc(0x120);
@@ -4253,8 +4259,24 @@ static const void *optPattern(void) {
     if (!acc)
       acc = (accFn)dlsym(RTLD_NEXT, "__$ss5OptionalOMa");
     if (acc) {
-      struct MetaResp r = acc(0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-      pat = r.meta;
+      /* touchlog169 (research-canonical-fail P1): guard the accessor
+       * call — an unguarded fault here killed the process instead of
+       * failing the decode. */
+      sigjmp_buf _jb;
+      sigjmp_buf *_prev = decJmpPtr;
+      decJmpPtr = &_jb;
+      if (sigsetjmp(_jb, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
+        decGuardDepth++;
+        struct MetaResp r =
+            acc(0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        decGuardDepth--;
+        decJmpPtr = _prev;
+        pat = r.meta;
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev;
+      }
     }
     {
       FILE *_f = decLogFile();
@@ -4597,8 +4619,32 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       if (c == 'g') { /* Optional<T> */
         if (sp == 0)
           return NULL;
+        struct item saved = stack[sp - 1];
         sp--;
-        const void *m = item_meta(&stack[sp]);
+        const void *m = item_meta(&saved);
+        /* touchlog169 (P1, research-canonical-fail): pre-complete a
+         * pattern payload (app-defined types) before instantiating
+         * Optional — the 5.7 Optional instantiator derefs the pattern
+         * as canonical meta and guard-aborts the decode otherwise. */
+        if (m && !metaUsable(m) && saved.tag == IT_DESC &&
+            descIsAppImage(saved.p)) {
+          const void *done = NULL;
+          sigjmp_buf _jbC;
+          sigjmp_buf *_prevC = decJmpPtr;
+          decJmpPtr = &_jbC;
+          if (sigsetjmp(_jbC, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            done = compat_completeGeneric(saved.p, NULL, m);
+            decGuardDepth--;
+            decJmpPtr = _prevC;
+          } else {
+            decGuardDepth--;
+            decJmpPtr = _prevC;
+          }
+          if (done && metaUsable(done))
+            m = done;
+        }
         if (!m || !real_genericMetaFn)
           return NULL;
         const void *pat = optPattern();
@@ -4608,6 +4654,12 @@ static const void *resolve_record_direct(const char *s, size_t n) {
         if (doLog)
           DECLOG("dec-opt pat=%p arg=%p", pat, m);
         const void *om = guarded_generic_meta(pat, oa);
+        if (!om && m != anyMetadata()) {
+          /* Any-payload retry: Optional<Any> (nil-shaped default
+           * copies correctly through Any's witness table). */
+          const void *oa2[1] = {anyMetadata()};
+          om = guarded_generic_meta(pat, oa2);
+        }
         if (doLog)
           DECLOG("dec-opt done meta=%p", om);
         if (!om)
