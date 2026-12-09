@@ -330,6 +330,30 @@ Device currently: touchlog104 installed.
   health-checks stable 2min+. AVOID attaching debuggers to
   SpringBoard; Frida spawn-sh (child process) is safe.
 
+## touchlog161 (walk rescue Tier S/G implemented)
+- Tier G frame-pop VERIFIED FIRING at spec site (WITRESCUE
+  tier=G lrOff=1a101e0 x2/launch). Walk sled GONE (no walk
+  DIELOG in 161 segs). Deaths moved: (a) samepc loop
+  libswiftCore+0x39a990 x202 (redacted static, near
+  swift_arrayInitWithCopy), (b) alive-stuck: gdbsnap at +3s
+  shows NO thread spinning in app code — 8 threads in kernel
+  waits (mach_msg), one bg thread blocked on malloc lock
+  (libsystem_platform+0x23bc <- libsystem_c <- CFNetwork).
+  Suggests wait-deadlock (dispatch_once/semaphore) regime,
+  not CPU spin, in alive launches. SAMP seg30: same malloc-
+  lock stack x53 samples.
+- libswiftCore symbols resolved (Frida DebugSymbol in SB):
+  0x3ece70=swift_checkMetadataState, 0x404c9c/0x400ec8=
+  getTypeByMangledNode/InContext, 0x400a7c=getTypeByMangledName,
+  0x3caa08~=swift_arrayInitWithCopy. Cache bases per-process.
+- Decompile subagent done: 32 IDA renames (OC_ prefixes),
+  8 exports in notes/decompiled/, index hot-functions.md.
+  Memoized accessors are hottest (16AD4: 47,564 BL sites).
+- Next: gdbsnap+IMGMAP same-launch capture (poll log for
+  IMGMAP then snapshot) to name main thread wait site;
+  registration slot-seeding; memo split + Any-guard (§5
+  walk-rescue note) as touchlog162 candidates.
+
 ## touchlog157-158 (abort forensics)
 - SIGABRT stack-scan (ABSCAN) + ALLOC kind/vwt fields: abort pc
   attributed to libswiftSymbolsCompat by imgLookup is WRONG
