@@ -419,6 +419,25 @@ Device currently: touchlog104 installed.
   winctx=0. Subagent tracing lookup_ascii canonical failure
   root (research-canonical-fail.md).
 
+## touchlog169 (decoder Sg fix + generalized clonepatch)
+- research-canonical-fail.md: canonical fails because 5.7
+  builder propagates app accessors' Abstract PATTERN ptrs
+  (rejected by metaUsable); decoder dies at Sg (Optional
+  instantiator derefs pattern as canonical). Layout confirmed:
+  TaskLocal generic arg +0x50, FOV[0]=0x10 @+0x58, size @+0x30.
+- Implemented P1 (Sg pre-complete via compat_completeGeneric
+  guarded + Optional<Any> retry + guarded optPattern) and P2
+  (clonepatch trigger generalized to s9TaskLocalC* records).
+  VERIFIED: V1TRES 1cf5164 src=clonepatch w30=30 w58=10;
+  init RETRY no longer fires for that site.
+- Death moves downstream: run1 wild pc=0x0, run2 SIGABRT
+  (libswiftCore redacted statics 0x3e88c0/0x3e2724/0x3ecfa8
+  near release paths; ABSCAN 0x48cexx = _DictionaryStorage
+  descriptor DATA ptrs, false positives), run3 silent.
+  ~635-690 lines, winctx=0. Subagent identifying the three
+  statics via OpenCode-process LLDB (NOT SpringBoard —
+  attach hang caused watchdog reboot this session).
+
 ## touchlog165-167 (TaskLocal init retry + clone-patch)
 - research-tasklocal-fault.md: init fault = pattern meta
   (record 0x1CF5164 TaskLocal<FailureObserver?>) generic-arg
