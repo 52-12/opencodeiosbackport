@@ -313,6 +313,40 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         f = next;
       }
     }
+    if (sig == SIGABRT) {
+      /* Stack scan (touchlog157): FP links are stale after handler
+       * abandons; raw stack slots holding app/libswiftCore return
+       * addresses identify the real abort caller chain better. */
+      uint64_t sp0 = uc->uc_mcontext->__ss.__sp;
+      int printed = 0;
+      uint64_t lastOff = 0;
+      const char *lastName = NULL;
+      for (int si = 0; si < 0x120 && printed < 24; si++) {
+        uint64_t a = sp0 + (uint64_t)si * 8;
+        if (!pageMapped((const void *)a))
+          break;
+        uint64_t v = hStrip(*(const uint64_t *)a);
+        const struct imgRange *ri = v ? imgLookup(v) : NULL;
+        if (!ri)
+          continue;
+        if (!strstr(ri->name, "OpenCode.app/OpenCode") &&
+            !strstr(ri->name, "libswiftCore"))
+          continue;
+        uint64_t off = v - ri->base;
+        if (off == lastOff && ri->name == lastName)
+          continue;
+        lastOff = off;
+        lastName = ri->name;
+        const char *base = ri->name ? ri->name : "?";
+        const char *slash = strrchr(base, '/');
+        int nn = snprintf(buf, sizeof(buf), "ABSCAN %d %s off=0x%llx\n", si,
+                          slash ? slash + 1 : base,
+                          (unsigned long long)off);
+        if (nn > 0)
+          (void)write(fd, buf, (size_t)nn);
+        printed++;
+      }
+    }
   }
   /* Skip the faulting instruction (bounded) and resume: the fault site
    * is a runtime trap/deref on 6.2-shaped data running on the 5.7
@@ -1306,9 +1340,25 @@ static void allocLogLine(const char *what, const void *meta, size_t size,
   int fd = decLogFd();
   if (fd < 0)
     return;
-  char buf[256];
-  int n = snprintf(buf, sizeof(buf), "ALLOC %s meta=%p size=%zu align=%zu ret=%p\n",
-                   what, meta, size, align, ret);
+  char buf[384];
+  uint64_t kindW = 0xffffffffffffffffULL;
+  const void *vwt = NULL;
+  uint64_t vwtSize = 0;
+  uint32_t vwtFlags = 0;
+  if (meta && pageMapped(meta) && pageMapped((const char *)meta - 8)) {
+    kindW = *(const uint64_t *)meta;
+    vwt = *(const void *const *)((const char *)meta - 8);
+    if (vwt && pageMapped(vwt) && pageMapped((const char *)vwt + 0x58)) {
+      vwtSize = *(const uint64_t *)((const char *)vwt + 0x40);
+      vwtFlags = *(const uint32_t *)((const char *)vwt + 0x50);
+    }
+  }
+  int n = snprintf(
+      buf, sizeof(buf),
+      "ALLOC %s meta=%p size=%zu align=%zu ret=%p kind=%llx vwt=%p "
+      "vwtsz=%llu vwtfl=%x\n",
+      what, meta, size, align, ret, (unsigned long long)kindW, vwt, vwtSize,
+      vwtFlags);
   if (n > 0)
     (void)write(fd, buf, (size_t)n);
 }
