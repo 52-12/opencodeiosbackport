@@ -2241,6 +2241,7 @@ static void logPRMeta(const void *desc, const void *meta, const char *src) {
   if (n > 0)
     (void)write(fd, buf, (size_t)n);
 }
+static const void *hybridize(const void *pat, uint64_t kindWord);
 /* Bounded nominal-descriptor name read (desc+8 rel32) for logging. */
 static void gmDescName(const void *desc, char *out, size_t outsz) {
   out[0] = 0;
@@ -2479,6 +2480,42 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         decGuardDepth--;
         decJmpPtr = _prev6;
         break;
+      }
+    }
+  }
+  if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
+    /* Narrow hybrid completion for PersistentReference: real builder
+     * returns a pattern-copy buffer (word0 = embedded VWT ptr) that
+     * EE8-family readers consume at 6.2 offsets. Hybridize (copy +16,
+     * cloned VWT, Kind word) makes it valid for both consumers.
+     * Memoized by the app accessor slot; runtime cache untouched. */
+    char nm[64];
+    gmDescName(desc, nm, sizeof(nm));
+    if (strstr(nm, "PersistentReference")) {
+      sigjmp_buf _jb7;
+      sigjmp_buf *_prev7 = decJmpPtr;
+      decJmpPtr = &_jb7;
+      const void *h = NULL;
+      if (sigsetjmp(_jb7, 1) == 0) {
+        decGuardDepth++;
+        h = hybridize(r.meta, 0); /* class Kind = 0 */
+        decGuardDepth--;
+        decJmpPtr = _prev7;
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev7;
+      }
+      int fd7 = decLogFd();
+      if (fd7 >= 0) {
+        char buf7[256];
+        int n7 = snprintf(buf7, sizeof(buf7), "PRHYB h=%p usable=%d\n", h,
+                          h ? metaUsable(h) : 0);
+        if (n7 > 0)
+          (void)write(fd7, buf7, (size_t)n7);
+      }
+      if (h && metaUsable(h)) {
+        struct MetaResp hr = {h, 0};
+        return hr;
       }
     }
   }
@@ -2752,7 +2789,7 @@ static FILE *decLogFile(void) {
  * at [-8] with Incomplete cleared + Kind word at [0] (5.7 runtime
  * readers). [-2] layoutString word zeroed (classic layout). */
 extern size_t malloc_usable_size(void *);
-static const void *hybridize(const void *pat) {
+static const void *hybridize(const void *pat, uint64_t kindWord) {
   if (!pat || !pageMapped(pat))
     return pat;
   uint64_t w0 = *(const uint64_t *)pat;
@@ -2786,8 +2823,17 @@ static const void *hybridize(const void *pat) {
   }
   if (isHeap) {
     usable = malloc_usable_size((void *)pat);
-    if (usable < 0x60 || usable > (1u << 20))
-      return pat;
+    if (usable < 0x60 || usable > (1u << 20)) {
+      /* Builder-pool allocations are not malloc chunks: fall back to
+       * template-field sizing instead of bailing. */
+      usable = 0x200;
+      if (szfield > 0x100 && szfield < 0x10000)
+        usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
+      if (usable > 0x4000)
+        usable = 0x4000;
+      while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
+        usable -= 0x100;
+    }
   } else {
     usable = 0x200;
     if (szfield > 0x100 && szfield < 0x10000)
@@ -2837,7 +2883,7 @@ static const void *hybridize(const void *pat) {
   }
   *(void **)(buf + 8) = vwt;  /* [-1] VWT */
   *(void **)(buf + 0) = NULL; /* [-2] layoutString */
-  *(uint64_t *)(buf + 16) = decKindWord;
+  *(uint64_t *)(buf + 16) = kindWord;
   return buf + 16;
 }
 
@@ -3039,7 +3085,7 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       DECLOG("dec-fail sp=%d", sp);
     return NULL;
   }
-  const void *res = hybridize(item_meta(&stack[0]));
+  const void *res = hybridize(item_meta(&stack[0]), decKindWord);
   if (doLog) {
     DECLOG("dec-done meta=%p sane=%d", res, metaSane(res) ? 1 : 0);
     if (res && pageMapped(res)) {
