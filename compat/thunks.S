@@ -338,9 +338,8 @@ _swift_getAtKeyPath:
     add sp, sp, #48
     ret
 3:  /* Getter faulted under guard (may hold dispatch_once ulock):
-     * zero first result word and return; NEVER fall back. */
-    ldr x16, [sp, #16]
-    str xzr, [x16]
+     * return WITHOUT touching result buffer (A/B touchlog143:
+     * stale buffer beats zero-fabrication); NEVER fall back. */
     ldr x30, [sp, #24]
     add sp, sp, #48
     ret
