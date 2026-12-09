@@ -3066,7 +3066,7 @@ const void *swift_getWitnessTable(const void *type, const void *proto) {
     decGuardDepth--;
     decJmpPtr = _prev;
   }
-  if (!v && type && proto) {
+  if (!v) {
     static volatile sig_atomic_t wtNullLeft = 40;
     if (wtNullLeft > 0) {
       wtNullLeft--;
@@ -3110,7 +3110,7 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
     decGuardDepth--;
     decJmpPtr = _prev;
   }
-  if (!v && type && proto && descIsAppImage(type)) {
+  if (!v && type && proto) {
     static volatile sig_atomic_t confFalseLeft = 24;
     if (confFalseLeft > 0) {
       confFalseLeft--;
