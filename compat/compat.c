@@ -66,6 +66,77 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (decInHandler)
     _exit(42);
   decInHandler = 1;
+  /* sub_101A159C4 entry probe (BIN_PATCH brk #0x1594, touchlog113):
+   * log entry args on null-interest + FP chain, emulate the overwritten
+   * SUB SP,SP,#0x140, resume. Runs before generic FATAL logging. */
+  if (sig == SIGTRAP && uctx) {
+    ucontext_t *uc0 = (ucontext_t *)uctx;
+    uint64_t pc0 = uc0->uc_mcontext->__ss.__pc & 0x0000ffffffffffffULL;
+    Dl_info dpc0;
+    if (dladdr((void *)pc0, &dpc0) && dpc0.dli_fbase && dpc0.dli_fname &&
+        strstr(dpc0.dli_fname, "OpenCode.app/OpenCode") &&
+        pc0 - (uint64_t)dpc0.dli_fbase == 0x1a159c4ULL) {
+      uint64_t *xr0 = uc0->uc_mcontext->__ss.__x;
+      uint64_t x5 = xr0[5], x6 = xr0[6];
+      int interesting = !x5 || !x6 || !pageMapped((const void *)x6) ||
+                        !pageMapped((const char *)x6 + 8) ||
+                        *(const uint64_t *)((const char *)x6 + 8) == 0;
+      static volatile sig_atomic_t probeLeft = 40;
+      static volatile sig_atomic_t probeAnyLeft = 5;
+      int doLog = 0;
+      if (interesting && probeLeft > 0) {
+        probeLeft--;
+        doLog = 1;
+      } else if (probeAnyLeft > 0) {
+        probeAnyLeft--;
+        doLog = 1;
+      }
+      if (doLog) {
+        int fd0 = decLogFd();
+        if (fd0 >= 0) {
+          char buf[512];
+          int n = snprintf(
+              buf, sizeof(buf),
+              "P159C4 int=%d x0=%p x1=%p x2=%p x3=%p x4=%p x5=%p x6=%p "
+              "w6=%p lr=%p\n",
+              interesting, (void *)xr0[0], (void *)xr0[1], (void *)xr0[2],
+              (void *)xr0[3], (void *)xr0[4], (void *)x5, (void *)x6,
+              (x6 && pageMapped((const void *)x6 + 16))
+                  ? *(void *const *)((const char *)x6 + 8)
+                  : NULL,
+              (void *)uc0->uc_mcontext->__ss.__lr);
+          if (n > 0)
+            (void)write(fd0, buf, (size_t)n);
+          uint64_t f = uc0->uc_mcontext->__ss.__fp;
+          for (int depth = 0; depth < 10 && f && pageMapped((void *)f);
+               depth++) {
+            uint64_t next = *(const uint64_t *)f;
+            uint64_t r = *(const uint64_t *)(f + 8) &
+                         0x0000ffffffffffffULL;
+            if (!r)
+              break;
+            Dl_info di;
+            if (dladdr((void *)r, &di) && di.dli_fbase) {
+              const char *base = di.dli_fname ? di.dli_fname : "?";
+              const char *slash = strrchr(base, '/');
+              n = snprintf(buf, sizeof(buf), "P159FP %d %s off=0x%llx\n",
+                           depth, slash ? slash + 1 : base,
+                           (unsigned long long)(r - (uint64_t)di.dli_fbase));
+              if (n > 0)
+                (void)write(fd0, buf, (size_t)n);
+            }
+            if (next <= f)
+              break;
+            f = next;
+          }
+        }
+      }
+      uc0->uc_mcontext->__ss.__sp -= 0x140; /* emulate SUB SP,SP,#0x140 */
+      uc0->uc_mcontext->__ss.__pc = pc0 + 4;
+      decInHandler = 0;
+      return;
+    }
+  }
   /* Minimal async-safe logging: ucontext regs + guarded FP walk only.
    * NEVER _Unwind_Backtrace here: it faults on async/Swift frames and
    * re-enters this handler forever, wedging the main thread (that was

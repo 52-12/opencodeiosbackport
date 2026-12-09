@@ -301,6 +301,10 @@ BIN_PATCHES = [
     # (EE8-family retargeting touchlog71/73/76 all regressed:
     # context semantics misunderstood at each site. Handler
     # fault-only translations in compat.c retained. See notes.)
+    # Diagnostic probe (touchlog113): BRK #0x1594 at sub_101A159C4 entry
+    # (SharedKey helper). compat.c handler logs X5/X6 + FP chain on
+    # null-interest, emulates the overwritten `SUB SP,SP,#0x140`, resumes.
+    (0x101A159C4, bytes.fromhex("80b222d4")),
 ]
 
 def patch_macho(path, force_weak, overlays):
