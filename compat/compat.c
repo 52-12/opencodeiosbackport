@@ -279,6 +279,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               }
             }
           }
+          /* Generic-enum helper (+0x39f278 `ldr x16,[x0,#-8]!` after
+           * swift_checkMetadataState): null result meta must take the
+           * +104 null-return path (x1=0x3f state), not fault. */
+          {
+            uint64_t woffE = spc0 - (uint64_t)dpc.dli_fbase;
+            if (woffE == 0x39f278ULL) {
+              uint64_t mx = uc->uc_mcontext->__ss.__x[0];
+              if (!mx || !pageMapped((const void *)(mx - 8))) {
+                uc->uc_mcontext->__ss.__x[1] = 0x3f;
+                uc->uc_mcontext->__ss.__pc =
+                    (uint64_t)dpc.dli_fbase + 0x39f2bcULL;
+                decInHandler = 0;
+                return;
+              }
+            }
+          }
           if (!cachedAnyMeta)
             cachedAnyMeta = anyMetadata();
           uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
