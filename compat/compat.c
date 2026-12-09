@@ -2421,6 +2421,43 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decJmpPtr = _prev4;
     }
   }
+  if (r.meta && !metaUsable(r.meta)) {
+    /* Builder returned an incomplete/pattern buffer (dependency not yet
+     * resolved, e.g. PersistentReference<M> with valid M). Retry the
+     * real builder — completion may succeed on a later pass once the
+     * dependency graph settles. */
+    for (int attempt = 0; attempt < 2 && r.meta && !metaUsable(r.meta);
+         attempt++) {
+      sigjmp_buf _jb6;
+      sigjmp_buf *_prev6 = decJmpPtr;
+      decJmpPtr = &_jb6;
+      struct MetaResp r2 = {NULL, 1};
+      if (sigsetjmp(_jb6, 1) == 0) {
+        decGuardDepth++;
+        r2 = real_genericMetaFn(req, args, desc);
+        decGuardDepth--;
+        decJmpPtr = _prev6;
+        if (r2.meta) {
+          int fd6 = decLogFd();
+          if (fd6 >= 0) {
+            char buf6[256];
+            int n6 = snprintf(buf6, sizeof(buf6),
+                              "PRRETRY attempt=%d meta=%p state=%lu "
+                              "usable=%d\n",
+                              attempt, r2.meta, (unsigned long)r2.state,
+                              metaUsable(r2.meta));
+            if (n6 > 0)
+              (void)write(fd6, buf6, (size_t)n6);
+          }
+          r = r2;
+        }
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev6;
+        break;
+      }
+    }
+  }
   if (metaUsable(r.meta)) {
     /* Descriptor probe (diagnostic): log FOV offset/NumFields for
      * app-image metas to ground EE8 FOV translation constants. */
