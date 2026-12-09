@@ -3037,6 +3037,99 @@ const void *swift_getAssociatedConformanceWitness(const void *a1,
   return v;
 }
 
+/* Guarded swift_getWitnessTable passthrough with NULL-result logging:
+ * system SwiftUI receives NULL conformance contexts for 6.2 app types;
+ * if the 5.7 runtime returns NULL witness tables for non-null
+ * (type, protocol) here, that is the resolution failure to reimplement. */
+typedef const void *(*witnessTableFn)(const void *, const void *);
+static witnessTableFn real_witnessTableFn;
+__attribute__((constructor)) static void init_witnessTable(void) {
+  real_witnessTableFn =
+      (witnessTableFn)dlsym(RTLD_NEXT, "swift_getWitnessTable");
+  if (!real_witnessTableFn)
+    real_witnessTableFn =
+        (witnessTableFn)dlsym(RTLD_NEXT, "_swift_getWitnessTable");
+}
+const void *swift_getWitnessTable(const void *type, const void *proto) {
+  const void *v = NULL;
+  sigjmp_buf _jb;
+  sigjmp_buf *_prev = decJmpPtr;
+  decJmpPtr = &_jb;
+  int faulted = 0;
+  if (sigsetjmp(_jb, 1) == 0) {
+    decGuardDepth++;
+    v = real_witnessTableFn ? real_witnessTableFn(type, proto) : NULL;
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  } else {
+    faulted = 1;
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  }
+  if (!v && type && proto) {
+    static volatile sig_atomic_t wtNullLeft = 40;
+    if (wtNullLeft > 0) {
+      wtNullLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[384];
+        int n = snprintf(buf, sizeof(buf),
+                         "WTNULL fault=%d type=%p proto=%p\n", faulted, type,
+                         proto);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+        void *btbuf[9];
+        int bn = backtrace(btbuf, 9);
+        if (bn > 0)
+          backtrace_symbols_fd(btbuf, bn, fd);
+      }
+    }
+  }
+  return v;
+}
+/* Guarded swift_conformsToProtocol passthrough: log false results for
+ * app-image types (bounded; legitimate negatives exist). */
+typedef const void *(*conformsFn)(const void *, const void *);
+static conformsFn real_conformsFn;
+__attribute__((constructor)) static void init_conforms(void) {
+  real_conformsFn = (conformsFn)dlsym(RTLD_NEXT, "swift_conformsToProtocol");
+  if (!real_conformsFn)
+    real_conformsFn = (conformsFn)dlsym(RTLD_NEXT, "_swift_conformsToProtocol");
+}
+const void *swift_conformsToProtocol(const void *type, const void *proto) {
+  const void *v = NULL;
+  sigjmp_buf _jb;
+  sigjmp_buf *_prev = decJmpPtr;
+  decJmpPtr = &_jb;
+  if (sigsetjmp(_jb, 1) == 0) {
+    decGuardDepth++;
+    v = real_conformsFn ? real_conformsFn(type, proto) : NULL;
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  } else {
+    decGuardDepth--;
+    decJmpPtr = _prev;
+  }
+  if (!v && type && proto && descIsAppImage(type)) {
+    static volatile sig_atomic_t confFalseLeft = 24;
+    if (confFalseLeft > 0) {
+      confFalseLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[384];
+        int n = snprintf(buf, sizeof(buf), "CONFFALSE type=%p proto=%p\n",
+                         type, proto);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+        void *btbuf[8];
+        int bn = backtrace(btbuf, 8);
+        if (bn > 0)
+          backtrace_symbols_fd(btbuf, bn, fd);
+      }
+    }
+  }
+  return v;
+}
 const void *swift_getOpaqueTypeMetadata2(
     size_t req, const void *const *args, const void *desc, size_t idx) {
   return swift_getOpaqueTypeMetadata(req, args, desc, idx);
