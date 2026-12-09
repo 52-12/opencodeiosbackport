@@ -4322,7 +4322,16 @@ const void *swift_getAssociatedConformanceWitness(const void *a1,
 typedef const void *(*witnessTableFn)(const void *, const void *,
                                       const void *const *);
 static witnessTableFn real_witnessTableFn;
+/* Sentinel witness table (touchlog154, research-159c4-loop.md D):
+ * returned instead of NULL so the app's memoized accessor
+ * (sub_100019748: stlr after getWitnessTable) caches a STABLE nonzero
+ * value; NULL stores 0 and forces recompute->fault->abandon on every
+ * pass, which is the SwiftUI registration retry spin. All slots point
+ * at the table itself (any [wt+off] read is mapped/nonzero). */
+static uintptr_t sentinelWT[8];
 __attribute__((constructor)) static void init_witnessTable(void) {
+  for (int i = 0; i < 8; i++)
+    sentinelWT[i] = (uintptr_t)&sentinelWT[0];
   real_witnessTableFn =
       (witnessTableFn)dlsym(RTLD_NEXT, "swift_getWitnessTable");
   if (!real_witnessTableFn)
@@ -4368,6 +4377,21 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
           backtrace_symbols_fd(btbuf, bn, fd);
       }
     }
+    /* Stabilize: sentinel instead of NULL (see sentinelWT comment). */
+    static volatile sig_atomic_t wtSentLeft = 20;
+    if (wtSentLeft > 0) {
+      wtSentLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf),
+                         "WTSENTINEL fault=%d conf=%p type=%p\n", faulted,
+                         conf, type);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+    return (const void *)&sentinelWT[0];
   }
   return v;
 }
