@@ -12,6 +12,8 @@
 #include <ucontext.h>
 #include <pthread.h>
 #include <sys/time.h>
+#include <mach-o/loader.h>
+#include <mach-o/getsect.h>
 #include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/thread_status.h>
@@ -3037,11 +3039,12 @@ const void *swift_getAssociatedConformanceWitness(const void *a1,
   return v;
 }
 
-/* Guarded swift_getWitnessTable passthrough with NULL-result logging:
- * system SwiftUI receives NULL conformance contexts for 6.2 app types;
- * if the 5.7 runtime returns NULL witness tables for non-null
- * (type, protocol) here, that is the resolution failure to reimplement. */
-typedef const void *(*witnessTableFn)(const void *, const void *);
+/* swift_getWitnessTable(conformance, type, instantiationArgs) — 3-arg
+ * C convention (research-conformance-62.md §8). Guarded passthrough with
+ * NULL-result logging. (The previous 2-arg version forwarded garbage
+ * instantiationArgs to the real function.) */
+typedef const void *(*witnessTableFn)(const void *, const void *,
+                                      const void *const *);
 static witnessTableFn real_witnessTableFn;
 __attribute__((constructor)) static void init_witnessTable(void) {
   real_witnessTableFn =
@@ -3050,7 +3053,8 @@ __attribute__((constructor)) static void init_witnessTable(void) {
     real_witnessTableFn =
         (witnessTableFn)dlsym(RTLD_NEXT, "_swift_getWitnessTable");
 }
-const void *swift_getWitnessTable(const void *type, const void *proto) {
+const void *swift_getWitnessTable(const void *conf, const void *type,
+                                  const void *const *args) {
   const void *v = NULL;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
@@ -3058,7 +3062,7 @@ const void *swift_getWitnessTable(const void *type, const void *proto) {
   int faulted = 0;
   if (sigsetjmp(_jb, 1) == 0) {
     decGuardDepth++;
-    v = real_witnessTableFn ? real_witnessTableFn(type, proto) : NULL;
+    v = real_witnessTableFn ? real_witnessTableFn(conf, type, args) : NULL;
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
@@ -3072,10 +3076,13 @@ const void *swift_getWitnessTable(const void *type, const void *proto) {
       wtNullLeft--;
       int fd = decLogFd();
       if (fd >= 0) {
-        char buf[384];
+        uint32_t cflags = 0xffffffffu;
+        if (conf && pageMapped((const char *)conf + 16))
+          cflags = *(const uint32_t *)((const char *)conf + 12);
+        char buf[448];
         int n = snprintf(buf, sizeof(buf),
-                         "WTNULL fault=%d type=%p proto=%p\n", faulted, type,
-                         proto);
+                         "WTNULL fault=%d conf=%p flags=%x type=%p args=%p\n",
+                         faulted, conf, cflags, type, (const void *)args);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
         void *btbuf[9];
@@ -3087,6 +3094,106 @@ const void *swift_getWitnessTable(const void *type, const void *proto) {
   }
   return v;
 }
+/* Own-scan conformance fallback (research-conformance-62.md §8):
+ * the 5.7 runtime may skip the section scan (dyld short-circuit) and
+ * return NULL for 6.2 conformances. Scan __swift5_proto ourselves,
+ * match by protocol + type descriptor identity, and for plain
+ * conformances (numPacks==0 && numCondReqs==0) delegate to the real
+ * swift_getWitnessTable which is exact in that case. */
+static uint64_t confStrip(const void *p) {
+  return (uint64_t)p & 0x0000ffffffffffffULL;
+}
+struct confCacheEntry {
+  const void *typeDesc;
+  const void *proto;
+  const void *table; /* NULL = scanned miss */
+  int used;
+};
+static struct confCacheEntry confCache[512];
+static pthread_mutex_t confCacheLock = PTHREAD_MUTEX_INITIALIZER;
+static const void *confTypeDescOf(const void *meta, int slot) {
+  const void *d = NULL;
+  if (slot == 0) {
+    if (meta && pageMapped((const char *)meta + 16))
+      d = (const void *)confStrip(*(void *const *)((const char *)meta + 8));
+  } else {
+    if (meta && pageMapped((const char *)meta + 72))
+      d = (const void *)confStrip(*(void *const *)((const char *)meta + 64));
+  }
+  if (d && pageMapped(d) && pageMapped((const char *)d + 12))
+    return d;
+  return NULL;
+}
+/* Returns conformance descriptor on match (*outKind: 1=plain delegable,
+ * 2=generic/pack needs own instantiation), else NULL. Caller guards. */
+static const void *confScan(const void *type, const void *proto,
+                            int *outKind) {
+  *outKind = 0;
+  const void *candA = confTypeDescOf(type, 0);
+  const void *candB = confTypeDescOf(type, 1);
+  if (!candA && !candB)
+    return NULL;
+  uint64_t wantProto = confStrip(proto);
+  uint32_t nimg = _dyld_image_count();
+  for (uint32_t img = 0; img < nimg; img++) {
+    const struct mach_header *mh =
+        (const struct mach_header *)_dyld_get_image_header(img);
+    if (!mh)
+      continue;
+    uint64_t sz = 0;
+    const void *sec =
+        getsectiondata(mh, "__TEXT", "__swift5_proto", &sz);
+    if (!sec || sz < 4)
+      continue;
+    const int32_t *recs = (const int32_t *)sec;
+    size_t nrec = (size_t)(sz / 4);
+    for (size_t j = 0; j < nrec; j++) {
+      int32_t raw = recs[j];
+      if (!raw)
+        continue;
+      const char *desc = (const char *)&recs[j] + raw;
+      if (!pageMapped(desc) || !pageMapped(desc + 16))
+        continue;
+      int32_t praw = *(const int32_t *)desc;
+      if (!praw)
+        continue;
+      const char *paddr = desc + (praw & ~1);
+      const void *pp = NULL;
+      if (praw & 1) {
+        if (!pageMapped(paddr))
+          continue;
+        pp = (const void *)confStrip(*(void *const *)paddr);
+      } else {
+        pp = paddr;
+      }
+      if (confStrip(pp) != wantProto)
+        continue;
+      uint32_t flags = *(const uint32_t *)(desc + 12);
+      uint32_t tkind = (flags >> 3) & 7u;
+      int32_t raw4 = *(const int32_t *)(desc + 4);
+      const void *cand = NULL;
+      if (tkind == 0) {
+        cand = (const void *)(desc + 4 + raw4);
+      } else if (tkind == 1) {
+        const void *var = (const void *)(desc + 4 + raw4);
+        if (!pageMapped(var))
+          continue;
+        cand = (const void *)confStrip(*(void *const *)var);
+      } else {
+        continue; /* ObjC-name kinds: not descriptor-matchable here */
+      }
+      cand = (const void *)confStrip(cand);
+      if (cand != candA && cand != candB)
+        continue;
+      uint32_t numPacks = flags >> 24;
+      uint32_t numCond = (flags >> 8) & 0xFFu;
+      *outKind = (numPacks == 0 && numCond == 0) ? 1 : 2;
+      return desc;
+    }
+  }
+  return NULL;
+}
+
 /* Guarded swift_conformsToProtocol passthrough: log false results for
  * app-image types (bounded; legitimate negatives exist). */
 typedef const void *(*conformsFn)(const void *, const void *);
@@ -3109,6 +3216,83 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
   } else {
     decGuardDepth--;
     decJmpPtr = _prev;
+  }
+  if (!v && type && proto) {
+    /* Own-scan fallback (dyld short-circuit workaround). */
+    const void *td = confTypeDescOf(type, 0);
+    if (!td)
+      td = confTypeDescOf(type, 1);
+    int cacheHit = 0;
+    if (td) {
+      pthread_mutex_lock(&confCacheLock);
+      for (int i = 0; i < 512; i++) {
+        if (confCache[i].used && confCache[i].typeDesc == td &&
+            confCache[i].proto == proto) {
+          v = confCache[i].table;
+          cacheHit = 1;
+          break;
+        }
+      }
+      pthread_mutex_unlock(&confCacheLock);
+    }
+    if (!cacheHit) {
+      const void *found = NULL;
+      const void *ftab = NULL;
+      int kind = 0;
+      sigjmp_buf _jb5;
+      sigjmp_buf *_prev5 = decJmpPtr;
+      decJmpPtr = &_jb5;
+      if (sigsetjmp(_jb5, 1) == 0) {
+        decGuardDepth++;
+        found = confScan(type, proto, &kind);
+        if (found && kind == 1 && real_witnessTableFn)
+          ftab = real_witnessTableFn(found, type, NULL);
+        decGuardDepth--;
+        decJmpPtr = _prev5;
+      } else {
+        decGuardDepth--;
+        decJmpPtr = _prev5;
+      }
+      if (ftab) {
+        static volatile sig_atomic_t confHitLeft = 24;
+        v = ftab;
+        int fd = decLogFd();
+        if (fd >= 0 && confHitLeft > 0) {
+          confHitLeft--;
+          char buf[384];
+          int n = snprintf(buf, sizeof(buf),
+                           "CONFHIT type=%p proto=%p desc=%p table=%p\n",
+                           type, proto, found, ftab);
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+      } else if (found && kind == 2) {
+        static volatile sig_atomic_t confGenLeft = 24;
+        int fd = decLogFd();
+        if (fd >= 0 && confGenLeft > 0) {
+          confGenLeft--;
+          char buf[384];
+          int n = snprintf(buf, sizeof(buf),
+                           "CONFGEN type=%p proto=%p desc=%p\n", type, proto,
+                           found);
+          if (n > 0)
+            (void)write(fd, buf, (size_t)n);
+        }
+      }
+      if (td) {
+        pthread_mutex_lock(&confCacheLock);
+        for (int i = 0; i < 512; i++) {
+          if (!confCache[i].used) {
+            confCache[i].used = 1;
+            confCache[i].typeDesc = td;
+            confCache[i].proto = proto;
+            confCache[i].table = v;
+            break;
+          }
+        }
+        pthread_mutex_unlock(&confCacheLock);
+      }
+    }
   }
   if (!v && type && proto) {
     static volatile sig_atomic_t confFalseLeft = 24;
