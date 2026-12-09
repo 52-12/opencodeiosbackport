@@ -414,12 +414,19 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           /* cachedAnyMeta pre-cached in constructor; never call the
            * runtime from signal context (re-entry/lock hazard). */
           uint64_t woff0 = spc0 - (uint64_t)dpc.dli_fbase;
-          /* A/B (touchlog143): Any-substitution DISABLED — skip load
-           * with stale dest register instead (typerec18-era regime). */
-          if (woff0 == 0x29364ULL || woff0 == 0x29440ULL) {
+          if (woff0 == 0x29364ULL) {
             uint64_t mx = uc->uc_mcontext->__ss.__x[9];
-            if (!mx || !pageMapped((const void *)(mx - 8))) {
-              uc->uc_mcontext->__ss.__pc = pc + 4;
+            if (cachedAnyMeta && (!mx || !pageMapped((const void *)(mx - 8)))) {
+              uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
+              uc->uc_mcontext->__ss.__x[20] = (uint64_t)cachedAnyMeta;
+              decInHandler = 0;
+              return;
+            }
+          } else if (woff0 == 0x29440ULL) {
+            uint64_t mx = uc->uc_mcontext->__ss.__x[9];
+            if (cachedAnyMeta && (!mx || !pageMapped((const void *)(mx - 8)))) {
+              uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
+              uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
               decInHandler = 0;
               return;
             }
@@ -612,11 +619,9 @@ die: {
  * thread immediately before siglongjmp; tokens at/below onceGuardDepth
  * belong to live outer callouts and are left alone. */
 static void compat_resetOnceTokens(void) {
-  /* Floor = onceTokDepth captured at guard entry (set at every
-   * decGuardDepth++ site): only tokens pushed INSIDE the abandoned
-   * guard frame are reset; live outer callouts below the floor are
-   * untouched. (onceArmed gate removed touchlog142: genericMeta/
-   * decoder guards also abandon swift_once gates.) */
+  if (!onceArmed)
+    return; /* only tryWalk guard frames abandon swift_once callouts
+             * (gate restored touchlog144: unconditional reset regressed) */
   int lo = onceGuardDepth;
   if (lo < 0)
     lo = 0;
