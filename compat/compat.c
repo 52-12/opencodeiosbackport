@@ -4039,6 +4039,8 @@ static FILE *decLogFile(void) {
  * readers). [-2] layoutString word zeroed (classic layout). */
 extern size_t malloc_usable_size(void *);
 static const void *hybridize(const void *pat, uint64_t kindWord) {
+  (void)kindWord;
+  return pat; /* A/B touchlog160: hybridize disabled (abort-chain suspect) */
   if (!pat || !pageMapped(pat))
     return pat;
   uint64_t w0 = *(const uint64_t *)pat;
