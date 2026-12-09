@@ -396,6 +396,29 @@ Device currently: touchlog104 installed.
   (Concurrency+0x1f914) + pc=6 provenance
   (research-tasklocal-fault.md).
 
+## touchlog165-168 (TaskLocal init/get fixes)
+- research-tasklocal-fault.md: init fault = pattern meta
+  generic slot 0 (record 0x1CF5164); pc=6 = ret via poisoned
+  singleton. KP walker innocent.
+- 165: narrow RETRY (Any VWT @fault pc) + G0 x0=x20 + V1TRES
+  TaskLocal discriminator (1cf5164 src=any w50=0; 1cf6c54
+  src=decoder w50=ptr). RETRY works for init; get re-faults.
+- 166: generalized RETRY gate (Concurrency+x2=0): still misses
+  get-site (x2!=0 shape).
+- 167: clone-patch v1 for 0x1CF5164 (Any clone +0x50:=Any).
+  Init fixed (RETRY=0), death at get Concurrency+0x1fea4.
+- research-getsite-fault.md: clone missed +0x58 field offset
+  (clone 0 vs working 0x10) -> init copy zeroes [self+0] isa;
+  withValue faults ldr [x16+0x50] x16=0. Canonical fails:
+  builder ctx=0 can't resolve IssueContext by name; decoder
+  dies at Sg step.
+- 168: clonepatch v2 (+0x58=0x10, +0x30=48). Init now limps
+  via RETRY at OTHER TaskLocal inits (199dbb0/19a783c —
+  memo-split changed sources; pattern generic slots zero),
+  then wild garbage death ~635 lines, no DIELOG walk.
+  winctx=0. Subagent tracing lookup_ascii canonical failure
+  root (research-canonical-fail.md).
+
 ## touchlog165-167 (TaskLocal init retry + clone-patch)
 - research-tasklocal-fault.md: init fault = pattern meta
   (record 0x1CF5164 TaskLocal<FailureObserver?>) generic-arg
