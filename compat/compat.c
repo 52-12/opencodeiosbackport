@@ -2586,6 +2586,22 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
                                      uintptr_t numFields, void *fieldTypes,
                                      void *fieldOffsets) {
   (void)flags;
+  {
+    static volatile sig_atomic_t mcLeft = 20;
+    if (mcLeft > 0) {
+      mcLeft--;
+      int _fd = decLogFd();
+      if (_fd >= 0) {
+        char _b[256];
+        int _n = snprintf(_b, sizeof(_b),
+                          "MANUALCHECK id=%u self=%p nf=%lu fts=%p fos=%p\n",
+                          id, self, (unsigned long)numFields, fieldTypes,
+                          fieldOffsets);
+        if (_n > 0)
+          (void)write(_fd, _b, (size_t)_n);
+      }
+    }
+  }
   if (id != 1 || !self || !fieldTypes || !fieldOffsets || numFields > 1024)
     return 0;
   int ours = 0;
@@ -2623,7 +2639,9 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
     if (align > maxAlign)
       maxAlign = align;
   }
-  offset = (offset + maxAlign - 1) & ~(maxAlign - 1);
+  /* ppc: final InstanceSize is UNROUNDED layout.size (stride rounded,
+   * but class canon stores size; completer/initClassMetadata2 writes
+   * layout.size verbatim into canon+48). */
   *(uint32_t *)(canon + 44) = 16;
   *(uint32_t *)(canon + 48) = (uint32_t)offset;
   *(uint16_t *)(canon + 52) = (uint16_t)(maxAlign - 1);
@@ -2836,8 +2854,26 @@ static const void *compat_completeGeneric(const void *desc,
   completeCache[slot].a0 = a0;
   completeCache[slot].a1 = a1;
   completeCache[slot].canon = canon;
+  {
+    int _fd = decLogFd();
+    if (_fd >= 0) {
+      char _b[256];
+      int _n = snprintf(_b, sizeof(_b),
+                        "COMPLETE-TRY desc=%p canon=%p comp=%llx args0=%p\n",
+                        desc, canon, (unsigned long long)compFn, a0);
+      if (_n > 0)
+        (void)write(_fd, _b, (size_t)_n);
+    }
+  }
   uint64_t ctx4[4] = {0, 0, 0, 0};
   callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
+  {
+    int _fd = decLogFd();
+    if (_fd >= 0) {
+      const char *_m = "COMPLETE-RET\n";
+      (void)write(_fd, _m, strlen(_m));
+    }
+  }
   if (!metaUsable(canon)) {
     completeCache[slot].canon = NULL;
     free(buf);
