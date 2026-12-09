@@ -1490,14 +1490,21 @@ extern size_t malloc_usable_size(void *);
  * canonical words, adds cloned VWT at [-1], mirrors arg words to
  * +0x50, writes size/align fields. Runtime-internal consumers of the
  * accessor-cached copy accept the trade-off (app readers dominate). */
-static const void *hybridFromCanonical(const void *canon) {
+static const void *hybridFromCanonical(const void *canon, int isClass) {
   if (!canon || !pageMapped(canon))
     return canon;
   const char *base = NULL;
   size_t usable = 0;
+  /* Negative extent: class metas have 2-word header (destroy+VWT),
+   * value metas 1 word (VWT). Probe expected base first, validate by
+   * VWT word at [-1] matching a mapped VWT. */
   for (int k = 0; k < 2; k++) {
-    const char *cand = (const char *)canon - (k ? 8 : 16);
-    if (!pageMapped(cand))
+    int negWords = (k == 0) ? (isClass ? 2 : 1) : (isClass ? 1 : 2);
+    const char *cand = (const char *)canon - negWords * 8;
+    if (!pageMapped(cand) || !pageMapped((const char *)canon - 8))
+      continue;
+    const void *vw = *(const void *const *)((const char *)canon - 8);
+    if (!vw || !pageMapped(vw))
       continue;
     size_t u = malloc_usable_size((void *)cand);
     if (u >= 0x40 && u <= 0x10000 && (u % 16) == 0) {
@@ -1610,8 +1617,9 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decJmpPtr = _prev;
   }
   if (metaSane(r.meta)) {
-    /* hybridFromCanonical disabled: deterministic early abort (runtime
-     * completion writes clash with 6.2-layout copy). Kept for reference. */
+    /* hybridFromCanonical DISABLED: deterministic dyld abort (72 lines
+     * x3) — runtime completion asserts clash with shifted layout even
+     * for Complete-state results. See notes. */
     return r;
   }
   size_t an = 0;
