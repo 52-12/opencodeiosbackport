@@ -99,6 +99,15 @@ static void imgRangesInit(void) {
   }
   imgRangesN = cnt;
 }
+/* Handler address strip: PAC/sign bits can sit in bits 39-47 on these
+ * frames (lr=0xc91b050103b007dc -> real 0x103b007dc), so a plain 48-bit
+ * mask leaves garbage that breaks lrMapped/intra-function rescues. */
+static uint64_t hStrip(uint64_t v) {
+  v &= 0x0000ffffffffffffULL;
+  if (v > 0x7fffffffffULL)
+    v &= 0x7fffffffffULL;
+  return v;
+}
 static const struct imgRange *imgLookup(uintptr_t addr) {
   for (int i = 0; i < imgRangesN; i++) {
     if (addr >= imgRanges[i].base && addr < imgRanges[i].end)
@@ -126,7 +135,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * SUB SP,SP,#0x140, resume. Runs before generic FATAL logging. */
   if (sig == SIGTRAP && uctx) {
     ucontext_t *uc0 = (ucontext_t *)uctx;
-    uint64_t pc0 = uc0->uc_mcontext->__ss.__pc & 0x0000ffffffffffffULL;
+    uint64_t pc0 = hStrip(uc0->uc_mcontext->__ss.__pc);
     const struct imgRange *pcImg0 = imgLookup(pc0);
     if (pcImg0 && strstr(pcImg0->name, "OpenCode.app/OpenCode") &&
         pc0 - pcImg0->base == 0x1a159c4ULL) {
@@ -166,8 +175,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                pageMapped((void *)(f + 8));
                depth++) {
             uint64_t next = *(const uint64_t *)f;
-            uint64_t r = *(const uint64_t *)(f + 8) &
-                         0x0000ffffffffffffULL;
+            uint64_t r = hStrip(*(const uint64_t *)(f + 8));
             if (!r)
               break;
             const struct imgRange *ri = imgLookup(r);
@@ -221,24 +229,24 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     (void)fp; /* FP walk below only for abort/EE8-region faults */
     {
       const struct imgRange *ri;
-      ri = imgLookup(pc & 0x0000ffffffffffffULL);
+      ri = imgLookup(hStrip(pc));
       if (ri) {
         const char *base = ri->name ? ri->name : "?";
         const char *slash = strrchr(base, '/');
         n = snprintf(buf, sizeof(buf), "FATALIMG pc=%s off=0x%llx\n",
                      slash ? slash + 1 : base,
-                     (unsigned long long)((pc & 0x0000ffffffffffffULL) -
+                     (unsigned long long)((hStrip(pc)) -
                                           ri->base));
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
       }
-      ri = imgLookup(lr & 0x0000ffffffffffffULL);
+      ri = imgLookup(hStrip(lr));
       if (ri) {
         const char *base = ri->name ? ri->name : "?";
         const char *slash = strrchr(base, '/');
         n = snprintf(buf, sizeof(buf), "FATALIMG lr=%s off=0x%llx\n",
                      slash ? slash + 1 : base,
-                     (unsigned long long)((lr & 0x0000ffffffffffffULL) -
+                     (unsigned long long)((hStrip(lr)) -
                                           ri->base));
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
@@ -246,7 +254,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     int ee8Region = 0;
     if (sig == SIGSEGV) {
-      uint64_t spc1 = pc & 0x0000ffffffffffffULL;
+      uint64_t spc1 = hStrip(pc);
       const struct imgRange *ri1 = imgLookup(spc1);
       if (ri1 && strstr(ri1->name, "OpenCode.app/OpenCode")) {
         uint64_t o0 = spc1 - ri1->base;
@@ -264,13 +272,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         if (!r)
           break;
         const struct imgRange *ri =
-            imgLookup(r & 0x0000ffffffffffffULL);
+            imgLookup(hStrip(r));
         if (ri) {
           const char *base = ri->name ? ri->name : "?";
           const char *slash = strrchr(base, '/');
           n = snprintf(buf, sizeof(buf), "FATALFP %d %s off=0x%llx\n", depth,
                        slash ? slash + 1 : base,
-                       (unsigned long long)((r & 0x0000ffffffffffffULL) -
+                       (unsigned long long)((hStrip(r)) -
                                             ri->base));
           if (n > 0)
             (void)write(fd, buf, (size_t)n);
@@ -336,7 +344,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * walker (+0x179xxx): x19 = result buffer — zero first word first
      * so caller reads nil instead of stack garbage. */
     if (sig == SIGTRAP || sig == SIGSEGV) {
-      uint64_t spc0 = pc & 0x0000ffffffffffffULL;
+      uint64_t spc0 = hStrip(pc);
       const struct imgRange *coreImg = imgLookup(spc0);
       if (coreImg && strstr(coreImg->name, "libswiftCore")) {
         Dl_info dpc;
@@ -420,7 +428,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         while (f && tries++ < 48 && pageMapped((void *)f) &&
                pageMapped((void *)(f + 8))) {
           uint64_t next = *(const uint64_t *)f;
-          uint64_t r = *(const uint64_t *)(f + 8) & 0x0000ffffffffffffULL;
+          uint64_t r = hStrip(*(const uint64_t *)(f + 8));
           const struct imgRange *ri = r ? imgLookup(r) : NULL;
           if (ri && !strstr(ri->name, "libswiftCore")) {
             uc->uc_mcontext->__ss.__pc = r;
@@ -442,7 +450,7 @@ notWalker:
       return;
     }
     if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL) {
-      uint64_t spc = pc & 0x0000ffffffffffffULL;
+      uint64_t spc = hStrip(pc);
       /* EE8 tail (sub_101A08EE8 @0x101a09398..0xa8): swaps the box value
        * field at [X19 + [isa+0xA0]]; canonical-meta isa makes the offset
        * garbage. HeapLocalVariable value offset is 0x20 — retry with it. */
@@ -523,7 +531,7 @@ notWalker:
           }
         }
       }
-      uint64_t slr = lr & 0x0000ffffffffffffULL;
+      uint64_t slr = hStrip(lr);
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
       int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
       if (!pcMapped && !lrMapped) {
