@@ -201,9 +201,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               unsigned dst;
               unsigned srcOff;
             } sites[] = {
-                {0x1a08f1cULL, 22, 0x10}, /* LDR X22,[X8,#0x50] */
-                {0x1a08f50ULL, 1, 0x18},  /* LDR X1,[X8,#0x58]  */
-                {0x1a028e4ULL, 25, 0x10}, /* LDR X25,[X8,#0x50] */
+                {0x1a028e4ULL, 25, 0x10}, /* LDR X25,[X8,#0x50] (backstop; binary-patched) */
             };
             for (size_t si = 0; si < sizeof(sites) / sizeof(sites[0]); si++) {
               if (off == sites[si].off) {
