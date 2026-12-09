@@ -249,6 +249,23 @@ Device currently: touchlog104 installed.
   level (memoize thunk results), (b) CompletionFunction-based
   completion for generic types returning pattern copies.
 
+## touchlog146-147 (assoc memo + Incomplete returns)
+- Assoc NULL memoization (2-fail threshold) + genericMeta returns
+  Incomplete pattern buffers instead of fabricated Any (subagent
+  research-dependency-retry verdict). Result: brk-sled regression
+  (5.7M log lines, DIELOG fallthrough loop at app+0x44f6c8 after
+  skipCount exhaustion). touchlog144 remains best-known config.
+- Builder faults research (research-builder-value-faults.md):
+  ranked #1 pattern-copy cause = canonical-point shift (-8/-16)
+  on buffer reuse — 6.2 EE writes at 6.2 canonical (base+16) into
+  5.7-sized allocation (base+8), so Kind reads VWT ptr. Our manual
+  allocation uses 5.7 geometry (canon=buf+8 value / negW*8 class
+  with 6.2 negW=3) — completer writes are canon-relative so should
+  land correctly; faults are in runtime-service calls instead.
+  _checkGenericRequirements NOT in builder path (conformance only).
+- Manual struct init + probe completion (145): never triggered
+  (completer faults pre-init); probe attempts storm faults.
+
 ## touchlog141-145
 - Manual init WORKS when reached (MANUALINIT size=192 + COMPLETE for
   PR once). Completer usually faults before initClassMetadata2
