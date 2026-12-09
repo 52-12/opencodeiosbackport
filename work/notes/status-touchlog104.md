@@ -194,6 +194,28 @@ Device currently: touchlog104 installed.
   kill -9 of tracer can kill inferior. Specimen unwedge via resume =
   dead end for now; touchlog120 lineage remains active path.
 
+## touchlog123-129
+- Handler re-entry audit: precomputed imgRanges (no dladdr in signal
+  ctx), FP-walk f+8 checks, pre-opened log fd, no lazy anyMetadata().
+- DIELOG diagnostics: fallthrough deaths traced to pageMapped()
+  mincore RESIDENCY bug (cold code pages read unmapped -> lrMapped
+  false -> die). Fixed: pageMapped accepts imgRanges hits.
+- hStrip: PAC bits in 39-47 on some frames broke lr stripping;
+  handler pc/lr now 39-bit-aware strip. Launches: 443/461 lines.
+- CONFREG (touchlog129): swift_registerProtocolConformances for all
+  images (app 28308B/7077 conformances) + dyld-cache env off.
+  ASSOCNULL=0 consistently; launches 519/538/937 lines.
+- New silent-stick: main thread guard-longjmp loop inside
+  159C4/14E4C registration (Frida stack: _longjmp <- sigtramp x3 <-
+  159C4 <- 14E4C <- +0x1170c40 <- libdispatch). No FATAL/GMFAULT/
+  KPWALK logs during spin (internal walker trap + FP-unwind retry).
+  KP getter faults memoized (cached-bad) in touchlog124.
+- Subagents: research-typerec18-source (186e0af-region compat.c:
+  minimal handler + decoder-first policy; typerec18 IPA fingerprint
+  match pending its return), research-typerec18-diff (render->die
+  ranked: zero/Any fabrication family #1, canonical-first #2, KP
+  walker #3), research-conformance-registration (manual register API).
+
 ## touchlog121-122 (post-hybrid downstream)
 - Recurring deaths: +0x1a00ca0 (EE8 VWT dispatch, x2=[meta+0x50]=0):
   Any-substitution regressed (wrong-type assign); epilogue-jump
