@@ -2455,13 +2455,21 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                 }
               }
             }
-            char buf6[448];
+            uint64_t w8v = 0xffff;
+            int candUsable = 0;
+            if (pageMapped((const char *)r2.meta + 16)) {
+              w8v = *(const uint64_t *)((const char *)r2.meta + 8);
+              candUsable = metaUsable((const char *)r2.meta + 8);
+            }
+            char buf6[512];
             int n6 = snprintf(buf6, sizeof(buf6),
                               "PRRETRY attempt=%d meta=%p state=%lu "
-                              "usable=%d w0=%llx vwt=%p flags=%x sz=%llx\n",
+                              "usable=%d w0=%llx vwt=%p flags=%x sz=%llx "
+                              "w8=%llx candUsable=%d\n",
                               attempt, r2.meta, (unsigned long)r2.state,
                               metaUsable(r2.meta), (unsigned long long)w0,
-                              vwt6, fl6, sz6);
+                              vwt6, fl6, sz6, (unsigned long long)w8v,
+                              candUsable);
             if (n6 > 0)
               (void)write(fd6, buf6, (size_t)n6);
           }
