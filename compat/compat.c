@@ -143,16 +143,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     lastPc = pc;
     lastLr = lr;
     if (sig == SIGTRAP) {
-      uint64_t slr = lr & 0x0000ffffffffffffULL;
-      if (slr != (pc & 0x0000ffffffffffffULL) && slr >= 0x100000000ULL &&
-          pageMapped((const void *)slr)) {
-        /* Walker traps recurse when skipped (brk -> return addr re-traps
-         * deeper). Unwind one frame instead: resume at caller, x0=0. */
-        uc->uc_mcontext->__ss.__pc = slr;
-        uc->uc_mcontext->__ss.__x[0] = 0;
-        decInHandler = 0;
-        return;
-      }
       uc->uc_mcontext->__ss.__pc += 4;
       decInHandler = 0;
       return;
@@ -818,6 +808,26 @@ void swift_asyncLet_begin(void *alet, void *options,
                           void *resultBuffer) {
   real_asyncLet_beginFn(alet, options, futureResultType, closureEntryPoint,
                         closureContext, resultBuffer);
+}
+/* Preflight: does this keypath object hit the 5.7 walker trap?
+ * Object layout: BH u32 @+24 (size bits0-23), components @+32;
+ * component header u32: bits0-23 payload, bits24-30 tag.
+ * Trap observed for Computed(2) with has-arguments (payload bit19):
+ * walker BRK-loops in argument handling on 6.2-instantiated objects. */
+int compat_kpTrapShape(const void *kp) {
+  if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 0x20))
+    return 1;
+  const uint32_t *k32 = (const uint32_t *)kp;
+  uint32_t bh = k32[6]; /* +24 */
+  uint32_t compSize = bh & 0xFFFFFFu;
+  if (compSize < 4 || compSize > 0x10000u)
+    return 1;
+  uint32_t hdr = k32[8]; /* +32 first component header */
+  uint32_t tag = (hdr >> 24) & 0x7Fu;
+  uint32_t payload = hdr & 0xFFFFFFu;
+  if (tag == 2 && (payload & (1u << 19)))
+    return 1;
+  return 0;
 }
 void compat_fakeKeyPathOut(void *out) {
   if (out && pageMapped(out))

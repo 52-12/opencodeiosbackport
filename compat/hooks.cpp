@@ -181,28 +181,10 @@ swift57hook_getTypeByMangledName(
     swift::SubstGenericParameterFn substGenericParam,
     swift::SubstDependentWitnessTableFn substWitnessTable,
     swift::OriginalGetTypeByMangledName originalImpl) {
-  static thread_local int hkDepth = 0;
-  if (hkDepth == 0 && typeName.Data && typeName.Length > 0 &&
-      typeName.Length <= 65536) {
-    hkDepth++;
-    const swift::Metadata *meta =
-        reinterpret_cast<const swift::Metadata *>(
-            compat_resolveTyperefHook(typeName.Data, typeName.Length));
-    hkDepth--;
-    if (meta) {
-      static volatile int hitLeft = 40;
-      if (hitLeft > 0) {
-        hitLeft--;
-        char hbuf[64];
-        int pos = 0;
-        const char *tag = "HKGT2 hit\n";
-        while (*tag)
-          hbuf[pos++] = *tag++;
-        compat_logHookLine(hbuf, (size_t)pos);
-      }
-      return swift::TypeLookupErrorOrInfo::success(meta);
-    }
-  }
+  // Phase 2 decoder resolution DISABLED: pattern buffers returned here
+  // poison instantiation intermediate types (walker traps). Passthrough
+  // only (touchlog52 behavior); revisit with hybrid-validated metas.
+  (void)0;
   static volatile int left = 40;
   if (left > 0) {
     left--;
