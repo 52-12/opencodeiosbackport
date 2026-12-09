@@ -1462,24 +1462,29 @@ static FILE *decLogFile(void) {
  * readers). [-2] layoutString word zeroed (classic layout). */
 extern size_t malloc_usable_size(void *);
 static const void *hybridize(const void *pat) {
-  return pat; /* disabled: bounded-copy variant also destabilized launches */
   if (!pat || !pageMapped(pat))
     return pat;
   uint64_t w0 = *(const uint64_t *)pat;
   if (w0 < 0x100000000ULL)
     return pat; /* already sane kind word */
   const void *pvwt = (const void *)(w0 & 0x0000ffffffffffffULL);
-  if (!pvwt || !pageMapped(pvwt) || !pageMapped((const char *)pvwt + 0x50))
+  if (!pvwt || !pageMapped(pvwt) || !pageMapped((const char *)pvwt + 0x58))
     return pat;
   /* Only transform embedded-VWT pattern buffers (static templates and
-   * accessor heap buffers both embed VWT at +0x70-ish). Bounded copy:
-   * never trust malloc_usable_size on possibly-static templates. */
+   * accessor heap buffers both embed VWT at +0x70-ish). Page-bounded
+   * copy: never trust malloc_usable_size on possibly-static templates. */
   size_t off = (size_t)((const char *)pvwt - (const char *)pat);
-  if (off < 0x40 || off > 0x200)
+  if (off < 0x40 || off > 0x400)
     return pat;
-  if (!pageMapped((const char *)pat + 0x1f8))
+  size_t usable = 0;
+  if (pageMapped((const char *)pat + 0x1ff0))
+    usable = 0x2000;
+  else if (pageMapped((const char *)pat + 0x7f0))
+    usable = 0x800;
+  else if (pageMapped((const char *)pat + 0x1f0))
+    usable = 0x200;
+  else
     return pat;
-  size_t usable = 0x200;
   char *buf = (char *)malloc(usable + 16);
   unsigned char *vwt = (unsigned char *)malloc(0x60);
   if (!buf || !vwt)
