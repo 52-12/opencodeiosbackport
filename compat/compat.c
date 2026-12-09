@@ -149,6 +149,23 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL) {
       uint64_t spc = pc & 0x0000ffffffffffffULL;
+      /* EE8 tail (sub_101A08EE8 @0x101a09398..0xa8): swaps the box value
+       * field at [X19 + [isa+0xA0]]; canonical-meta isa makes the offset
+       * garbage. HeapLocalVariable value offset is 0x20 — retry with it. */
+      {
+        Dl_info dpc;
+        if (dladdr((void *)spc, &dpc) && dpc.dli_fbase &&
+            dpc.dli_fname && strstr(dpc.dli_fname, "OpenCode.app/OpenCode")) {
+          uint64_t off = spc - (uint64_t)dpc.dli_fbase;
+          if (off >= 0x1a09398ULL && off <= 0x1a093a8ULL) {
+            /* skip the offset load, substitute box value offset 0x20 */
+            uc->uc_mcontext->__ss.__x[8] = 0x20;
+            uc->uc_mcontext->__ss.__pc = pc + 4;
+            decInHandler = 0;
+            return;
+          }
+        }
+      }
       uint64_t slr = lr & 0x0000ffffffffffffULL;
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
       int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
@@ -1476,15 +1493,37 @@ static const void *hybridize(const void *pat) {
   size_t off = (size_t)((const char *)pvwt - (const char *)pat);
   if (off < 0x40 || off > 0x400)
     return pat;
-  size_t usable = 0;
-  if (pageMapped((const char *)pat + 0x1ff0))
-    usable = 0x2000;
-  else if (pageMapped((const char *)pat + 0x7f0))
-    usable = 0x800;
-  else if (pageMapped((const char *)pat + 0x1f0))
-    usable = 0x200;
-  else
+  /* Copy size from the template's own size field (+0x30, EE8 reads it
+   * as instanceSize), page-bounded shrink. Avoids both truncation
+   * (0x200/0x800 caps) and malloc_usable_size on static templates. */
+  uint32_t szfield = 0;
+  if (pageMapped((const char *)pat + 0x34))
+    szfield = *(const uint32_t *)((const char *)pat + 0x30);
+  size_t usable = 0x200;
+  if (szfield > 0x100 && szfield < 0x10000)
+    usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
+  if (usable > 0x4000)
+    usable = 0x4000;
+  while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
+    usable -= 0x100;
+  if (!pageMapped((const char *)pat + 0x1f0))
     return pat;
+  {
+    static int hybLogLeft = 30;
+    if (hybLogLeft > 0) {
+      hybLogLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[256];
+        int n = snprintf(buf, sizeof(buf),
+                         "HYB pat=%p off=%zu usable=%zu kind=%llx szf=%u\n",
+                         pat, off, usable,
+                         (unsigned long long)decKindWord, szfield);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+  }
   char *buf = (char *)malloc(usable + 16);
   unsigned char *vwt = (unsigned char *)malloc(0x60);
   if (!buf || !vwt)
