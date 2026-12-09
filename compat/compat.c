@@ -718,6 +718,32 @@ notWalker:
         uint64_t spW = uc->uc_mcontext->__ss.__sp;
         uint64_t fpW = uc->uc_mcontext->__ss.__fp;
         const struct imgRange *pcImgW = imgLookup(spc);
+        /* TaskLocal init VWT retry (touchlog165, research-tasklocal-
+         * fault §4.2): fault in libswift_Concurrency init at +0x1F914
+         * loading [x2-8] with x2=0 (pattern meta generic arg), lr =
+         * app+0x194087C. Supply Any meta as Value.Type and retry the
+         * ldur in place — init then returns a valid object (no
+         * singleton poison downstream). Narrow gate by design. */
+        if (appW && strstr(appW->name, "OpenCode.app/OpenCode") && pcImgW &&
+            strstr(pcImgW->name, "libswift_Concurrency") &&
+            uc->uc_mcontext->__ss.__x[2] == 0 && cachedAnyMeta &&
+            pageMapped((const void *)((uintptr_t)cachedAnyMeta - 8)) &&
+            (slrW - appW->base) == 0x194087cULL &&
+            (spc - pcImgW->base) == 0x1f914ULL) {
+          if (witLogLeft > 0) {
+            witLogLeft--;
+            int _fd = decLogFd();
+            if (_fd >= 0) {
+              char _b[160];
+              int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=RETRY pcOff=1f914\n");
+              if (_n > 0)
+                (void)write(_fd, _b, (size_t)_n);
+            }
+          }
+          uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
+          decInHandler = 0;
+          return;
+        }
         if (appW && strstr(appW->name, "OpenCode.app/OpenCode") && fpW &&
             pcImgW && !strstr(pcImgW->name, "OpenCode.app/OpenCode")) {
           uint64_t lrOffW = slrW - appW->base;
@@ -798,7 +824,11 @@ notWalker:
                     (void)write(_fd, _b, (size_t)_n);
                 }
               }
-              uc->uc_mcontext->__ss.__x[0] = 0;
+              /* touchlog165 §4.3: at the TaskLocal-init site the
+               * allocated object is in x20 — store it, not NULL, so
+               * the singleton/global holds a valid object. */
+              uc->uc_mcontext->__ss.__x[0] =
+                  (lrOffW == 0x194087cULL) ? uc->uc_mcontext->__ss.__x[20] : 0;
               uc->uc_mcontext->__ss.__sp = fpW + 0x10;
               uc->uc_mcontext->__ss.__fp = prevW;
               uc->uc_mcontext->__ss.__pc = slrW;
@@ -2792,21 +2822,46 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
   res = patchTupleVWT(s, res);
   if (!res)
     res = anyMetadata();
-  /* V1TRES discriminator for the DictionaryStorage records (§5.5). */
-  if (as162 && strcmp(as162, "s18_DictionaryStorageCys11AnyHashableVypG") == 0) {
-    static volatile sig_atomic_t v1tresLeft = 16;
-    if (v1tresLeft > 0) {
-      v1tresLeft--;
-      int fd = decLogFd();
-      if (fd >= 0 && pageMapped(res)) {
-        char buf[256];
-        int nn = snprintf(buf, sizeof(buf),
-                          "V1TRES src=%s res=%p kind=%llx usable=%d\n", src162,
-                          res,
-                          (unsigned long long)*(const uint64_t *)res,
-                          metaUsable(res) ? 1 : 0);
-        if (nn > 0)
-          (void)write(fd, buf, (size_t)nn);
+  /* V1TRES discriminator (§5.5 + research-tasklocal-fault §4.1):
+   * DictionaryStorage records and the two TaskLocal records
+   * (0x1CF5164 faulting FailureObserver?, 0x1CF6C54 working
+   * DependencyValues contrast) — dump meta words +0x30..0x68 to find
+   * the generic-arg slot the 5.7 callee reads. */
+  {
+    uintptr_t roff = 0;
+    Dl_info di162;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &di162) &&
+        di162.dli_fbase)
+      roff = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)di162.dli_fbase;
+    int want162 =
+        (as162 &&
+         strcmp(as162, "s18_DictionaryStorageCys11AnyHashableVypG") == 0) ||
+        roff == 0x1cf5164ULL || roff == 0x1cf6c54ULL;
+    if (want162) {
+      static volatile sig_atomic_t v1tresLeft = 24;
+      if (v1tresLeft > 0) {
+        v1tresLeft--;
+        int fd = decLogFd();
+        if (fd >= 0 && pageMapped(res)) {
+          char buf[512];
+          const uint64_t *mw = (const uint64_t *)res;
+          int nn = snprintf(
+              buf, sizeof(buf),
+              "V1TRES off=%llx src=%s res=%p kind=%llx usable=%d "
+              "w30=%llx w38=%llx w40=%llx w48=%llx w50=%llx w58=%llx w60=%llx\n",
+              (unsigned long long)roff, src162, res,
+              (unsigned long long)*(const uint64_t *)res,
+              metaUsable(res) ? 1 : 0,
+              (unsigned long long)(pageMapped((const char *)res + 0x38) ? mw[6] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x40) ? mw[7] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x48) ? mw[8] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x50) ? mw[9] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x58) ? mw[10] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x60) ? mw[11] : 0),
+              (unsigned long long)(pageMapped((const char *)res + 0x68) ? mw[12] : 0));
+          if (nn > 0)
+            (void)write(fd, buf, (size_t)nn);
+        }
       }
     }
   }
