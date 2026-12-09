@@ -1483,6 +1483,77 @@ __attribute__((constructor)) static void init_genericMeta(void) {
         (genericMetaFn)dlsym(RTLD_NEXT, "_swift_getGenericMetadata");
 }
 
+extern size_t malloc_usable_size(void *);
+/* Translate a 5.7-canonical metadata into a 6.2-layout copy for
+ * app-code consumers (EE8-family reads generic args at +0x50, size at
+ * +0x30, align at +0x34; canonical has args at +0x10). Copy preserves
+ * canonical words, adds cloned VWT at [-1], mirrors arg words to
+ * +0x50, writes size/align fields. Runtime-internal consumers of the
+ * accessor-cached copy accept the trade-off (app readers dominate). */
+static const void *hybridFromCanonical(const void *canon) {
+  if (!canon || !pageMapped(canon))
+    return canon;
+  const char *base = NULL;
+  size_t usable = 0;
+  for (int k = 0; k < 2; k++) {
+    const char *cand = (const char *)canon - (k ? 8 : 16);
+    if (!pageMapped(cand))
+      continue;
+    size_t u = malloc_usable_size((void *)cand);
+    if (u >= 0x40 && u <= 0x10000 && (u % 16) == 0) {
+      base = cand;
+      usable = u;
+      break;
+    }
+  }
+  if (!base)
+    return canon;
+  size_t copyFromCanon = usable - (size_t)((const char *)canon - base);
+  if (copyFromCanon < 0x90)
+    return canon;
+  char *buf = (char *)malloc(copyFromCanon + 32);
+  unsigned char *vwt = (unsigned char *)malloc(0x60);
+  if (!buf || !vwt)
+    return canon;
+  memset(buf, 0, copyFromCanon + 32);
+  memcpy(buf + 16, canon, copyFromCanon);
+  const void *cvwt = *(const void *const *)((const char *)canon - 8);
+  if (!cvwt || !pageMapped(cvwt) || !pageMapped((const char *)cvwt + 0x58)) {
+    free(buf);
+    free(vwt);
+    return canon;
+  }
+  memcpy(vwt, cvwt, 0x60);
+  *(void **)(buf + 8) = vwt;
+  *(void **)(buf + 0) = NULL;
+  char *meta = buf + 16;
+  uint64_t csz = *(const uint64_t *)((const char *)cvwt + 0x40);
+  uint32_t cflags = *(const uint32_t *)((const char *)cvwt + 0x50);
+  if (csz && csz < 0x10000) {
+    *(uint32_t *)(meta + 0x30) = (uint32_t)csz;
+    *(uint16_t *)(meta + 0x34) = (uint16_t)(cflags & 0xFF);
+  }
+  for (int i = 0; i < 8; i++) {
+    const void *a = *(void *const *)(meta + 0x10 + i * 8);
+    if (a && pageMapped(a) && pageMapped((const char *)a - 8)) {
+      const void *av = *(const void *const *)((const char *)a - 8);
+      if (av && pageMapped(av))
+        *(void **)(meta + 0x50 + i * 8) = (void *)a;
+    }
+  }
+  return meta;
+}
+static int descIsAppImage(const void *desc) {
+  Dl_info di;
+  if (!desc || dladdr((const void *)((uintptr_t)desc &
+                                      0x0000ffffffffffffULL),
+                       &di) == 0 ||
+      !di.dli_fname)
+    return 0;
+  return strstr(di.dli_fname, "OpenCode.app/OpenCode") &&
+         !strstr(di.dli_fname, ".dylib");
+}
+
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -1538,8 +1609,11 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decGuardDepth--;
     decJmpPtr = _prev;
   }
-  if (metaSane(r.meta))
+  if (metaSane(r.meta)) {
+    /* hybridFromCanonical disabled: deterministic early abort (runtime
+     * completion writes clash with 6.2-layout copy). Kept for reference. */
     return r;
+  }
   size_t an = 0;
   const char *as = desc ? typeref_lookup((const char *)desc, &an) : NULL;
   if (as) {
