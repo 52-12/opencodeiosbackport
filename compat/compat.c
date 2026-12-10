@@ -8725,7 +8725,9 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     const void *done = NULL;
     const void *pat360 = r.meta;
     if (!pat360 && desc) {
-      static const int probe_off360[] = {0, 4, 8, 16, 24, 32};
+      static const int probe_off360[] = {0,  4,  8,  12, 16, 20, 24, 28,
+                                         32, 36, 40, 44, 48, 52, 56, 60,
+                                         64}; /* touchlog362: widened */
       for (size_t pi360 = 0; pi360 < sizeof(probe_off360) / sizeof(probe_off360[0]); pi360++) {
         const char *cand360 = (const char *)desc + probe_off360[pi360];
         size_t rl360 = typeref_record_len(cand360);
