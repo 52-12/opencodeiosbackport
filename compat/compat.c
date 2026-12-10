@@ -9828,7 +9828,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
 static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets) {
-  /* touchlog503 R1-bisect: struct manual-init RE-ENABLED (class still off) */
+  return 0; /* touchlog504: struct manual-init OFF again (502 config cleanest; 503 reintroduced TUPOP x7) */
   if (!self || !fieldTypes || !fieldOffsets || numFields > 1024)
     return 0;
   int ours = 0;
