@@ -2636,17 +2636,39 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           static volatile sig_atomic_t tupLeft = 32;
           if (tupLeft > 0) {
             uint64_t fpT = uc->uc_mcontext->__ss.__fp;
-            if (fpT && pageMapped((const void *)fpT) &&
-                pageMapped((const void *)(fpT + 8)) &&
-                pageMapped((const void *)(fpT - 0x50))) {
-              uint64_t lrT = hStrip(*(const uint64_t *)(fpT + 8));
-              const struct imgRange *lrImgT = lrT ? imgLookup(lrT) : NULL;
+            /* touchlog494: walk to TupleMeta's own frame (fault may be
+             * in nested helper); restore per its prologue slot map
+             * (x19@fp-0x10 x20@fp-8 x21@fp-0x20 x22@fp-0x18 x23@fp-0x30
+             * x24@fp-0x28 x25@fp-0x40 x26@fp-0x38; x27/x28 unused by
+             * callee -- leave abort-time). */
+            uint64_t lrT = 0;
+            const struct imgRange *lrImgT = NULL;
+            for (int wiT = 0; wiT < 4 && fpT &&
+                                pageMapped((const void *)fpT) &&
+                                pageMapped((const void *)(fpT + 8));
+                 wiT++) {
+              lrT = hStrip(*(const uint64_t *)(fpT + 8));
+              lrImgT = lrT ? imgLookup(lrT) : NULL;
+              if (!lrImgT)
+                break;
+              if (!(strstr(lrImgT->name, "libswiftCore") &&
+                    (lrT - lrImgT->base) >= 0x3e45a8ULL &&
+                    (lrT - lrImgT->base) < 0x3e5300ULL))
+                break;
+              fpT = *(const uint64_t *)fpT;
+            }
+            if (fpT && lrImgT && pageMapped((const void *)(fpT - 0x40))) {
               if (lrImgT) {
                 tupLeft--;
                 uint64_t *xrT = uc->uc_mcontext->__ss.__x;
-                for (int riT = 0; riT < 10; riT++)
-                  xrT[19 + riT] =
-                      *(const uint64_t *)(fpT - 8 - riT * 8);
+                xrT[19] = *(const uint64_t *)(fpT - 0x10);
+                xrT[20] = *(const uint64_t *)(fpT - 0x08);
+                xrT[21] = *(const uint64_t *)(fpT - 0x20);
+                xrT[22] = *(const uint64_t *)(fpT - 0x18);
+                xrT[23] = *(const uint64_t *)(fpT - 0x30);
+                xrT[24] = *(const uint64_t *)(fpT - 0x28);
+                xrT[25] = *(const uint64_t *)(fpT - 0x40);
+                xrT[26] = *(const uint64_t *)(fpT - 0x38);
                 xrT[0] = (uint64_t)anyMetadata();
                 if (tupLeft >= 24) {
                   int _fdT = decLogFd();
