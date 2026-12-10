@@ -2563,24 +2563,59 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fd464, _b464, (size_t)_n464);
                 }
               }
-              /* touchlog465/467: x19 was clobbered with attrID by
+              /* touchlog465/467/468: x19 was clobbered with attrID by
                * fatal block (ldr w19,[x25]); abort-time x19!=this.
-               * Derive this=*(Ufp-0xe0) (update frame slot), x1 =
-               * expected meta [x22+8] (x22 live), x0 = zero page.
-               * Resume at AG+0x4ADC (SetOutputValue) per agspin.md. */
+               * agspin.md S5: fp_ua=[fp_update], this=fp_ua-0xe0
+               * (ADDRESS arithmetic on the fp VALUE -- 467 wrongly
+               * dereferenced *(ufp-0xe0)). x1=[x22+8] (x22 intact),
+               * x0=zero page. Variant B (byte7 bit0 && offset!=0):
+               * hand-set bit4 on [x26], resume cleanup AG+0x46fc. */
               {
                 static unsigned char zeroPage467[4096];
                 uint64_t this467 = 0;
-                if (ufp464 && pageMapped((const void *)(ufp464 - 0xe0)))
-                  this467 = *(const uint64_t *)(ufp464 - 0xe0);
-                if (this467 && pageMapped((const void *)(this467 + 0x68)))
+                if (ufp464 && pageMapped((const void *)ufp464)) {
+                  uint64_t fpua467 = *(const uint64_t *)ufp464;
+                  this467 = fpua467 - 0xe0;
+                }
+                if (this467 &&
+                    pageMapped((const void *)(this467 + 0x68)))
                   uc->uc_mcontext->__ss.__x[19] = this467;
                 uint64_t x22_467 = uc->uc_mcontext->__ss.__x[22];
+                uint64_t x26_467 = uc->uc_mcontext->__ss.__x[26];
+                uint32_t nodeSt467 = 0;
+                uint64_t nodeOff467 = 0;
+                int varB467 = 0;
+                if (x26_467 && pageMapped((const void *)(x26_467 + 8))) {
+                  nodeSt467 = *(const uint32_t *)x26_467;
+                  nodeOff467 = *(const uint64_t *)(x26_467 + 8);
+                  uint32_t byte7_467 = (nodeSt467 >> 24) & 0xff;
+                  if ((byte7_467 & 1) && nodeOff467 != 0) {
+                    *(uint32_t *)x26_467 = nodeSt467 | 0x10;
+                    varB467 = 1;
+                  }
+                }
                 if (x22_467 && pageMapped((const void *)(x22_467 + 0x10)))
                   uc->uc_mcontext->__ss.__x[1] =
                       *(const uint64_t *)(x22_467 + 8);
                 uc->uc_mcontext->__ss.__x[0] = (uint64_t)zeroPage467;
-                uc->uc_mcontext->__ss.__pc = riA->base + 0x4ADCULL;
+                uc->uc_mcontext->__ss.__pc =
+                    riA->base + (varB467 ? 0x46FCULL : 0x4ADCULL);
+                (void)this467; (void)nodeSt467; (void)nodeOff467;
+                {
+                  int _fd468 = decLogFd();
+                  if (_fd468 >= 0) {
+                    char _b468[320];
+                    int _n468 = snprintf(_b468, sizeof(_b468),
+                        "AG468 this=%llx x22=%llx x1=%llx nodeSt=%x nodeOff=%llx varB=%d pc=%llx\n",
+                        (unsigned long long)this467,
+                        (unsigned long long)x22_467,
+                        (unsigned long long)uc->uc_mcontext->__ss.__x[1],
+                        nodeSt467, (unsigned long long)nodeOff467, varB467,
+                        (unsigned long long)uc->uc_mcontext->__ss.__pc);
+                    if (_n468 > 0)
+                      (void)write(_fd468, _b468, (size_t)_n468);
+                  }
+                }
               }
               uc->uc_mcontext->__ss.__sp = ufp464 - 0x70;
               uc->uc_mcontext->__ss.__fp = ufp464;
