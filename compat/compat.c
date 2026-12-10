@@ -7040,6 +7040,44 @@ static struct MetaResp gmGuardReturn(const void *desc,
   struct MetaResp rr297 = {anyMetadata(), 1};
   if (gmGuardDepth > 0 || !real_genericMetaFn || !desc)
     return rr297;
+  /* touchlog299: memoize by (desc,args0,args1) -- fresh pattern
+   * buffers per call made completer dependency identity unstable
+   * (core await loop re-ran completer forever, seg305). */
+  {
+    static struct { const void *desc, *a0, *a1, *meta; } gmMemo[16];
+    static int gmMemoNext;
+    const void *ma0 = (args && pageMapped(args)) ? args[0] : NULL;
+    const void *ma1 =
+        (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
+    for (int i = 0; i < 16; i++)
+      if (gmMemo[i].desc == desc && gmMemo[i].a0 == ma0 &&
+          gmMemo[i].a1 == ma1 && gmMemo[i].meta) {
+        struct MetaResp rm = {gmMemo[i].meta, 1};
+        return rm;
+      }
+    /* stash slot index via static thread-local through depth hack:
+     * recompute after call below using same key scan */
+    (void)gmMemoNext;
+    gmGuardDepth++;
+    sigjmp_buf _jbM;
+    decPadPush(&_jbM);
+    if (sigsetjmp(_jbM, 1) == 0) {
+      struct MetaResp rp = real_genericMetaFn(0x101, args, desc);
+      decPadPop();
+      gmGuardDepth--;
+      if (rp.meta) {
+        int slot = gmMemoNext++ & 15;
+        gmMemo[slot].desc = desc; gmMemo[slot].a0 = ma0;
+        gmMemo[slot].a1 = ma1; gmMemo[slot].meta = rp.meta;
+        rp.state = 1;
+        return rp;
+      }
+      return rr297;
+    }
+    decPadPop();
+    gmGuardDepth--;
+    return rr297;
+  }
   gmGuardDepth++;
   { /* touchlog298 discriminator: does the 0x101 call return? */
     static volatile sig_atomic_t grLeft = 16;
