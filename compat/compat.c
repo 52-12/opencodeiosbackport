@@ -350,8 +350,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
                     offT == 0x3f2258ULL || offT == 0x3d89c0ULL ||
                     offT == 0x3b4ae8ULL ||
-                    (offT >= 0x3e27ccULL && offT <= 0x3e2ee0ULL) ||
-                    offT == 0x3ece7cULL); /* touchlog287/291 */
+                    (offT >= 0x3d4b80ULL && offT <= 0x3fda48ULL) ||
+                    offT == 0x3ece7cULL); /* touchlog287/291/292: core metadata machinery range (enum-init/GM/checkState/register) -- never abandon while cache locks held */
     }
     /* touchlog278: clone/insert exact sites exempt from GUARDLJ
      * abandon (else longjmp preempts exact-tier resumes). */
