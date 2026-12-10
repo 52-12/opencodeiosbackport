@@ -397,7 +397,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (uctx && sig == SIGSEGV) {
     extern void ___chkstk_darwin(void);
     uint64_t pcC = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
-    uint64_t chkC = (uint64_t)(uintptr_t)&___chkstk_darwin;
+    uint64_t chkC = hStrip((uint64_t)(uintptr_t)&___chkstk_darwin); /* touchlog316: PAC-strip both sides */
     if (pcC >= chkC && pcC < chkC + 0x40ULL) {
       uint64_t *xrC = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x;
       static volatile sig_atomic_t chkLeft = 32;
