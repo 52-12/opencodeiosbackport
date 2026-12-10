@@ -6989,6 +6989,27 @@ extern int compat_objValid(const void *);
 int compat_releaseValid(const void *p) {
   if (!compat_objValid(p))
     return 0;
+  /* touchlog429: app-static pattern isa -> real release treats it as
+   * ObjC class (Data garbage) -> objc abort (seg428). Leak instead. */
+  {
+    const void *q429 = (const void *)((uintptr_t)p & 0x0000ffffffffffffULL);
+    const void *isa429 =
+        (const void *)strip_pac(*(void *const *)q429);
+    const struct imgRange *ri429 = isa429 ? imgLookup((uint64_t)isa429) : NULL;
+    if (ri429 && strstr(ri429->name, "OpenCode.app/OpenCode") &&
+        !strstr(ri429->name, ".dylib")) {
+      static volatile sig_atomic_t relSkipLeft429 = 24;
+      if (relSkipLeft429 > 0) {
+        relSkipLeft429--;
+        int fd429 = decLogFd();
+        if (fd429 >= 0) {
+          const char *_m429 = "RELSKIP-APPISA\n";
+          (void)write(fd429, _m429, strlen(_m429));
+        }
+      }
+      return 0;
+    }
+  }
   if (!real_retainCountFn)
     return 1;
   const void *q = (const void *)((uintptr_t)p & 0x0000ffffffffffffULL);
