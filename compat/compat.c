@@ -2853,6 +2853,31 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 sm473[0] = 0;
                 sm473[1] = 0;
               }
+              /* touchlog475: re-arm dispositions (post-resume SIGABRT
+               * deaths are silent -- pf#2 may face SIG_DFL/blocked
+               * mask and never enter handler). Query+log old, install. */
+              {
+                struct sigaction old475;
+                memset(&old475, 0, sizeof(old475));
+                int q475 = sigaction(SIGABRT, NULL, &old475);
+                struct sigaction sa475;
+                memset(&sa475, 0, sizeof(sa475));
+                sa475.sa_sigaction = decSigHandler;
+                sa475.sa_flags = SA_SIGINFO | SA_NODEFER;
+                sigemptyset(&sa475.sa_mask);
+                sigaction(SIGABRT, &sa475, NULL);
+                sigaction(SIGSEGV, &sa475, NULL);
+                int _fd475 = decLogFd();
+                if (_fd475 >= 0) {
+                  char _b475[256];
+                  int _n475 = snprintf(_b475, sizeof(_b475),
+                      "AG475 rearm q=%d oldABRT=%llx flags=%lx\n", q475,
+                      (unsigned long long)(uintptr_t)old475.sa_sigaction,
+                      (unsigned long)((uintptr_t)old475.sa_flags));
+                  if (_n475 > 0)
+                    (void)write(_fd475, _b475, (size_t)_n475);
+                }
+              }
               decInHandler = 0;
               decNest = 0;
               return;
