@@ -4471,8 +4471,11 @@ void *fp1ProbeMain446(void *unused) {
     struct timespec ts446 = {0, 250000000L};
     nanosleep(&ts446, NULL);
   }
-  /* touchlog448: instance-level delegate inspection via msgSend */
+  /* touchlog448/449: instance-level delegate inspection via msgSend
+   * (delayed: sharedApplication is nil at thread spawn). */
   {
+    struct timespec ts449 = {2, 0};
+    nanosleep(&ts449, NULL);
     typedef void *(*msgSendFn)(void *, void *, ...);
     msgSendFn msgSend = (msgSendFn)dlsym(RTLD_DEFAULT, "objc_msgSend");
     selFn selReg2 = (selFn)dlsym(RTLD_DEFAULT, "sel_registerName");
