@@ -2538,3 +2538,20 @@ Device currently: touchlog104 installed.
   stack: body<-witness<-SwiftUI+394760/315732/231472.
 - S-layout offline subagent running (patch.py table).
 - Variance dominates single launches (window ~50%).
+
+## touchlog517-520 addendum
+- 517 SEPOST sendEvent tier (unreached, variance).
+- 518 R4 LazyState plain-box revert (neutral/var).
+- 519 manualFieldLayout fallback: keep plausible tl
+  size vs 64 (slayout runtime fix).
+- 520 patch.py P1-P3 G template VWT 0xb08: applied,
+  sampled launches die SELFLOOPDIE pre-window
+  (variance race ~50% window vs SharedKey loop).
+- Window launches (502/503/507-510/513/516 Frida):
+  nwin=1, hosting subs=0 (DRV garbage), main thread
+  stalls (watchdog ~20s) or post-window abort.
+- Frida 17.18 matched pair OK; NSArray bridge broken
+  (objc_msgSend workaround proven).
+- Next: SharedKey cluster determinism (0x19bb700/
+  0x22bb8/0x19a7274 chain), content via S layout
+  runtime completion audit.
