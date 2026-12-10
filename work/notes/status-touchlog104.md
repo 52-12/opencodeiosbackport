@@ -1162,3 +1162,15 @@ Device currently: touchlog104 installed.
   green (~1 min); SwiftUI overlay still device-only.
 - 201: BridgeStorage variant epilogue rescues (39a944/97c/9ac/
   9f0 families: x1 unmapped -> return dest untouched).
+
+## touchlog240 (stale kpGetterPhase loop fixed)
+- seg203 root (subagent): kpGetterPhase never cleared on walk
+  SUCCESS -> post-walk release fault wrongly GUARDLJ-exempt ->
+  FP-pop resume -> conformsToProtocol helpers loop on garbage
+  type=0x43000002 via pc+=4 -> pairbudget. fakeKV exonerated;
+  sites are core+0x4137xx/4139xx (conforms), not allocBox.
+- 240: clear kpGetterPhase on tryWalk success path.
+- seg206 (deep): PATMETA30, KP ok=1 x10 ok=-2 x0 (KP intact),
+  no pairbudget loop; tail = repeated GUARDLJ platform+0x1930
+  ph=0 with sp decreasing (retry recursion) then silent end.
+  Tail subagent running.
