@@ -1145,52 +1145,55 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
-        /* touchlog274/276: insert-slot bitmap store with codeptr
-         * storage. Resume in INSERT at lr (0x19bb78c) with insert
-         * sp/fp/x19/x20: walk fp chain to frame whose saved-lr ==
-         * lr (grow fn), insert frame = its prev-fp. (Resuming with
-         * slot sp/fp corrupts insert epilogue -- seg270.) */
+        /* touchlog274/276/279: insert-slot bitmap store / insert
+         * store with codeptr storage. Slot is TAIL-called from grow
+         * fn (saved-lr inherited = insert return 0x19bb78c), so
+         * insert frame = [[fp]] (slot->grow->insert). Resume in
+         * INSERT at lr with insert sp/fp/x19/x20. Walk failure ->
+         * abandon (any pc:=lr resume here corrupts epilogue sp). */
         if ((offE == 0x1767e64ULL || offE == 0x19bb790ULL) &&
             (offE == 0x19bb790ULL ||
              (xrE[8] && imgLookup(xrE[8]) &&
               strstr(imgLookup(xrE[8])->name, "OpenCode.app/OpenCode")))) {
           uint64_t slrE = hStrip(lr);
-          uint64_t fW2 = uc->uc_mcontext->__ss.__fp;
-          uint64_t insFp = 0;
-          for (int hop = 0; hop < 8 && fW2 && pageMapped((void *)fW2) &&
-                            pageMapped((void *)(fW2 + 8));
-               hop++) {
-            if (hStrip(*(const uint64_t *)(fW2 + 8)) == slrE) {
-              insFp = *(const uint64_t *)fW2;
-              break;
-            }
-            fW2 = *(const uint64_t *)fW2;
-          }
-          if (insFp && pageMapped((void *)(insFp - 0x10))) {
-            uint64_t c19E = *(const uint64_t *)(insFp - 8);
-            uint64_t c20E = *(const uint64_t *)(insFp - 0x10);
+          uint64_t fp0 = uc->uc_mcontext->__ss.__fp;
+          uint64_t fp1 = 0, fp2 = 0;
+          if (fp0 && pageMapped((void *)fp0) && pageMapped((void *)(fp0 + 8)))
+            fp1 = *(const uint64_t *)fp0;
+          if (fp1 && pageMapped((void *)fp1) && pageMapped((void *)(fp1 + 8)))
+            fp2 = *(const uint64_t *)fp1;
+          int walkOk = 0;
+          if (fp2 && pageMapped((void *)(fp2 - 0x10)) &&
+              hStrip(*(const uint64_t *)(fp1 + 8)) == slrE) {
+            uint64_t c19E = *(const uint64_t *)(fp2 - 8);
             const struct imgRange *rcE = c19E ? imgLookup(c19E) : NULL;
-            if (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) {
-              xrE[19] = c19E;
-              xrE[20] = c20E;
-              uc->uc_mcontext->__ss.__sp = insFp - 0x50;
-              uc->uc_mcontext->__ss.__fp = insFp;
-              {
-                static volatile sig_atomic_t insLeft = 8;
-                if (insLeft > 0) {
-                  insLeft--;
-                  int _fdI = decLogFd();
-                  if (_fdI >= 0) {
-                    const char *_mI = "INSERTFIX\n";
-                    (void)write(_fdI, _mI, strlen(_mI));
-                  }
-                }
+            if (c19E && pageMapped((const void *)c19E) &&
+                (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) &&
+                c19E > fp2 - 0x20000ULL && c19E < fp2 + 0x20000ULL)
+              walkOk = 1;
+          }
+          if (walkOk) {
+            xrE[19] = *(const uint64_t *)(fp2 - 8);
+            xrE[20] = *(const uint64_t *)(fp2 - 0x10);
+            uc->uc_mcontext->__ss.__sp = fp2 - 0x50;
+            uc->uc_mcontext->__ss.__fp = fp2;
+            static volatile sig_atomic_t insLeft = 8;
+            if (insLeft > 0) {
+              insLeft--;
+              int _fdI = decLogFd();
+              if (_fdI >= 0) {
+                const char *_mI = "INSERTFIX\n";
+                (void)write(_fdI, _mI, strlen(_mI));
               }
-              uc->uc_mcontext->__ss.__pc = slrE;
-              uc->uc_mcontext->__ss.__lr = slrE;
-              decInHandler = 0;
-              return;
             }
+            uc->uc_mcontext->__ss.__pc = slrE;
+            uc->uc_mcontext->__ss.__lr = slrE;
+            decInHandler = 0;
+            return;
+          }
+          if (decJmpPtr && decGuardDepth > 0) {
+            decInHandler = 0;
+            siglongjmp(*decJmpPtr, sig);
           }
         }
       }
