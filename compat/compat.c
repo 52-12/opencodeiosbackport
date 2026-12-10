@@ -11759,11 +11759,26 @@ static mcAccFn540 realMC540(void) {
   static int tried540;
   if (!tried540) {
     tried540 = 1;
-    void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
-                        "SwiftUI",
-                        RTLD_LAZY);
-    if (h540)
-      f540 = (mcAccFn540)dlsym(h540, "_$s7SwiftUI15ModifiedContentVMa");
+    /* touchlog541: try RTLD_NEXT + both name forms + dlopen variants */
+    const char *names540[2] = {"_$s7SwiftUI15ModifiedContentVMa",
+                               "$s7SwiftUI15ModifiedContentVMa"};
+    for (int i540 = 0; i540 < 2 && !f540; i540++)
+      f540 = (mcAccFn540)dlsym(RTLD_NEXT, names540[i540]);
+    if (!f540) {
+      void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
+                          "SwiftUI",
+                          RTLD_LAZY);
+      for (int i540 = 0; i540 < 2 && !f540; i540++)
+        if (h540) f540 = (mcAccFn540)dlsym(h540, names540[i540]);
+    }
+    int _fd541 = decLogFd();
+    if (_fd541 >= 0) {
+      char _b541[160];
+      int _n541 = snprintf(_b541, sizeof(_b541), "MCFIX541 real=%p\n",
+                           (void *)f540);
+      if (_n541 > 0)
+        (void)write(_fd541, _b541, (size_t)_n541);
+    }
   }
   return f540;
 }
@@ -11807,6 +11822,20 @@ static struct MetaResp compat_mcVMa540(uintptr_t req,
   uint64_t sz540 = mcVwtSize540(rr540.meta);
   if (rr540.meta && metaUsable(rr540.meta) && sz540 > 0 &&
       sz540 <= 0x100000ULL) {
+    static volatile sig_atomic_t mcEntryLeft540 = 8;
+    if (mcEntryLeft540 > 0) {
+      mcEntryLeft540--;
+      int _fd540e = decLogFd();
+      if (_fd540e >= 0) {
+        char _b540e[200];
+        int _n540e = snprintf(_b540e, sizeof(_b540e),
+            "MCFIX540entry req=%llx meta=%p sz=%llx state=%lu\n",
+            (unsigned long long)req, rr540.meta,
+            (unsigned long long)sz540, (unsigned long)rr540.state);
+        if (_n540e > 0)
+          (void)write(_fd540e, _b540e, (size_t)_n540e);
+      }
+    }
     inMC540--;
     return rr540;
   }
