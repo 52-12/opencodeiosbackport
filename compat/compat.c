@@ -3237,6 +3237,22 @@ notWalker:
                   (void)write(_fdD2, _bS, (size_t)_pS);
                   (void)write(_fdD2, "\n", 1);
                 }
+                /* touchlog383: raw sp words (find smashed fp/lr slots) */
+                {
+                  char _bW[1024];
+                  int _pW = snprintf(_bW, sizeof(_bW), "WILDSP sp=%llx fp=%llx x28=%llx:",
+                      (unsigned long long)sp374,
+                      (unsigned long long)uc->uc_mcontext->__ss.__fp,
+                      (unsigned long long)uc->uc_mcontext->__ss.__x[28]);
+                  for (int wi383 = 0; wi383 < 28 && _pW < 990; wi383++) {
+                    uint64_t a383 = sp374 + wi383 * 8;
+                    if (!pageMapped((const void *)a383))
+                      break;
+                    _pW += snprintf(_bW + _pW, sizeof(_bW) - _pW, " %llx", (unsigned long long)hStrip(*(const uint64_t *)a383));
+                  }
+                  (void)write(_fdD2, _bW, (size_t)_pW);
+                  (void)write(_fdD2, "\n", 1);
+                }
               }
               /* touchlog373: object dump for null-call regs */
               {
