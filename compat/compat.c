@@ -3336,10 +3336,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   /* touchlog479: two-step protect (raise max first) */
                   kern_return_t kr478 = mach_vm_protect(
                       mach_task_self(), pg478, 0x4000, TRUE,
-                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE | 8);
                   kern_return_t kr2_478 = mach_vm_protect(
                       mach_task_self(), pg478, 0x4000, FALSE,
-                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE | 8);
                   int mpr478 = mprotect((void *)pg478, 0x4000,
                       PROT_READ478 | PROT_WRITE478 | PROT_EXEC478);
                   if (kr478 != KERN_SUCCESS)
