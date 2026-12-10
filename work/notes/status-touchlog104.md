@@ -920,6 +920,43 @@ Device currently: touchlog104 installed.
   remaining PATMETA types (off=1cf6c54 TaskLocal<DependencyValues>
   pattern size32 every launch) -- manual meta for that record
   analogous to DSINST (16B struct, cachedValues+storage fields).
+
+## touchlog214-219 (pattern layout solved; deep init reached)
+- 214: clonepatch extended to 1cf6c54 (V1TRES now src=clonepatch
+  kind303 usable=1 every launch).
+- Spawn-gate Frida dumps (x2, killed suspended): static pattern
+  layout ground truth: [pat-8]=shared placeholder VWT (size8),
+  pat+8=Superclass signed ptr (NOT flags: (>>21)&0x7FF=0x7b4 =
+  addr bits of 0x1f680acc8), pat+0=metaclass ISA ptr (->pat-0x50
+  buffer = metaclass object), per-type desc ptr at pat-0x30,
+  Description at pat+0x40, Flags@+0x28=2, ClassSize@+0x38.
+  Full writeup: work/notes/research-pattern-layout.md.
+- 215: static hybridize (memcpy from pvwt) WRONG (pvwt=metaclass,
+  flags garbage). Downstream sled persists.
+- 216/216b: static hybrid rebuilt per research: meta=buf+24
+  (layoutString NULL@-24), body memcpy pattern ClassSize bytes,
+  Kind=0 (Class), VWT clone from [pat-8] placeholder UNPATCHED
+  (size8; classes use Bo), flags &= 0x00FF00FF, destroy verbatim
+  [pat-16], heap-kind extraction validated to enum set else 0x200,
+  HYB log prints installed kind. Deaths: 212 FATAL -> ~12.
+- 217: hybridize heap branch malloc_usable_size(interior decoder
+  buffer) -> sig6 abort (17 historical deaths, DiagnosticsRecorder
+  ManagedBuffer<State> pat, caller app+0x4b0024). Removed; page-
+  bounded sizing. hybridFromCanonical also uses it (dead code now).
+- 218: STRNULLRESCUE: StringObject.getSharedUTF8Start
+  (core+0x2236fc ldr [x0,#0x18]) / sharedUTF8 entry (+0x223714)
+  on NULL -> empty-string start. (Flavor A: BOX retain GUARDLJ ->
+  NULL String; rescue armed, race-dependent firing.)
+- 219: destroy-dispatch hardening in static hybrid: noop
+  ivarDestroyer @meta+0x48 when pattern word null (pc=0 destroy
+  call during recorder init), noop VWT-destroy/[meta-16] fallbacks.
+- seg172 (219): PATMETA 34, singletons through OpenCodeSession/
+  ClientToolCall/ClientToolsEvent/Delegate/Action; Diagnostics-
+  Recorder pat converted kind200 vwtsz256. Death: KP-walker thread
+  (sp 0x16f51b) looping core+0x41dxxx/0x47cc8c/libobjc+0x1c20 on
+  garbage (x0 = log-text fragments), KP getAt valSz=8. Analysis
+  subagent running. winctx still 0.
+- Runner green every touchlog (manual dispatch only).
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
