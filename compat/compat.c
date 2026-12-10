@@ -250,12 +250,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           ucontext_t *_uc = (ucontext_t *)uctx;
           char _b[256];
           int _n = snprintf(_b, sizeof(_b),
-                            "GUARDLJ sig=%d pc=%p lr=%p x0=%p x1=%p x2=%p\n",
+                            "GUARDLJ sig=%d pc=%p lr=%p x0=%p x1=%p x2=%p "
+                            "sp=%p fp=%p\n",
                             sig, (void *)_uc->uc_mcontext->__ss.__pc,
                             (void *)_uc->uc_mcontext->__ss.__lr,
                             (void *)_uc->uc_mcontext->__ss.__x[0],
                             (void *)_uc->uc_mcontext->__ss.__x[1],
-                            (void *)_uc->uc_mcontext->__ss.__x[2]);
+                            (void *)_uc->uc_mcontext->__ss.__x[2],
+                            (void *)_uc->uc_mcontext->__ss.__sp,
+                            (void *)_uc->uc_mcontext->__ss.__fp);
           if (_n > 0)
             (void)write(_fd, _b, (size_t)_n);
         }
@@ -968,7 +971,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint64_t next = *(const uint64_t *)f;
           uint64_t r = hStrip(*(const uint64_t *)(f + 8));
           const struct imgRange *ri = r ? imgLookup(r) : NULL;
-          if (ri && !strstr(ri->name, "libswiftCore")) {
+          /* touchlog189: for non-walker faults, do not land in
+           * compat C interposer frames (sp=f+16 is wrong for C
+           * frames without fp chains -> cumulative sp corruption
+           * observed at runtime instantiation prologue
+           * core+0x3e0a7c). KP-walker pops keep compat landings
+           * (kpCallGetter design). Skipping compat frames pops
+           * to the app Swift frame above with {NULL,Abstract}. */
+          if (ri && !strstr(ri->name, "libswiftCore") &&
+              (inWalker || !strstr(ri->name, "libiOS16Compat"))) {
             uc->uc_mcontext->__ss.__pc = r;
             uc->uc_mcontext->__ss.__sp = f + 16;
             uc->uc_mcontext->__ss.__x[0] = 0;
@@ -3370,6 +3381,8 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
           if (sigsetjmp(_jbDS, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
+            uint64_t spDS = 0;
+            asm volatile("mov %0, sp" : "=r"(spDS));
             struct DSResp cvr = dsSingle(0, cvDesc);
             const void *cvMeta = cvr.meta;
             /* apply singleton size correction (64) with signing,
@@ -3412,9 +3425,10 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 if (fdDS2 >= 0) {
                   char bufDS2[320];
                   int nDS2 = snprintf(bufDS2, sizeof(bufDS2),
-                                      "DSINST meta=%p state=%lu ck=%p cv=%p\n",
+                                      "DSINST meta=%p state=%lu ck=%p cv=%p "
+                                      "sp=%llx\n",
                                       dr.meta, (unsigned long)dr.state, ckMeta,
-                                      cvMeta);
+                                      cvMeta, (unsigned long long)spDS);
                   if (nDS2 > 0)
                     (void)write(fdDS2, bufDS2, (size_t)nDS2);
                 }
