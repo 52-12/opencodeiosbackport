@@ -667,6 +667,34 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     lastPc = pc;
     lastLr = lr;
+    /* touchlog218: StringObject.getSharedUTF8Start (core+0x2236fc
+     * ldr [x0,#0x18]) / sharedUTF8 getter entry (+0x223714) on NULL
+     * self (incompletely-initialized singleton String fields after
+     * guard-abandoned init). Return empty-string start pointer. */
+    if (sig == SIGSEGV && uctx) {
+      uint64_t spcS = hStrip(pc);
+      const struct imgRange *coreS = imgLookup(spcS);
+      if (coreS && strstr(coreS->name, "libswiftCore")) {
+        uint64_t offS = spcS - coreS->base;
+        uint64_t *xrS = uc->uc_mcontext->__ss.__x;
+        if ((offS == 0x2236fcULL || offS == 0x223714ULL) && xrS[0] == 0) {
+          static const char emptyStr[16] = {0};
+          static volatile sig_atomic_t strLeft = 32;
+          if (strLeft > 0) {
+            strLeft--;
+            int _fdS = decLogFd();
+            if (_fdS >= 0) {
+              const char *_mS = "STRNULLRESCUE\n";
+              (void)write(_fdS, _mS, strlen(_mS));
+            }
+          }
+          xrS[0] = (uint64_t)emptyStr;
+          uc->uc_mcontext->__ss.__pc = hStrip(lr);
+          decInHandler = 0;
+          return;
+        }
+      }
+    }
     /* touchlog210: malloc-corruption abort rescue. abort() from
      * free()/deallocObject on garbage pointers (wrong-offset DS
      * entries) reaches handler as SIGABRT at libsystem_kernel
