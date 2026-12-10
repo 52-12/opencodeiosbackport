@@ -2649,6 +2649,7 @@ void *swift_task_alloc(size_t size) {
  * class singletons), size/stride-patched Any-VWT clone (proven
  * template), descriptor candidate stamped at +0x40 (manual-canon
  * precedent), superclass +8 = NULL. */
+static void patNoopDestroy(void *o) { (void)o; } /* touchlog219 */
 static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0,
                                         size_t allocSize) {
   const void *pvwt = strip_pac((void *)w0);
@@ -2708,6 +2709,24 @@ static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0,
   *(uint64_t *)(meta + 0) = 0; /* Kind=Class (pattern word0=metaclass) */
   if (!(szfield >= 16 && szfield <= 0x10000))
     *(uint64_t *)(meta + 0x30) = instSize;
+  /* touchlog219: guarantee non-null destroy dispatch. Pattern
+   * ivarDestroyer @+0x48 is 0 in static templates; a pc=0 call from
+   * the dealloc epilogue (GUARDLJ during recorder init) leaves
+   * fields garbage -> downstream libobjc/UTF8 flavors. Stamp a
+   * no-op destroyer when the slot is null/unmapped, and a no-op
+   * VWT destroy when the template word is null. */
+  {
+    if (copyLen > 0x50) {
+      const void *ivd =
+          strip_pac(*(void *const *)(meta + 0x48));
+      if (!ivd || !pageMapped(ivd))
+        *(void **)(meta + 0x48) = (void *)patNoopDestroy;
+    }
+    if (!*(void **)(vwt + 0x08))
+      *(void **)(vwt + 0x08) = (void *)patNoopDestroy;
+    if (!*(void **)(buf + 8))
+      *(void **)(buf + 8) = (void *)patNoopDestroy;
+  }
   return meta;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
