@@ -69,6 +69,7 @@ static const void *strip_pac(const void *p); /* defined below */
 static void *compat_signVW(void *p, void *slot); /* defined below */
 static void *compat_signVWd(void *p, void *slot, uint64_t disc); /* below */
 static unsigned char *dsVWTClone(void); /* defined below */
+static uint64_t resolveCompactPtr(const unsigned char *field); /* below */
 static const void *fakeKeyMeta(void); /* defined below */
 static const void *fakeValueMeta(void); /* defined below */
 static uintptr_t safeGetEnumTagSinglePayload(const void *v, unsigned empty,
@@ -2608,6 +2609,57 @@ void *swift_task_alloc(size_t size) {
   allocLogLine("task_alloc", NULL, size, 0, r);
   return r;
 }
+/* touchlog215: static-template pattern hybridize for allocObject.
+ * Static patterns embed their VWT template BEFORE the meta
+ * (pvwt < pat), which hybridize() bails on (offset underflow).
+ * Copy pattern words to heap, clone+patch template VWT (size from
+ * szfield @pat+0x30), sign slot, kind from pattern flags. */
+static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0) {
+  const void *pvwt = strip_pac((void *)w0);
+  if (!pvwt || !pageMapped(pvwt) || !pageMapped((const char *)pvwt + 0x58))
+    return NULL;
+  if (pvwt >= pat)
+    return NULL; /* heap case: hybridize() handles */
+  if ((size_t)((const char *)pat - (const char *)pvwt) > 0x400)
+    return NULL;
+  if (!pageMapped((const char *)pat + 0xB8))
+    return NULL;
+  uint32_t szfield = 0;
+  uint16_t alignfield = 0;
+  if (pageMapped((const char *)pat + 0x34)) {
+    szfield = *(const uint32_t *)((const char *)pat + 0x30);
+    alignfield = *(const uint16_t *)((const char *)pat + 0x34);
+  }
+  unsigned char *buf = (unsigned char *)malloc(0x120);
+  unsigned char *vwt = (unsigned char *)malloc(0x60);
+  if (!buf || !vwt) {
+    free(buf);
+    free(vwt);
+    return NULL;
+  }
+  unsigned char *meta = buf + 16;
+  memset(buf, 0, 0x120);
+  memcpy(meta, pat, 0xC0);
+  memcpy(vwt, pvwt, 0x60);
+  uint32_t *flags = (uint32_t *)(vwt + 0x50);
+  *flags &= ~0x400000u; /* clear Incomplete */
+  if (szfield > 0 && szfield < 0x10000) {
+    *(uint64_t *)(vwt + 0x40) = szfield;
+    if (alignfield <= 0x3F) {
+      *(uint64_t *)(vwt + 0x48) =
+          ((uint64_t)szfield + alignfield) & ~(uint64_t)alignfield;
+      *flags = (*flags & ~0xFFu) | alignfield;
+    }
+  }
+  uint64_t destroyFn = resolveCompactPtr((const unsigned char *)pat + 0x0C);
+  *(void **)(buf + 0) = (void *)(uintptr_t)destroyFn;
+  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8);
+  uint32_t pflags = pageMapped((const char *)pat + 0x10)
+                        ? *(const uint32_t *)((const char *)pat + 8)
+                        : 0;
+  *(uint64_t *)(meta + 0) = (uint64_t)((pflags >> 21) & 0x7FFu);
+  return meta;
+}
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
   /* Pattern-buffer meta detector (touchlog158 abort forensics): a
    * canonical meta's word0 is a small Kind enum (<0x1000); a pattern
@@ -2642,8 +2694,13 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
         hybridizeAllocEnabled = 1;
         const void *hm = hybridize(meta, kw);
         hybridizeAllocEnabled = 0;
-        if (hm && hm != meta && metaUsable(hm))
+        if (hm && hm != meta && metaUsable(hm)) {
           meta = hm;
+        } else {
+          const void *hm2 = hybridizeStaticAlloc(meta, w0);
+          if (hm2 && metaUsable(hm2))
+            meta = hm2;
+        }
       }
     }
   }
