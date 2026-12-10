@@ -1371,3 +1371,15 @@ Device currently: touchlog104 installed.
   completer abandons -> ulock_diag recursive-lock sled.
   Unlock-resume design pending (platform disasm subagent:<br>  wrapper plat+0x780 + stub cluster plat+0x6068 from
   libsystem_platform_7000.bin). winctx still 0.
+
+## touchlog289-290 (PLATUNLOCK)
+- 289: recursive-lock diag stub force-acquire (CAS loop
+  ->desired) + ulock_wake(0x01000001) + resume plat+0x7cc.
+  Seg294 looped 24x (wrapper CAS needs word==0).
+- 290: CAS word->0 instead; wrapper CASes itself in.
+  Verified seg295/296: PLATUNLOCK x1 each, no loop —
+  but completer then parks deterministically acquiring
+  a SECOND unfair lock (SAMP: platform+0x23c0 <-
+  core+0x3e2b1c <- app+0x403d8 <- completer 0x1a1bf4c).
+  Lock-cycle analysis subagent running.
+- winctx still 0; SceneWindow unreached (pre-lock deaths).
