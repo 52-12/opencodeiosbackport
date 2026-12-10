@@ -2436,3 +2436,20 @@ Device currently: touchlog104 installed.
 - Segs ~1350-2700 lines/launch-pair. Next: holistic
   downstream map subagent (TupleMeta retry loop,
   DRV parent copy origin app+0xaba68/3f9b0 chain).
+
+## touchlog493-497 addendum
+- downstream2 subagent: ROOT = compat binary decoder
+  has no tuple ops ('_'/'t') -> NULL for 1054 tuple
+  records; fallbacks feed pattern-buffer/PAC metas
+  as elements to swift_getTupleTypeMetadata.
+- 495 GM-interposer ASCII/InContext fallback added
+  (TUPFB495 log never fires = fallback succeeds or
+  bypassed; direct TupleMeta calls bypass GM).
+- 496 SwiftUI brk#1 (fo 0x102a90) pop tier: fires x1,
+  death moves to SwiftUI+0xaeacec (pacibsp).
+- 497 BRK1POP canonical slot map: brk site unreached
+  this launch; death SwiftUI+0x467e0 fault 0x1a8.
+- lazy.log: DRV bogus x7, LazyState materialize x1.
+  winctx still 0. Segs 1350-2700 lines.
+- Next: tuple decoder ops + TupleMeta entry sanitize
+  (subagent designs), SwiftUI fault-site map.
