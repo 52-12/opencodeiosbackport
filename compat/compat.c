@@ -2771,11 +2771,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     if (vwt472 && pageMapped((const void *)(vwt472 + 0x40)))
                       sz472 = *(const uint64_t *)(vwt472 + 0x40);
                   }
-                  /* touchlog474: force Variant C -- seg473 proved
-                   * SetOutputValue pf#2 -> abort-tail SIGABRT silent
-                   * death even with sane size/ctx. Skip the call. */
-                  varC472 = 1;
-                  (void)sz472;
+                  /* touchlog476: size-guard restored (Variant C also
+                   * died silent in seg475 -- pf#2, if any, should now
+                   * hit re-armed handler and LOG its identity). */
+                  if (!(sz472 <= 0x10000ULL))
+                    varC472 = 1;
                   if (!varB467 && varC472 && x26_467 &&
                       pageMapped((const void *)(x26_467 + 8))) {
                     uint32_t st472 = *(const uint32_t *)x26_467;
