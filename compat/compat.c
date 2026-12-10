@@ -674,7 +674,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
        * Combine box frames): resume at first app-TEXT word in stack. */
       {
         uint64_t sp440 = uc->uc_mcontext->__ss.__sp;
-        for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x4000ULL; a440 += 8) { /* touchlog443: wider, any TEXT */
+        for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x20000ULL; a440 += 8) { /* touchlog445: 0x4000->0x20000 dispatch chains */
           if (!pageMapped((void *)a440))
             continue;
           uint64_t w440 = hStrip(*(const uint64_t *)a440);
