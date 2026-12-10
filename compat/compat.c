@@ -2688,11 +2688,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   int varC472 = 0;
                   if (meta472 && pageMapped((const void *)(meta472 - 8))) {
                     vwtRaw472 = *(const uint64_t *)(meta472 - 8);
-                    uint64_t mod472 = (0x2e3fULL << 48) |
-                        ((uint64_t)(meta472 - 8) & 0x00007FFFFFFFFFFFULL);
-                    uint64_t v = vwtRaw472;
-                    __asm__ volatile("autda %0, %1" : "+r"(v) : "r"(mod472));
-                    vwt472 = v;
+                    /* touchlog472b: autda needs -mpauth; hStrip mask
+                     * + pageMapped gate is the safe approximation. */
+                    vwt472 = hStrip(vwtRaw472);
                     if (vwt472 && pageMapped((const void *)(vwt472 + 0x40)))
                       sz472 = *(const uint64_t *)(vwt472 + 0x40);
                   }
