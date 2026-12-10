@@ -7041,10 +7041,36 @@ static struct MetaResp gmGuardReturn(const void *desc,
   if (gmGuardDepth > 0 || !real_genericMetaFn || !desc)
     return rr297;
   gmGuardDepth++;
+  { /* touchlog298 discriminator: does the 0x101 call return? */
+    static volatile sig_atomic_t grLeft = 16;
+    if (grLeft > 0) {
+      grLeft--;
+      int _fdG = decLogFd();
+      if (_fdG >= 0) {
+        const char *_mG = "GMGUARDRET enter\n";
+        (void)write(_fdG, _mG, strlen(_mG));
+      }
+    }
+  }
   sigjmp_buf _jbG;
   decPadPush(&_jbG);
   if (sigsetjmp(_jbG, 1) == 0) {
     struct MetaResp rp = real_genericMetaFn(0x101, args, desc);
+    { /* touchlog298 */
+      static volatile sig_atomic_t grLeft2 = 16;
+      if (grLeft2 > 0) {
+        grLeft2--;
+        int _fdG2 = decLogFd();
+        if (_fdG2 >= 0) {
+          char _bG2[160];
+          int _nG2 = snprintf(_bG2, sizeof(_bG2),
+                              "GMGUARDRET exit meta=%p state=%lu\n", rp.meta,
+                              (unsigned long)rp.state);
+          if (_nG2 > 0)
+            (void)write(_fdG2, _bG2, (size_t)_nG2);
+        }
+      }
+    }
     decPadPop();
     gmGuardDepth--;
     if (rp.meta) {
