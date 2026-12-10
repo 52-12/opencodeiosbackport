@@ -2206,3 +2206,12 @@ Device currently: touchlog104 installed.
 - Seg451 death sig6 ABSCAN fallthrough (abort-pop chain).
 - Next: LazyState tick-box, C2 when reached, Combine
   subscriber-box layout garbage is current wall.
+
+## touchlog452 addendum
+- 452 STACKSCAN440 live-return validation: never fired
+  (FP walk finds no matching [fp+8]; dispatch frames
+  don't chain). Seg452 death deterministic DSC dispatch
+  samepc loop @1a4adf5d4 (tagged work-item ptr).
+- Combine subscriber-box subagent running.
+- Next: identify DSC dispatch fn @1a4adf5d4 (ipsw),
+  FP-1 done (SwiftUI.AppDelegate), LazyState.
