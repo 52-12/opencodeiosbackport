@@ -254,6 +254,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     if (imgT && strstr(imgT->name, "libswiftCore")) {
       uint64_t offT = pcT - imgT->base;
       guardExact = (offT == 0x3f22e0ULL || offT == 0x3f22e8ULL ||
+                    offT == 0x3f22f8ULL ||
                     offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
                     offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
@@ -830,7 +831,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         {
           uint64_t woffA = spc0 - (uint64_t)dpc.dli_fbase;
           if ((woffA == 0x3f22e0ULL && sig == SIGTRAP) ||
-              (woffA == 0x3f22e8ULL && sig == SIGSEGV)) {
+              (woffA == 0x3f22e8ULL && sig == SIGSEGV) ||
+              (woffA == 0x3f22f8ULL && sig == SIGSEGV)) {
             uint64_t *xrA = uc->uc_mcontext->__ss.__x;
             uint64_t destA = xrA[19] ? xrA[19] : xrA[0];
             uint64_t srcA = xrA[1];
