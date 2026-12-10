@@ -3141,7 +3141,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     if (dsLeft > 0 && s &&
         dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diDS) &&
         diDS.dli_fbase &&
-        ((uintptr_t)s - (uintptr_t)diDS.dli_fbase) == 0x1bc0d70ULL) {
+        ((uintptr_t)s - (uintptr_t)diDS.dli_fbase) == 0x1cf6c0aULL) {
       dsLeft--;
       const void *hitDS = memoGet2(s, 1);
       int fdDS = decLogFd();
@@ -3264,13 +3264,13 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         (as162 &&
          strcmp(as162, "s18_DictionaryStorageCys11AnyHashableVypG") == 0) ||
         roff == 0x1cf5164ULL || roff == 0x1cf6c54ULL ||
-        roff == 0x1bc0d70ULL; /* touchlog184: _DictionaryStorage<CacheKey,CachedValue> */
+        roff == 0x1cf6c0aULL; /* touchlog184: _DictionaryStorage<CacheKey,CachedValue> */
     if (want162) {
       static volatile sig_atomic_t v1tresLeft = 24;
       static volatile sig_atomic_t dsTresLeft = 8;
-      int tresOK = (roff == 0x1bc0d70ULL) ? (dsTresLeft > 0) : (v1tresLeft > 0);
+      int tresOK = (roff == 0x1cf6c0aULL) ? (dsTresLeft > 0) : (v1tresLeft > 0);
       if (tresOK) {
-        if (roff == 0x1bc0d70ULL)
+        if (roff == 0x1cf6c0aULL)
           dsTresLeft--;
         else
           v1tresLeft--;
