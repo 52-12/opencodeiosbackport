@@ -1157,6 +1157,36 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               strstr(imgLookup(xrE[8])->name, "OpenCode.app/OpenCode")))) {
           uint64_t slrE = hStrip(lr);
           uint64_t fp0 = uc->uc_mcontext->__ss.__fp;
+          { /* touchlog281 diagnostic */
+            static volatile sig_atomic_t insDiagLeft = 6;
+            if (insDiagLeft > 0) {
+              insDiagLeft--;
+              int _fdD = decLogFd();
+              if (_fdD >= 0) {
+                uint64_t f1d = 0, f2d = 0, cands[3] = {0, 0, 0};
+                if (fp0 && pageMapped((void *)fp0)) f1d = *(const uint64_t *)fp0;
+                if (f1d && pageMapped((void *)f1d)) f2d = *(const uint64_t *)f1d;
+                if (fp0 && pageMapped((void *)fp0) && pageMapped((void *)(fp0 + 8)))
+                  cands[0] = *(const uint64_t *)(fp0 + 8);
+                if (f1d && pageMapped((void *)f1d) && pageMapped((void *)(f1d + 8)))
+                  cands[1] = *(const uint64_t *)(f1d + 8);
+                if (f2d && pageMapped((void *)(f2d - 0x10)))
+                  cands[2] = *(const uint64_t *)(f2d - 0x10);
+                char bD[320];
+                int nD = snprintf(bD, sizeof(bD),
+                                  "INSITE off=%llx fp0=%llx fp1=%llx fp2=%llx slr=%llx l0=%llx l1=%llx cand=%llx x8=%llx\n",
+                                  (unsigned long long)offE, (unsigned long long)fp0,
+                                  (unsigned long long)f1d, (unsigned long long)f2d,
+                                  (unsigned long long)slrE,
+                                  (unsigned long long)cands[0],
+                                  (unsigned long long)cands[1],
+                                  (unsigned long long)cands[2],
+                                  (unsigned long long)xrE[8]);
+                if (nD > 0)
+                  (void)write(_fdD, bD, (size_t)nD);
+              }
+            }
+          }
           uint64_t fp1 = 0, fp2 = 0;
           if (fp0 && pageMapped((void *)fp0) && pageMapped((void *)(fp0 + 8)))
             fp1 = *(const uint64_t *)fp0;
