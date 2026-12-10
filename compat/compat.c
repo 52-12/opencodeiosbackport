@@ -263,6 +263,18 @@ __attribute__((noinline)) static const struct imgRange *imgLookup(
   }
   return NULL;
 }
+/* touchlog254: lr decode may retain PAC residue in bits 36-47
+ * (pacibsp with sp diversifier); trial VA masks for image hit. */
+static int imgNameContains(uintptr_t addr, const char *sub);
+static int lrInImage(uint64_t rawLr, const char *sub) {
+  static const int masks[6] = {48, 44, 42, 40, 39, 37};
+  for (int i = 0; i < 6; i++) {
+    uint64_t cand = (masks[i] >= 64) ? rawLr : (rawLr & ((1ULL << masks[i]) - 1ULL));
+    if (imgNameContains((uintptr_t)cand, sub))
+      return 1;
+  }
+  return 0;
+}
 static int imgNameContains(uintptr_t addr, const char *sub) {
   const struct imgRange *r = imgLookup(addr);
   return r && r->name && pageMapped(r->name) &&
@@ -470,7 +482,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint32_t sm = *(const uint32_t *)((const char *)bufW + 0xb8);
           if (sm <= 1 && (spd & 7) == 0 && pageMapped((const void *)spd) &&
               pageMapped((const void *)fpd) &&
-              imgNameContains(lrd, "libiOS16Compat")) {
+              lrInImage(lrd, "libiOS16Compat")) {
             decPadTop = pi + 1;
             decGuardDepth = decPads[pi].prevDepth + 1;
             decJmpPtr = decPads[pi].buf;
@@ -519,7 +531,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               *(const uint32_t *)((const char *)bufW + 0xb8);
           padOk = (savemask <= 1) && (spd & 7) == 0 && pageMapped((const void *)spd) &&
                   pageMapped((const void *)fpd) &&
-                  imgNameContains(lrd, "libiOS16Compat");
+                  lrInImage(lrd, "libiOS16Compat");
           if (!padOk) {
             static volatile sig_atomic_t bpLeft = 24;
             if (bpLeft > 0) {
