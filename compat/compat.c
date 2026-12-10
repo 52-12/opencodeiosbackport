@@ -10682,6 +10682,9 @@ static const void *confScan(const void *type, const void *proto,
     return NULL;
   uint64_t wantProto = confStrip(proto);
   uint32_t nimg = _dyld_image_count();
+  /* touchlog410: scan counters */
+  static __thread int csNimg410, csNsec410, csNrec410, csNmatch410;
+  csNimg410 = 0; csNsec410 = 0; csNrec410 = 0; csNmatch410 = 0;
   for (uint32_t img = 0; img < nimg; img++) {
     const struct mach_header *mh =
         (const struct mach_header *)_dyld_get_image_header(img);
@@ -10692,9 +10695,11 @@ static const void *confScan(const void *type, const void *proto,
         getsectiondata(mh, "__TEXT", "__swift5_proto", &sz);
     if (!sec || sz < 4)
       continue;
+    csNimg410++; csNsec410++;
     const int32_t *recs = (const int32_t *)sec;
     size_t nrec = (size_t)(sz / 4);
     for (size_t j = 0; j < nrec; j++) {
+      csNrec410++;
       int32_t raw = recs[j];
       if (!raw)
         continue;
@@ -10715,6 +10720,7 @@ static const void *confScan(const void *type, const void *proto,
       }
       if (confStrip(pp) != wantProto)
         continue;
+      csNmatch410++;
       uint32_t flags = *(const uint32_t *)(desc + 12);
       uint32_t tkind = (flags >> 3) & 7u;
       int32_t raw4 = *(const int32_t *)(desc + 4);
@@ -10767,6 +10773,23 @@ static const void *confScan(const void *type, const void *proto,
       uint32_t numCond = (flags >> 8) & 0xFFu;
       *outKind = (numPacks == 0 && numCond == 0) ? 1 : 2;
       return desc;
+    }
+  }
+  /* touchlog410: scan summary */
+  {
+    static volatile sig_atomic_t csLeft410 = 8;
+    if (csLeft410 > 0) {
+      csLeft410--;
+      int fdS410 = decLogFd();
+      if (fdS410 >= 0) {
+        char bufS410[384];
+        int nS410 = snprintf(bufS410, sizeof(bufS410),
+            "CONFSCAN410 want=%llx candA=%p candB=%p imgs=%d secs=%d recs=%d matches=%d\n",
+            (unsigned long long)wantProto, candA, candB,
+            csNimg410, csNsec410, csNrec410, csNmatch410);
+        if (nS410 > 0)
+          (void)write(fdS410, bufS410, (size_t)nS410);
+      }
     }
   }
   return NULL;
