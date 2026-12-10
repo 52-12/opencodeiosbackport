@@ -7950,6 +7950,13 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
     r.state = 0;
     return r;
   }
+  /* touchlog364: usable pattern copies are Complete for completer
+   * checks (real checkState aborts on 6.2 patterns, _DKWR RCA). */
+  if (meta && metaUsable(meta)) {
+    r.meta = (void *)meta;
+    r.state = 0;
+    return r;
+  }
   int savedOGDcs = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
@@ -8746,6 +8753,16 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           pat360 = dm360;
           break;
         }
+      }
+      if (!pat360 && desc && pageMapped(desc) &&
+          pageMapped((const char *)desc + 0x24)) {
+        /* touchlog364: DefaultInstantiationPattern rel32@desc+0x20 */
+        int32_t prel364 = *(const int32_t *)((const char *)desc + 0x20);
+        const void *pp364 =
+            (const void *)((const char *)desc + 0x20 + prel364);
+        if (prel364 && pageMapped(pp364) &&
+            pageMapped((const char *)pp364 + 0x10))
+          pat360 = pp364;
       }
       if (!pat360 && real_genericMetaFn && gmGuardDepth == 0) {
         /* touchlog361: pattern via non-blocking builder request */
