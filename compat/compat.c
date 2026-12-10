@@ -4004,6 +4004,7 @@ static inline void relUntrack(const void *p) {
   if (__atomic_load_n(&relSet[s], __ATOMIC_RELAXED) == (uintptr_t)p)
     __atomic_store_n(&relSet[s], 0, __ATOMIC_RELAXED);
 }
+static void *lastAllocRet318; /* touchlog318 fwd */
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
   /* touchlog269: meta=0 bursts (9x, pre-SceneWindow getKeyPath):
    * isa-less objects poison releases. Substitute Any meta (precedent
@@ -5528,7 +5529,7 @@ void swift_release(void *p) {
 }
 /* touchlog318: kill-family interposers (silent-death discriminator) */
 typedef int (*killFn)(int, int);
-typedef int (*pthreadKillFn)(void *, int);
+typedef int (*pthreadKillFn)(pthread_t, int);
 static killFn real_killFn;
 static pthreadKillFn real_pthreadKillFn;
 __attribute__((constructor)) static void init_killTrace(void) {
@@ -5542,7 +5543,7 @@ int kill(int pid, int sig) {
     return real_killFn(pid, sig);
   return -1;
 }
-int pthread_kill(void *thread, int sig) {
+int pthread_kill(pthread_t thread, int sig) {
   exitTrace("pthread_kill", sig);
   (void)thread;
   if (real_pthreadKillFn)
