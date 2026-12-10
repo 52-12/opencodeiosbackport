@@ -69,6 +69,13 @@ static inline void decPadPop(void) {
     decGuardDepth = decPads[decPadTop].prevDepth;
   }
 }
+/* touchlog270: identity pop -- handler tier-resumes may have truncated
+ * the pad stack below ours; blind pop then corrupts an ancestor pad
+ * (267->269 deep-rate regression suspect). */
+static inline void decPadPopBuf(sigjmp_buf *jb) {
+  if (decPadTop > 0 && decPads[decPadTop - 1].buf == jb)
+    decPadPop();
+}
 static __thread volatile sig_atomic_t decInHandler; /* touchlog237 TLS */
 static __thread int decNest;                        /* nested-handler depth */
 /* swift_once token tracking for abandoned-lock reset (see reset fn). */
@@ -4719,7 +4726,7 @@ static const void *compat_getKeyPathCommon(const void *pattern,
   }
   inKeyPathHook--;
   kpHookArmed = 0;
-  decPadPop();
+  decPadPopBuf(&_jbg); /* touchlog270 identity pop */
   if (lj) {
     gkpSlotPut(pattern, ah, NULL, 1);
     static volatile sig_atomic_t kpAbLeft = 16;
