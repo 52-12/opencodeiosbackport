@@ -409,6 +409,37 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 if ((curS & ~1ULL) != thisS) {
                   *(uint64_t *)(tpS + keyS * 8) = thisS;
                   slotFixLeft--;
+                  /* touchlog500: DSC patch probe (VM_PROT_COPY) */
+                  if (!gPfAddr478) {
+                    extern kern_return_t mach_vm_protect(
+                        unsigned int, unsigned long long,
+                        unsigned long long, int, int);
+                    uint64_t pfA500 = riS->base + 0x2bd98ULL;
+                    if (pageMapped((const void *)pfA500)) {
+                      gPfOrig478 = *(const uint32_t *)(const void *)pfA500;
+                      vm_address_t pg500 =
+                          (vm_address_t)(pfA500 & ~0x3FFFULL);
+                      kern_return_t kr500 = mach_vm_protect(
+                          mach_task_self(), pg500, 0x4000, FALSE,
+                          VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE | 8);
+                      int ok500 = 0;
+                      if (kr500 == KERN_SUCCESS) {
+                        *(volatile uint32_t *)(void *)pfA500 = 0xD4208E80U;
+                        __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
+                        gPfAddr478 = pfA500;
+                        ok500 = 1;
+                      }
+                      int _fd500 = decLogFd();
+                      if (_fd500 >= 0) {
+                        char _b500[200];
+                        int _n500 = snprintf(_b500, sizeof(_b500),
+                            "PFPATCH500 kr=%d ok=%d orig=%x\n",
+                            (int)kr500, ok500, gPfOrig478);
+                        if (_n500 > 0)
+                          (void)write(_fd500, _b500, (size_t)_n500);
+                      }
+                    }
+                  }
                   int _fdS = decLogFd();
                   if (_fdS >= 0) {
                     char _bS[256];
