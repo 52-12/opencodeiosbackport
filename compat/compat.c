@@ -759,6 +759,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   if (uctx && sig == SIGSEGV) {
     uint64_t pc453 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
     const struct imgRange *im453 = pc453 ? imgLookup(pc453) : NULL;
+    /* touchlog455: candidate diagnostics for the 75d4 site */
+    if (im453 && (pc453 - im453->base) >= 0xFC8000ULL &&
+        (pc453 - im453->base) < 0xFC9000ULL) {
+      static volatile sig_atomic_t kpMixLeft = 6;
+      if (kpMixLeft > 0) {
+        kpMixLeft--;
+        int _fdM = decLogFd();
+        if (_fdM >= 0) {
+          char _bM[256];
+          int _nM = snprintf(_bM, sizeof(_bM),
+              "KPMIX455 pc=%llx img=%s off=%llx x23=%llx\n",
+              (unsigned long long)pc453, im453->name,
+              (unsigned long long)(pc453 - im453->base),
+              (unsigned long long)(((ucontext_t *)uctx)->uc_mcontext->__ss.__x[23]));
+          if (_nM > 0)
+            (void)write(_fdM, _bM, (size_t)_nM);
+        }
+      }
+    }
     if (im453 && strstr(im453->name, "SwiftUI") &&
         (pc453 - im453->base) == 0xFC85D4ULL) {
       static volatile sig_atomic_t kp453Left = 24;
