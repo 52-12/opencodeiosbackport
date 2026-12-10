@@ -104,7 +104,16 @@ public struct DebugReplaceableView: View {
             // touchlog510: include caller stack (origin of corrupt copies)
             let syms = Thread.callStackSymbols
             let top = syms.prefix(6).joined(separator: " | ")
-            _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16)) stack=\(top)")
+            // touchlog554: neighbour words around &self (AG buffer layout)
+            var neigh = ""
+            withUnsafePointer(to: self) { base in
+                let rawPtr = UnsafeRawPointer(base)
+                for off in stride(from: -64, through: 56, by: 8) {
+                    let w = rawPtr.loadUnaligned(fromByteOffset: off, as: UInt.self)
+                    neigh += String(w, radix: 16) + " "
+                }
+            }
+            _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16)) neigh=\(neigh) stack=\(top)")
             return AnyView(EmptyView())
         }
         return storage.makeAnyView()
