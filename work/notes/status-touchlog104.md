@@ -2303,3 +2303,16 @@ Device currently: touchlog104 installed.
 - Next: AG cycle/spin root (attribute cycle from
   substituted values), tier B (+0x5138), LazyState
   verify once init reaches it.
+
+## touchlog464-466 addendum
+- AG subagent (agabort.md): fatal=initial-value invariant
+  in UpdateStack::update; tier A resume AG+0x4AD8.
+- 464 AGFATAL464 tier A in ABORTPOP walk (saved-LR
+  AG+0x4CCC detection, sp=Ufp-0x70, x19/x20 restore).
+- 465 keep abort-time x19/x20 (slots are locals):
+  seg465 AGFATAL x2, app alive wedged (bgbeat).
+- 466 tier B has-no-value (AG+0x513C, sp=Ufp-0x90):
+  never fired in sample. Seg466: AGFATAL x2, alive
+  wedged post-resume (AG spin), killed manually.
+- Segs 464-466: 1400-2500 lines. winctx 0, LazyState
+  still unreached (0 logs). Next: AG cycle root.
