@@ -2177,3 +2177,19 @@ Device currently: touchlog104 installed.
   abort-pop chains. winctx still 0, no window yet.
 - Next: dispatch tagged-ptr work item, FP-1 probe,
   LazyState tick-box, pairing verification.
+
+## touchlog439-447 addendum
+- 439 R3 C2REDIR never fired. 440 STACKSCAN440 rescue
+  (x10). 441 SELFLOOPPOP +ILL/TRAP. 442 trigger widen.
+- 443 scan 0x4000. 444 proximity trigger: STACKSCAN
+  fires, divert to abort death. 445 scan 0x20000.
+- 446 FP1PROBE thread: SystemSceneDelegate (super
+  UIResponder) + NotificationAppDelegate found at load;
+  willConnect/cfgConnect instance-method checks = 0
+  (inconclusive: API/selection doubt). Seg447 same.
+- Segs 439-447: 1300-2100 lines variance; deaths:
+  Combine garbage blr, DSC dispatch samepc loop,
+  sig6 abort-pop chains. winctx still 0.
+- Next: C2 R2/R3 when reached, Combine box layout,
+  FP-1 (instance-level probe via UIApplication delegate),
+  LazyState tick-box.
