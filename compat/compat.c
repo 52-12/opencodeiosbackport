@@ -10719,7 +10719,23 @@ static const void *confScan(const void *type, const void *proto,
       uint32_t tkind = (flags >> 3) & 7u;
       int32_t raw4 = *(const int32_t *)(desc + 4);
       const void *cand = NULL;
-      if (tkind == 0) {
+      /* touchlog409: proto-match diagnostics */
+      {
+        static volatile sig_atomic_t cmpLeft = 6;
+        if (cmpLeft > 0) {
+          cmpLeft--;
+          int fdPM = decLogFd();
+          if (fdPM >= 0) {
+            char bufPM[320];
+            int nPM = snprintf(bufPM, sizeof(bufPM),
+                "CONFMATCH409 desc=%p tkind=%u flags=%x candA=%p candB=%p\n",
+                desc, tkind, flags, candA, candB);
+            if (nPM > 0)
+              (void)write(fdPM, bufPM, (size_t)nPM);
+          }
+        }
+      }
+      if (tkind == 0 || tkind == 2) { /* touchlog409: tkind2 direct desc too */
         cand = (const void *)(desc + 4 + raw4);
       } else if (tkind == 1) {
         const void *var = (const void *)(desc + 4 + raw4);
@@ -10827,6 +10843,24 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
             (void)write(fd, buf, (size_t)n);
         }
       } else if (found && kind == 2) {
+        /* touchlog409: try witness instantiation for generic records too */
+        if (real_witnessTableFn) {
+          const void *ftab2 = real_witnessTableFn(found, type, NULL);
+          if (ftab2) {
+            static volatile sig_atomic_t confHit2Left = 24;
+            v = ftab2;
+            int fdH2 = decLogFd();
+            if (fdH2 >= 0 && confHit2Left > 0) {
+              confHit2Left--;
+              char bufH2[384];
+              int nH2 = snprintf(bufH2, sizeof(bufH2),
+                  "CONFHITGEN type=%p proto=%p desc=%p table=%p\n",
+                  type, proto, found, ftab2);
+              if (nH2 > 0)
+                (void)write(fdH2, bufH2, (size_t)nH2);
+            }
+          }
+        }
         static volatile sig_atomic_t confGenLeft = 24;
         int fd = decLogFd();
         if (fd >= 0 && confGenLeft > 0) {
