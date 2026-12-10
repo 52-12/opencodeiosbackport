@@ -2620,6 +2620,47 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+    /* touchlog490: swift_retain/release garbage-arg skip. Copy
+     * helpers (18e508c chain) retain garbage ref words (0x10/0x43)
+     * from substituted-layout copies -> fault inside retain cluster
+     * (core 0x3d8980..0x3d9400). Resume at lr (retain returns obj in
+     * x0; leak is fine). Budget 128. */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcS490 = hStrip(pc);
+      const struct imgRange *coreS = imgLookup(spcS490);
+      if (coreS && strstr(coreS->name, "libswiftCore")) {
+        uint64_t offS = spcS490 - coreS->base;
+        if (offS >= 0x3d8980ULL && offS < 0x3d9400ULL) {
+          uint64_t *xrS = uc->uc_mcontext->__ss.__x;
+          uint64_t aS = xrS[0];
+          if (aS != 0 && !pageMapped((const void *)aS)) {
+            static volatile sig_atomic_t retSkipLeft = 128;
+            if (retSkipLeft > 0) {
+              retSkipLeft--;
+              if (retSkipLeft >= 120) {
+                int _fdS = decLogFd();
+                if (_fdS >= 0) {
+                  char _bS[256];
+                  int _nS = snprintf(_bS, sizeof(_bS),
+                      "RETSKIP490 off=%llx arg=%llx lr=%llx left=%d\n",
+                      (unsigned long long)offS,
+                      (unsigned long long)aS,
+                      (unsigned long long)hStrip(uc->uc_mcontext->__ss.__lr),
+                      (int)retSkipLeft);
+                  if (_nS > 0)
+                    (void)write(_fdS, _bS, (size_t)_nS);
+                }
+              }
+              uc->uc_mcontext->__ss.__pc =
+                  hStrip(uc->uc_mcontext->__ss.__lr);
+              decInHandler = 0;
+              decNest = 0;
+              return;
+            }
+          }
+        }
+      }
+    }
     /* touchlog488: DRV storage-garbage probe (swift_retain fault in
      * overlay body / copyPOD): dump candidate self buffers + FP chain
      * to name the generic parent copying garbage word0. */
