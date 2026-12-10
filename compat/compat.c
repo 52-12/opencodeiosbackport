@@ -1910,10 +1910,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                       uint64_t slot387 = uc->uc_mcontext->__ss.__x[0] + 8;
                       uint64_t signed387 = (uint64_t)compat_signVWd((void *)fake387, (void *)slot387, 0xae86ULL);
                       uint64_t back387 = signed387;
-                      register uint64_t bv387 asm("x8") = signed387;
-                      register uint64_t bm387 asm("x9") = slot387 | (0xae86ULL << 48);
-                      asm volatile(".inst 0xDAC11928" : "+r"(bv387) : "r"(bm387) : "memory");
-                      back387 = bv387;
+                      asm volatile("mov x8, %1\n"
+                                   "mov x9, %2\n"
+                                   ".inst 0xDAC11928\n"
+                                   "mov %0, x8"
+                                   : "=r"(back387)
+                                   : "r"(signed387), "r"(slot387 | (0xae86ULL << 48))
+                                   : "x8", "x9", "memory");
                       char _bT[192];
                       int _nT = snprintf(_bT, sizeof(_bT), "PACCHK signed=%llx back=%llx expect=%llx\n",
                           (unsigned long long)signed387, (unsigned long long)back387,
@@ -3813,10 +3816,17 @@ static const void *strip_pac(const void *p) {
  * (pacda) matches autda used by libswiftCore VWT loads. */
 static void *compat_signVWd(void *p, void *slot, uint64_t disc) {
 #if defined(__aarch64__)
-  register uint64_t vv asm("x8") = (uint64_t)p;
-  register uint64_t mm asm("x9") = (uint64_t)slot | (disc << 48);
-  asm volatile(".inst 0xDAC10928" : "+r"(vv) : "r"(mm) : "memory");
-  return (void *)vv;
+  /* touchlog388: register-asm vars were broken by inlining (PACCHK
+   * seg387: signed==plain). Explicit mov + clobbers instead. */
+  uint64_t r388;
+  asm volatile("mov x8, %1\n"
+               "mov x9, %2\n"
+               ".inst 0xDAC10928\n"
+               "mov %0, x8"
+               : "=r"(r388)
+               : "r"((uint64_t)p), "r"((uint64_t)slot | (disc << 48))
+               : "x8", "x9", "memory");
+  return (void *)r388;
 #else
   (void)slot;
   (void)disc;
