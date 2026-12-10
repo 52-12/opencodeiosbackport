@@ -1108,7 +1108,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * clone loop loads [x20=0,#0x30..], insert stores [x19=codeptr].
      * Clone bail -> epilogue 0x19bec28 (dict var untouched, old storage
      * retained -- valid limp). Insert: restore x19/x20 from frame. */
-    if (sig == SIGSEGV && uctx && pc != 0) {
+    if ((sig == SIGSEGV || sig == SIGBUS) && uctx && pc != 0) { /* touchlog273: insert RO-store is SIGBUS */
       uint64_t spcE = hStrip(pc);
       const struct imgRange *appE = imgLookup(spcE);
       if (appE && strstr(appE->name, "OpenCode.app/OpenCode")) {
