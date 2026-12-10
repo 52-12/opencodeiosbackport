@@ -5354,12 +5354,99 @@ static void gkpSlotPut(const void *pat, uint64_t ah, const void *kp, int bad) {
       return;
     }
 }
+/* touchlog325: recover intended static pattern from caller return
+ * address (heap weak-box misdirected to getKeyPath, seg361 RCA).
+ * Backward scan for adrp/add (or mov) materializing x0 within 64B
+ * before lr; validate candidate header + refs. */
+static const void *kpRecoverStaticPattern(uint64_t lr) {
+  if (!lr || !pageMapped((const void *)(lr - 64)))
+    return NULL;
+  uint64_t pageReg[32];
+  for (int i = 0; i < 32; i++)
+    pageReg[i] = 0;
+  const void *found = NULL;
+  for (uint64_t pc = lr - 64; pc < lr; pc += 4) {
+    uint32_t ins = *(const uint32_t *)pc;
+    if ((ins & 0x9F000000u) == 0x90000000u) { /* adrp Rd, imm */
+      uint32_t rd = ins & 31u;
+      uint32_t immlo = (ins >> 29) & 3u;
+      uint32_t immhi = (ins >> 3) & 0x1FFFF8u;
+      int64_t off = (int64_t)(immhi | immlo) << 12;
+      if (off & (1LL << 32))
+        off -= (1LL << 33);
+      pageReg[rd] = (pc & ~0xFFFULL) + (uint64_t)off;
+    } else if ((ins & 0xFF800000u) == 0x91000000u &&
+               ((ins >> 10) & 1u) == 0) { /* add Rd, Rn, #imm12 */
+      uint32_t rd = ins & 31u;
+      uint32_t rn = (ins >> 5) & 31u;
+      uint32_t imm12 = (ins >> 10) & 0xFFFu;
+      if (pageReg[rn])
+        pageReg[rd] = pageReg[rn] + imm12;
+      if (rd == 0 && pageReg[0])
+        found = (const void *)pageReg[0];
+    } else if ((ins & 0xFFE0FFE0u) == 0xAA0003E0u) { /* mov x0, xN (orr) */
+      uint32_t rn = (ins >> 16) & 31u;
+      if (pageReg[rn]) {
+        pageReg[0] = pageReg[rn];
+        found = (const void *)pageReg[0];
+      }
+    }
+  }
+  if (!found || !pageMapped(found) ||
+      !pageMapped((const char *)found + 24))
+    return NULL;
+  uint32_t bh = *(const uint32_t *)((const char *)found + 20);
+  if ((bh & 0x3F000000u) != 0 || (bh & 0xFFFFFFu) < 8 ||
+      (bh & 0xFFFFFFu) > 0x10000u)
+    return NULL;
+  return found;
+}
 static const void *compat_getKeyPathCommon(const void *pattern,
                                            const void *arguments,
                                            getKeyPathFn impl) {
   if (!impl) return NULL;
   if (!pattern || !pageMapped(pattern)) return impl(pattern, arguments);
   const int32_t onceOff = *(const int32_t *)pattern;
+  /* touchlog325: bogus (heap weak-box) pattern detection: onceOff
+   * cache var unmapped or bufHdr insane -> recover static pattern
+   * from caller adrp, fabricate from it, never call impl. */
+  {
+    int bogus325 = 0;
+    if (onceOff != 0 && !pageMapped((const char *)pattern + onceOff))
+      bogus325 = 1;
+    if (!bogus325 && pageMapped((const char *)pattern + 24)) {
+      uint32_t bh325 = *(const uint32_t *)((const char *)pattern + 20);
+      if ((bh325 & 0x3F000000u) != 0 || (bh325 & 0xFFFFFFu) < 8 ||
+          (bh325 & 0xFFFFFFu) > 0x10000u)
+        bogus325 = 1;
+    }
+    if (bogus325) {
+      const void *rec =
+          kpRecoverStaticPattern((uint64_t)__builtin_return_address(0));
+      static volatile sig_atomic_t bogLeft = 16;
+      if (bogLeft > 0) {
+        bogLeft--;
+        int _fdB = decLogFd();
+        if (_fdB >= 0) {
+          char _bB[192];
+          int _nB = snprintf(_bB, sizeof(_bB),
+                             "KPBOGUS pat=%p rec=%p lr=%p\n", pattern, rec,
+                             __builtin_return_address(0));
+          if (_nB > 0)
+            (void)write(_fdB, _bB, (size_t)_nB);
+        }
+      }
+      if (rec) {
+        const void *fab = compat_fabricateKeyPath(rec);
+        if (fab)
+          return fab;
+        /* fall through with recovered pattern as impl input */
+        pattern = rec;
+      } else if (gkpTemplate) {
+        return compat_retainGuarded((void *)gkpTemplate);
+      }
+    }
+  }
   uint64_t ah = 0;
   if (onceOff == 0 && arguments && pageMapped(arguments)) {
     const uint64_t *a = (const uint64_t *)arguments;
