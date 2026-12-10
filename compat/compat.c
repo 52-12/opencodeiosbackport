@@ -19,6 +19,7 @@
 #include <mach/mach.h>
 #include <mach/thread_status.h>
 #include <mach/vm_map.h> /* touchlog478: mach_vm_protect */
+#include <sys/mman.h>    /* touchlog479: mprotect */
 #include <os/log.h>
 #ifdef COMPAT_HAVE_SDK_DECLS
 /* Runner SDKs (iOS 18+) declare mincore/dispatch_* in headers pulled
