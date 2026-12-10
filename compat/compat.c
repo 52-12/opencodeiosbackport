@@ -254,7 +254,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     if (imgT && strstr(imgT->name, "libswiftCore")) {
       uint64_t offT = pcT - imgT->base;
       guardExact = (offT == 0x3f22e0ULL || offT == 0x3f22e8ULL ||
-                    offT == 0x3f22f8ULL ||
+                    offT == 0x3f22f8ULL || offT == 0x3f2274ULL ||
                     offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
                     offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
@@ -704,6 +704,29 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
+      }
+    }
+    /* touchlog228: assignWithCopy null-VWT trap (core+0x3f2274
+     * ldrb [x8] with x8=0x52): sibling of ANYINIT initializeWithCopy.
+     * Entry overwrote src reg (meta loaded into x1), so memcpy
+     * rescue impossible; skip the assign (pc:=lr, dest untouched). */
+    if (sig == SIGSEGV && uctx) {
+      uint64_t spcT = hStrip(pc);
+      const struct imgRange *coreT = imgLookup(spcT);
+      if (coreT && strstr(coreT->name, "libswiftCore") &&
+          (spcT - coreT->base) == 0x3f2274ULL) {
+        static volatile sig_atomic_t asgLeft = 24;
+        if (asgLeft > 0) {
+          asgLeft--;
+          int _fdT = decLogFd();
+          if (_fdT >= 0) {
+            const char *_mT = "ASSIGNRESCUE\n";
+            (void)write(_fdT, _mT, strlen(_mT));
+          }
+        }
+        uc->uc_mcontext->__ss.__pc = hStrip(lr);
+        decInHandler = 0;
+        return;
       }
     }
     /* touchlog220: pc=0 destroy call from dealloc epilogue
