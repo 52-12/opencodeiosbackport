@@ -2677,6 +2677,51 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 uc->uc_mcontext->__ss.__x[0] = (uint64_t)zeroPage467;
                 uc->uc_mcontext->__ss.__pc =
                     riA->base + (varB467 ? 0x46FCULL : 0x4ADCULL);
+                /* touchlog472: size-guard -- seg471 silent death =
+                 * SetOutputValue allocate_value malloc([meta+0x40])
+                 * huge garbage -> jetsam. autda meta-8 (disc 0x2e3f),
+                 * read size; oversize/unmapped -> Variant C epilogue
+                 * (bit4 hand-set, depth pop, pc=AG+0x4c60, x28=0). */
+                {
+                  uint64_t meta472 = uc->uc_mcontext->__ss.__x[1];
+                  uint64_t vwtRaw472 = ~0ULL, vwt472 = 0, sz472 = ~0ULL;
+                  int varC472 = 0;
+                  if (meta472 && pageMapped((const void *)(meta472 - 8))) {
+                    vwtRaw472 = *(const uint64_t *)(meta472 - 8);
+                    uint64_t mod472 = (0x2e3fULL << 48) |
+                        ((uint64_t)(meta472 - 8) & 0x00007FFFFFFFFFFFULL);
+                    uint64_t v = vwtRaw472;
+                    __asm__ volatile("autda %0, %1" : "+r"(v) : "r"(mod472));
+                    vwt472 = v;
+                    if (vwt472 && pageMapped((const void *)(vwt472 + 0x40)))
+                      sz472 = *(const uint64_t *)(vwt472 + 0x40);
+                  }
+                  if (!(sz472 <= 0x10000ULL))
+                    varC472 = 1;
+                  if (!varB467 && varC472 && x26_467 &&
+                      pageMapped((const void *)(x26_467 + 8))) {
+                    uint32_t st472 = *(const uint32_t *)x26_467;
+                    *(uint32_t *)x26_467 = (st472 & ~0x47u) | 0x10u;
+                    if (this467 && pageMapped((const void *)(this467 + 0x68)))
+                      *(uint64_t *)(this467 + 0x68) -= 1;
+                    uc->uc_mcontext->__ss.__pc = riA->base + 0x4C60ULL;
+                    uc->uc_mcontext->__ss.__x[28] = 0;
+                  }
+                  {
+                    int _fd472 = decLogFd();
+                    if (_fd472 >= 0) {
+                      char _b472[320];
+                      int _n472 = snprintf(_b472, sizeof(_b472),
+                          "AG472 meta=%llx vwtRaw=%llx vwt=%llx sz=%llx varC=%d\n",
+                          (unsigned long long)meta472,
+                          (unsigned long long)vwtRaw472,
+                          (unsigned long long)vwt472,
+                          (unsigned long long)sz472, varC472);
+                      if (_n472 > 0)
+                        (void)write(_fd472, _b472, (size_t)_n472);
+                    }
+                  }
+                }
                 (void)this467; (void)nodeSt467; (void)nodeOff467;
                 {
                   /* touchlog469: dump AG TLS ctx key/slot + graph */
