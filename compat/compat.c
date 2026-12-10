@@ -5273,13 +5273,17 @@ static const void *compat_fabricateKeyPath(const void *pattern) {
       fabFailLeft--;
       int _fdFF = decLogFd();
       if (_fdFF >= 0) {
-        char _bFF[256];
+        char _bFF[512];
+        const uint64_t *pw = (const uint64_t *)pattern;
         int _nFF = snprintf(_bFF, sizeof(_bFF),
-                            "FABFAIL pat=%p root=%p leaf=%p w0=%llx w8=%llx w12=%llx\n",
+                            "FABFAIL pat=%p root=%p leaf=%p w0=%llx w1=%llx w2=%llx w3=%llx w4=%llx w5=%llx w6=%llx w7=%llx w8=%llx w9=%llx w10=%llx\n",
                             pattern, rootM, leafM,
-                            (unsigned long long)*(const uint64_t *)pattern,
-                            (unsigned long long)*(const uint32_t *)((const char *)pattern + 8),
-                            (unsigned long long)*(const uint32_t *)((const char *)pattern + 12));
+                            (unsigned long long)pw[0], (unsigned long long)pw[1],
+                            (unsigned long long)pw[2], (unsigned long long)pw[3],
+                            (unsigned long long)pw[4], (unsigned long long)pw[5],
+                            (unsigned long long)pw[6], (unsigned long long)pw[7],
+                            (unsigned long long)pw[8], (unsigned long long)pw[9],
+                            (unsigned long long)pw[10]);
         if (_nFF > 0)
           (void)write(_fdFF, _bFF, (size_t)_nFF);
       }
