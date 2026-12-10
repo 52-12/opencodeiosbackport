@@ -7038,7 +7038,7 @@ static __thread int gmGuardDepth;
 static struct MetaResp gmGuardReturn(const void *desc,
                                      const void *const *args) {
   struct MetaResp rr297 = {anyMetadata(), 1};
-  if (gmGuardDepth > 0 || !real_genericMetaFn || !desc)
+  if (gmGuardDepth > 3 || !real_genericMetaFn || !desc) /* touchlog300: cap 3 (was depth>0 Any) */
     return rr297;
   /* touchlog299: memoize by (desc,args0,args1) -- fresh pattern
    * buffers per call made completer dependency identity unstable
@@ -7050,8 +7050,7 @@ static struct MetaResp gmGuardReturn(const void *desc,
     const void *ma1 =
         (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
     for (int i = 0; i < 16; i++)
-      if (gmMemo[i].desc == desc && gmMemo[i].a0 == ma0 &&
-          gmMemo[i].a1 == ma1 && gmMemo[i].meta) {
+      if (gmMemo[i].desc == desc && gmMemo[i].meta) { /* touchlog300: desc-only key */
         struct MetaResp rm = {gmMemo[i].meta, 1};
         return rm;
       }
