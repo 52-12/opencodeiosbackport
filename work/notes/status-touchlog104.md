@@ -1032,6 +1032,25 @@ Device currently: touchlog104 installed.
 - seg182: BEDACENTRY fired, process ALIVE spinning (55 SAMP
   stacks, bgbeat) until killed; spin analysis subagent running.
   KP computed still not ok=1 in sampled launches.
+
+## touchlog230-233 (handler wedge + lock-spin fixes)
+- seg182 spin root (subagent): handler wedged in ASSIGN block
+  imgLookup/strstr loop on pc=0 (compiler-merged inlined loops),
+  before PC0RESCUE. seg183 same wedge elsewhere in handler.
+- 230: PC0 block moved FIRST among tiers; pc!=0 guards on
+  STRNULL/ASSIGN; fixed ASSIGN condition precedence (null deref).
+- 231: imgLookup __attribute__((noinline)) + count clamp [0,160]
+  + name pageMapped validation in imgNameContains. Wedge fixed
+  (seg184 PC0x7, PATMETA34).
+- Lock spin (seg180/184 flavor): GUARDLJ abandon inside Shared
+  getter (NSLock held) -> ulock park.
+- 232: exempt kpGetterPhase faults from abandon (SEGV/TRAP) so
+  unlock executes. REGRESSION: stale kpGetterPhase=1 after abandon
+  exempted later sig6 malloc abort -> fallthrough (seg185/186
+  early deaths, AppLog swift_release_x20 chain).
+- 233: clear kpGetterPhase on tryWalk abandon path + gate
+  exemption to SIGSEGV/SIGTRAP. seg187: PATMETA27, KP ok=-2 x9
+  still (getter faults analyzed by subagent), no spin.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
