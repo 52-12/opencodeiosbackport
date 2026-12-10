@@ -85,7 +85,8 @@ static inline void decPadPop(void) {
  * resumes bypass landing pops -> decGuardDepth leaks, seg384
  * depth=159). Pads with push-sp > resumed sp are dead. */
 static inline void decPadTruncateToSp(uint64_t sp370) {
-  while (decPadTop > 0 && decPads[decPadTop - 1].sp > sp370) {
+  /* touchlog371: stack grows down -- dead pads have sp < resumed sp */
+  while (decPadTop > 0 && decPads[decPadTop - 1].sp < sp370) {
     decPadTop--;
     decJmpPtr = decPads[decPadTop].prevJmp;
     decGuardDepth = decPads[decPadTop].prevDepth;
