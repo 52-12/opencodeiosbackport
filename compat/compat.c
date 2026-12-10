@@ -11445,7 +11445,21 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
   }
-  if ((!r.meta || !metaUsable(r.meta)) && desc && descIsAppImage(desc)) {
+  /* touchlog536 (modcontent.md Fix2): also complete DSC
+   * ModifiedContent descs (caller args -> completer publishes size). */
+  int allowComplete536 = desc && descIsAppImage(desc);
+  if (!allowComplete536 && desc) {
+    char nm536[64];
+    nm536[0] = 0;
+    gmDescName(desc, nm536, sizeof(nm536));
+    if (strstr(nm536, "ModifiedContent")) {
+      Dl_info di536b;
+      if (dladdr(desc, &di536b) && di536b.dli_fname &&
+          strstr(di536b.dli_fname, "SwiftUI.framework"))
+        allowComplete536 = 1;
+    }
+  }
+  if ((!r.meta || !metaUsable(r.meta)) && allowComplete536) {
     /* CompletionFunction-based completion (ppc path): allocate canonical
      * per pattern bounds, write headers + args, call completer. Guarded;
      * falls through to hybrid/Any on any failure.
@@ -12254,6 +12268,59 @@ static const void *resolve_record_direct(const char *s, size_t n) {
         /* Direct accessor-with-args (pattern-via-NULL-args crashes inside
          * some system accessors; see notes). */
         meta = call_accessor(stack[sp].p, pargs, na * 2);
+        /* touchlog536 (modcontent.md Fix1): DSC base accessor bailed
+         * (/System/) -> real builder pattern probe (0x101) then
+         * guarded instantiation so DSC completer publishes layout
+         * from resolved args (DRV arg = overlay singleton). */
+        if (!meta && real_genericMetaFn) {
+          Dl_info di536;
+          if (dladdr(stack[sp].p, &di536) && di536.dli_fname &&
+              !strncmp(di536.dli_fname, "/System/", 8)) {
+            sigjmp_buf _jb536;
+            sigjmp_buf *_prev536 = decJmpPtr;
+            decPadPush(&_jb536);
+            struct MetaResp r536 = {NULL, 1};
+            if (sigsetjmp(_jb536, 1) == 0) {
+              onceGuardDepth = onceTokDepth;
+              decGuardDepth++;
+              r536 = real_genericMetaFn(0x101, pargs, stack[sp].p);
+              decPadPop();
+            } else {
+              decPadPop();
+            }
+            if (r536.meta && metaUsable(r536.meta)) {
+              uint64_t v536 = 0;
+              if (pageMapped(r536.meta) &&
+                  pageMapped((const char *)r536.meta - 8)) {
+                v536 = (uint64_t)(uintptr_t)strip_pac(
+                    *(const void *const *)((const char *)r536.meta - 8));
+                if (v536 && pageMapped((const void *)(v536 + 0x40)))
+                  v536 = *(const uint64_t *)(v536 + 0x40);
+                else
+                  v536 = ~0ULL;
+              }
+              if (v536 > 0 && v536 <= 0x100000ULL) {
+                meta = r536.meta;
+              } else {
+                meta = guarded_generic_meta(r536.meta, pargs);
+              }
+              static volatile sig_atomic_t mg536Left = 16;
+              if (mg536Left > 0) {
+                mg536Left--;
+                int _fd536 = decLogFd();
+                if (_fd536 >= 0) {
+                  char _b536[256];
+                  int _n536 = snprintf(_b536, sizeof(_b536),
+                      "MCG536 desc=%p pat=%p meta=%p vwtSz=%llx\n",
+                      stack[sp].p, r536.meta, meta,
+                      (unsigned long long)v536);
+                  if (_n536 > 0)
+                    (void)write(_fd536, _b536, (size_t)_n536);
+                }
+              }
+            }
+          }
+        }
       } else if (stack[sp].tag == IT_META) {
         meta = guarded_generic_meta(stack[sp].p, pargs);
       } else {
