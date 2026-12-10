@@ -5002,7 +5002,27 @@ static void kpZeroOut(void *out, const void *kp) {
     memset(out, 0, 256); /* touchlog331: bounded fallback zero */
 }
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
+static const void *gkpTemplate; /* touchlog356 fwd (def below) */
 int compat_tryWalk(void *out, void *root, const void *kp) {
+  /* touchlog356: template-clone kp must not walk (wrong root/leaf
+   * getters -> garbage values -> pc=0 wild deaths, seg357+).
+   * Return -2 zeroed instead. */
+  if (kp && gkpTemplate && kp == gkpTemplate) {
+    kpZeroOut(out, kp);
+    kpStage = "template";
+    if (kpWalkLogLeft > 0) {
+      kpWalkLogLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf), "KPWALK ok=-2 template kp=%p\n",
+                         kp);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+    return -2;
+  }
   if (kpIsBad(kp)) {
     kpZeroOut(out, kp);
     kpStage = "cached-bad";
