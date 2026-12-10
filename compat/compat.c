@@ -3201,6 +3201,21 @@ notWalker:
                     _pO += snprintf(_bO + _pO, sizeof(_bO) - _pO, " %llx", (unsigned long long)strip_pac(*(void *const *)(ov373 + wi373 * 8)));
                   (void)write(_fdD2, _bO, (size_t)_pO);
                   (void)write(_fdD2, "\n", 1);
+                  /* touchlog377: VWT fn-ptr dump for this object */
+                  {
+                    const void *isa377 = (const void *)strip_pac(*(void *const *)ov373);
+                    if (isa377 && pageMapped(isa377) && pageMapped((const char *)isa377 - 8)) {
+                      const void *vwt377 = (const void *)strip_pac(*(void *const *)((const char *)isa377 - 8));
+                      if (vwt377 && pageMapped(vwt377) && pageMapped((const char *)vwt377 + 0x58)) {
+                        char _bV[512];
+                        int _pV = snprintf(_bV, sizeof(_bV), "WILDVWT x%d isa=%p vwt=%p:", regs373[ri373], isa377, vwt377);
+                        for (int wi377 = 0; wi377 < 8 && _pV < 480; wi377++)
+                          _pV += snprintf(_bV + _pV, sizeof(_bV) - _pV, " %llx", (unsigned long long)strip_pac(*(void *const *)((const char *)vwt377 + wi377 * 8)));
+                        (void)write(_fdD2, _bV, (size_t)_pV);
+                        (void)write(_fdD2, "\n", 1);
+                      }
+                    }
+                  }
                 }
               }
             }
