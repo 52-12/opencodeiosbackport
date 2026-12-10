@@ -2032,7 +2032,8 @@ notWalker:
               return;
             }
           }
-          if (fpW == spW + 0x10 && pageMapped((void *)(fpW + 8)) &&
+          if ((lrOffW == 0x1a101e0ULL || lrOffW == 0x1a1044cULL) &&
+              fpW == spW + 0x10 && pageMapped((void *)(fpW + 8)) &&
               hStrip(*(const uint64_t *)(fpW + 8)) == slrW) {
             uint64_t prevW = *(const uint64_t *)fpW;
             if (prevW > fpW && pageMapped((void *)prevW) &&
@@ -2383,6 +2384,56 @@ notWalker:
           }
           (void)landedP;
           goto die;
+        }
+        /* touchlog255: validated pop to slr frame when callee frame
+         * present (raw pc:=lr with deep sp pair-rotates app
+         * epilogues, seg227). Fall back to raw resume if no match. */
+        {
+          uint64_t fR = uc->uc_mcontext->__ss.__fp;
+          uint64_t spR = uc->uc_mcontext->__ss.__sp;
+          if (fR > spR + 0x10) {
+            uint64_t pfR = 0;
+            int triesR = 0;
+            while (fR && triesR++ < 48 && pageMapped((void *)fR) &&
+                   pageMapped((void *)(fR + 8))) {
+              uint64_t nextR = *(const uint64_t *)fR;
+              uint64_t rR = hStrip(*(const uint64_t *)(fR + 8));
+              if (rR == slr) {
+                uint64_t c19R = 0, c20R = 0;
+                int haveR = 0;
+                if (pfR && pageMapped((void *)(pfR - 0x10))) {
+                  c19R = *(const uint64_t *)(pfR - 8);
+                  c20R = *(const uint64_t *)(pfR - 0x10);
+                  haveR = 1;
+                }
+                if (haveR &&
+                    ((c20R >= 0x10000ULL && !pageMapped((const void *)c20R)) ||
+                     (c19R >= 0x10000ULL && !pageMapped((const void *)c19R)))) {
+                  if (!nextR || nextR <= fR)
+                    break;
+                  pfR = fR;
+                  fR = nextR;
+                  continue;
+                }
+                uc->uc_mcontext->__ss.__pc = slr;
+                uc->uc_mcontext->__ss.__sp = fR + 16;
+                uc->uc_mcontext->__ss.__fp = nextR;
+                uc->uc_mcontext->__ss.__lr = slr;
+                uc->uc_mcontext->__ss.__x[0] = 0;
+                uc->uc_mcontext->__ss.__x[1] = 0xFF;
+                if (haveR) {
+                  uc->uc_mcontext->__ss.__x[19] = c19R;
+                  uc->uc_mcontext->__ss.__x[20] = c20R;
+                }
+                decInHandler = 0;
+                return;
+              }
+              if (!nextR || nextR <= fR)
+                break;
+              pfR = fR;
+              fR = nextR;
+            }
+          }
         }
         /* Fault inside a callee (different image or wild pc): resume
          * at return address with null result. Use stripped lr (raw lr
