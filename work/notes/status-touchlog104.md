@@ -2027,3 +2027,22 @@ Device currently: touchlog104 installed.
   garbage args. winctx probes still 0.
 - Next: C2 (18f57d0) KeyPath-write mapping (subagent),
   FP-1 delegateClass probe, LazyState tick-box.
+
+## touchlog341-423 addendum
+- 415 CONFHIT: bit33-clear desc fix (TrollStore chained
+  rebase corruption) -> ObservableState witness FOUND.
+- 416 field substitution via self generic args: sizes
+  grew (128/160/192/2824) but _DKWR field1 still 32.
+- 417/418 loop budgets (total-entry 200k, SELFLOOPPOP
+  per-target 40) convert wedges to diagnosable deaths.
+- 419-421 GM guard: depth-cap hybrid Complete, decoder-
+  complete first, memo (desc,a0,a1); SELFLOOPPOP G-range
+  exclusion (876b0c-877c00 AgentImageGallery.body).
+- 422 SCR422 bufA redirect; 423 caller-frame snapshot/
+  restore at copy-helper entry/ret (undoes subtree stack
+  corruption of [fp-0xe8] etc.).
+- Seg423: past 190e558 entry, dies in State-copy witness
+  (app+b7bb4) reading garbage embedded meta field from
+  substituted State value. winctx still 0.
+- C2 completer (18f57d0) mapping subagent running.
+- Next: C2 redirect sites, FP-1 probe, LazyState.
