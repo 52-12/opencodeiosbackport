@@ -3700,6 +3700,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     ok = compat_kpWalk(out, root, kp);
+    kpGetterPhase = 0; /* touchlog240: clear on success (stale=1 loop) */
     decGuardDepth--;
     decJmpPtr = _prev;
     onceGuardDepth = savedGuardDepth;
