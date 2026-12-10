@@ -2215,3 +2215,21 @@ Device currently: touchlog104 installed.
 - Combine subscriber-box subagent running.
 - Next: identify DSC dispatch fn @1a4adf5d4 (ipsw),
   FP-1 done (SwiftUI.AppDelegate), LazyState.
+
+## touchlog452-457 addendum
+- 452 STACKSCAN live-return validation (never fired;
+  FP walk finds no [fp+8] match on dispatch stacks).
+- 453 KPJUMP453 SwiftUI KP-read epilogue jump: offset
+  const fixed 454 (0xFC85D4). Never fired (imgRanges
+  cap 160 excluded DSC SwiftUI).
+- 456 imgRanges cap 160->1200 (DSC SwiftUI now mapped).
+  KP site still not reached in sampled launches (abort
+  path dies earlier) - variance dominates.
+- 457 getWitnessTable: args=NULL for plain confs +
+  v==conf descriptor-as-table check (never fired).
+- Combine subagent: populate=Store.init subscribeToDidSet;
+  +0x30=Core.didSet slot6; death in CompactMap destroy
+  (15830/1584c); garbage pc=descriptor qword0 bytes.
+- Segs 452-457: 1300-1700 lines variance. winctx 0.
+- Next: LazyState tick-box; C2 when reached; FP-1 done.
+
