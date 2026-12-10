@@ -1650,3 +1650,23 @@ Device currently: touchlog104 installed.
   -> return fabricated-from-pattern kp at getAt entry
   using thunk arg-tail root/leaf metas), (2) FP-1
   window, (3) LazyState/first frame.
+
+## touchlog341-357 (layout/walker hardening)
+- 341-348: manual field layout via tlSanity + field-
+  record (C) + arg reverse-match (B): all MANUALINIT-S
+  sizes sane now (src=2). LockIsolated/State complete.
+- 349: LOCKBOGUS FP-pop. 350: SCANBAIL. 351/352:
+  SELFLOOPPOP (pc==lr DSC garbage).
+- 353: candidate onceOff validation. 354: direct-meta
+  VWT validation. 355: meta-arg root/leaf fallback
+  (finds nothing: KPABANDON pats are metas/code).
+- 356: template kp -> walker -2 (no wrong-getter walk).
+- 357: release destroy-fn guard (RELSKIP-BADDESTROY
+  never fires; pc=0 deaths are null fn-ptr calls from
+  substituted-object fields, fp=heap canon).
+- Deep segs 1000-3210 lines; deaths: KPWALK-2 wrapper
+  release silent, DSC samepc, pc=0 wild via null call
+  from substituted object. winctx still 0.
+- Remaining: systematic 6.2<->5.9 layout translation
+  for substituted metas (field offsets), FP-1 window,
+  LazyState/first frame, pairing.
