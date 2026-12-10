@@ -25,6 +25,7 @@ fi
 "$CC" \
   -target arm64-apple-ios16.0 \
   -isysroot "$SDK" \
+  -DCOMPAT_HAVE_SDK_DECLS \
   -O2 \
   -dynamiclib \
   -install_name @executable_path/Frameworks/libiOS16Compat.dylib \

@@ -19,6 +19,13 @@
 #include <mach/mach.h>
 #include <mach/thread_status.h>
 #include <os/log.h>
+#ifdef COMPAT_HAVE_SDK_DECLS
+/* Runner SDKs (iOS 18+) declare mincore/dispatch_* in headers pulled
+ * in transitively; including them explicitly lets the custom decls
+ * below be compiled out (see COMPAT_HAVE_SDK_DECLS guards). */
+#include <unistd.h>
+#include <dispatch/dispatch.h>
+#endif
 
 /* Guard for risky decoder calls into metadata accessors / generic builder:
  * some system accessors crash on direct invocation; catch and bail. */
@@ -54,7 +61,9 @@ static int decLogFd(void) {
   }
   return fd;
 }
+#ifndef COMPAT_HAVE_SDK_DECLS
 extern int mincore(const void *, size_t, unsigned char *);
+#endif
 static bool pageMapped(const void *p); /* defined below; used by handler */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
  * handler (dladdr takes the dyld lock and can fault/deadlock in signal
@@ -1500,7 +1509,9 @@ static const void *lookup_ascii(const char *as, size_t an, const void *ctx,
 
 /* Validate a metadata pointer returned by the 5.7 runtime for a 6.2
  * typeref: non-null, kind word in range, VWT pointer mapped. */
+#ifndef COMPAT_HAVE_SDK_DECLS
 extern int mincore(const void *, size_t, unsigned char *);
+#endif
 static bool pageMapped(const void *p) {
   /* mincore reports RESIDENCY, not mapping: cold file-backed code/data
    * pages (not yet faulted in) read as unmapped, which made valid
@@ -5488,8 +5499,10 @@ void swift_willThrowTypedImpl(void *value, const void *type, const void *conf) {
 }
 extern void swift_release(void *);
 extern int pthread_main_np(void);
+#ifndef COMPAT_HAVE_SDK_DECLS
 extern void dispatch_async(void *, void (^)(void));
 extern void *dispatch_get_main_queue(void);
+#endif
 /* swift_task_deinitOnExecutor(obj, work, executorValue, executorWitness, flags)
  * Swift 6.1 runtime entry, absent on 5.7. Upstream MainActor back-deploy
  * semantics: run work(obj) on the main queue (now if already main thread).
