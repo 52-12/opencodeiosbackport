@@ -3838,14 +3838,13 @@ __asm__(".text\n"
         "\tret\n");
 extern uint64_t compat_pacda390(uint64_t, uint64_t);
 static void *compat_signVWd(void *p, void *slot, uint64_t disc) {
-#if defined(__aarch64__)
-  return (void *)compat_pacda390((uint64_t)p,
-                                 (uint64_t)slot | (disc << 48));
-#else
+  /* touchlog391: REAL signing (390) regresses: 6.2 app plain-loads
+   * [meta-8]/[meta+8] (190e718 ldur+ldr, no autda) -> signed ptrs
+   * fault/abort. System is tuned for plain stores + tier rescues
+   * for autda consumers. Identity until readers are attritioned. */
   (void)slot;
   (void)disc;
   return p;
-#endif
 }
 static void *compat_signVW(void *p, void *slot) {
   return compat_signVWd(p, slot, 0x2e3fULL);
