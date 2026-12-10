@@ -2561,12 +2561,14 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             decInHandler = 0;
             siglongjmp(*decJmpPtr, sig);
           }
-          /* touchlog431: restore callee-saved regs from callee frame
-           * saved slots (live values of resume frame's function). */
-          if (fbPf431 && pageMapped((const void *)(fbPf431 - 0x50))) {
-            for (int ri431 = 0; ri431 < 10; ri431++)
-              uc->uc_mcontext->__ss.__x[19 + ri431] =
-                  *(const uint64_t *)(fbPf431 - 8 - ri431 * 8);
+          /* touchlog431/463: restore x19/x20 ONLY from callee saved
+           * slots (x21-x28 slots are locals garbage when callee is
+           * leaf asm like objc_msgSend -- seg462 x25 garbage). */
+          if (fbPf431 && pageMapped((const void *)(fbPf431 - 0x10))) {
+            uc->uc_mcontext->__ss.__x[19] =
+                *(const uint64_t *)(fbPf431 - 8);
+            uc->uc_mcontext->__ss.__x[20] =
+                *(const uint64_t *)(fbPf431 - 0x10);
           }
           /* touchlog462: resume diagnostics (seg461 silent death after pop) */
           {
