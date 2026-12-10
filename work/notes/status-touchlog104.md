@@ -2396,3 +2396,12 @@ Device currently: touchlog104 installed.
   key-object measurement was broken -- ignore.
 - Seg487: 1350 lines/launch. Next: fix DRV storage
   layout/ABI per subagent, then LazyState verify.
+
+## touchlog487b confirmation
+- Repeat launch: 1350 lines, AGSOT487 x1,
+  AGFATAL464=0 again (pf1 prevention stable).
+- Death: overlay DebugReplaceableView.body
+  swift_retain(0x43) core+0x3d8e20 (also via
+  swift_copyPOD core+0x3dc724). DRV storage
+  garbage in struct instance. Subagent mapping
+  app-side DRV metadata size/offset + ABI.
