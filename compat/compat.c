@@ -1163,9 +1163,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (fp1 && pageMapped((void *)fp1) && pageMapped((void *)(fp1 + 8)))
             fp2 = *(const uint64_t *)fp1;
           int walkOk = 0;
+          /* touchlog280: insert live x19=&dict var = entry x20 arg,
+           * saved at [fp2-0x10] (stp x20,x19 -- slots hold CALLER
+           * regs). Live x20 at 19bb78c = sp+8 (temp slot). */
           if (fp2 && pageMapped((void *)(fp2 - 0x10)) &&
               hStrip(*(const uint64_t *)(fp1 + 8)) == slrE) {
-            uint64_t c19E = *(const uint64_t *)(fp2 - 8);
+            uint64_t c19E = *(const uint64_t *)(fp2 - 0x10);
             const struct imgRange *rcE = c19E ? imgLookup(c19E) : NULL;
             if (c19E && pageMapped((const void *)c19E) &&
                 (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) &&
@@ -1173,8 +1176,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               walkOk = 1;
           }
           if (walkOk) {
-            xrE[19] = *(const uint64_t *)(fp2 - 8);
-            xrE[20] = *(const uint64_t *)(fp2 - 0x10);
+            xrE[19] = *(const uint64_t *)(fp2 - 0x10);
+            xrE[20] = fp2 - 0x48; /* insert sp+8 */
             uc->uc_mcontext->__ss.__sp = fp2 - 0x50;
             uc->uc_mcontext->__ss.__fp = fp2;
             static volatile sig_atomic_t insLeft = 8;
