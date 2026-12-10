@@ -5604,32 +5604,6 @@ __attribute__((constructor)) static void init_decGuard(void) {
   imgRangesInit();               /* signal-safe image lookup table */
   (void)decLogFd();              /* pre-open log fd outside signal context */
   imgMapDump();
-  /* touchlog547: MC VMa GOT binding verification */
-  {
-    uintptr_t hdr547 = 0;
-    for (uint32_t ii547 = 0; ii547 < _dyld_image_count() && !hdr547; ii547++) {
-      const char *nm547 = _dyld_get_image_name(ii547);
-      if (nm547 && strstr(nm547, "OpenCode.app/OpenCode") && !strstr(nm547, ".dylib"))
-        hdr547 = (uintptr_t)_dyld_get_image_header(ii547);
-    }
-    int _fd547 = decLogFd();
-    if (_fd547 >= 0) {
-      char _b547[384];
-      int _n547 = 0;
-      if (hdr547) {
-        const void *slot547 = (const void *)(hdr547 + 0x1fc47d8ULL);
-        uint64_t tgt547 = pageMapped(slot547) ? (uint64_t)(uintptr_t)strip_pac(*(void *const *)slot547) : 0;
-        Dl_info di547; const char *mod547 = "?";
-        if (tgt547 && dladdr((const void *)(uintptr_t)tgt547, &di547) && di547.dli_fname) mod547 = di547.dli_fname;
-        Dl_info di547b; uintptr_t compatBase547 = 0;
-        if (dladdr((const void *)(uintptr_t)init_decGuard, &di547b)) compatBase547 = (uintptr_t)di547b.dli_fbase;
-        _n547 = snprintf(_b547, sizeof(_b547), "GOT547 hdr=%llx slot=%p tgt=%llx mod=%s compatBase=%llx inCompat=%d\n", (unsigned long long)hdr547, slot547, (unsigned long long)tgt547, mod547, (unsigned long long)compatBase547, (tgt547 >= compatBase547 && tgt547 < compatBase547 + 0x400000ULL) ? 1 : 0);
-      } else {
-        _n547 = snprintf(_b547, sizeof(_b547), "GOT547 hdr=0 count=%u\n", _dyld_image_count());
-      }
-      if (_n547 > 0) (void)write(_fd547, _b547, (size_t)_n547);
-    }
-  }
   { pthread_t th446; if (pthread_create(&th446, NULL, fp1ProbeMain446, NULL) == 0) pthread_detach(th446); } /* touchlog446 */                  /* touchlog159: IMGMAP lines for offline
                                     address resolution */
 }
