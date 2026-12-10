@@ -11446,7 +11446,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     }
   }
   /* touchlog539: MC return-size probe (which site returns size-0/Any) */
-  if (desc && r.meta) {
+  if (0 && desc && r.meta) { /* touchlog543: probe OFF (unguarded gmDescName suspect) */
     char nm539[64];
     nm539[0] = 0;
     gmDescName(desc, nm539, sizeof(nm539));
