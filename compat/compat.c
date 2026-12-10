@@ -3877,6 +3877,7 @@ __attribute__((constructor)) static void init_taskCreate(void) {
         (asyncLetBeginFn)dlsym(RTLD_NEXT, "_swift_asyncLet_begin");
 }
 extern void *compat_retainGuarded(void *);
+extern void compat_releaseGuarded(void *); /* touchlog268 fwd */
 static volatile sig_atomic_t tcLogLeft = 100;
 static void tcMaybeRetain(size_t flags, void *closureContext,
                           const char *what) {
