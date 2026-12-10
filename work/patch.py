@@ -123,7 +123,7 @@ SHIM_SYMBOLS = {
     "_swift_initEnumMetadataSinglePayload",
     "_swift_initEnumMetadataMultiPayload",
     "_swift_initEnumMetadataSingleCase",
-    "_$s7SwiftUI15ModifiedContentVMa",  # touchlog540: MC VMa wrapper rebind
+    # touchlog542: MC VMa rebind REMOVED (early-init hang suspect)
     "_$s7SwiftUI4TextV15foregroundStyleyACxAA05ShapeE0RzlF",
     "_$s7SwiftUI13AnyTransitionVyACxcAA0D0RzlufC",
     "_$s7SwiftUI20GlassEffectContainerV7spacing7contentACyxG12CoreGraphics7CGFloatVSg_xyXEtcfC",
