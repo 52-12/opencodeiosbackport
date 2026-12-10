@@ -2698,6 +2698,16 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fd466, _b466, (size_t)_n466);
                 }
               }
+              /* touchlog483: restore x19=node* from pf saved slot
+               * ([fp_pf-8]; abort-time x19=attrID garbage seg482) +
+               * pre-set has-value bit4 on node. */
+              if (fA && pageMapped((const void *)(fA - 8))) {
+                uint64_t node483 = *(const uint64_t *)(fA - 8);
+                if (node483 && pageMapped((const void *)(node483 + 8))) {
+                  uc->uc_mcontext->__ss.__x[19] = node483;
+                  *(uint32_t *)node483 |= 0x10u;
+                }
+              }
               uc->uc_mcontext->__ss.__pc = riA->base + 0x513CULL;
               uc->uc_mcontext->__ss.__sp = ufp466 - 0x90;
               uc->uc_mcontext->__ss.__fp = ufp466;
