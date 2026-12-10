@@ -8141,6 +8141,16 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
   }
   stashManLay(canon, size, stride, outFlags, extra, 0); /* touchlog394 */
   {
+    int _fdSS = decLogFd();
+    if (_fdSS >= 0) {
+      char _bSS[192];
+      int _nSS = snprintf(_bSS, sizeof(_bSS), "MANLAYSTASH canon=%p size=%llu nf=%lu\n",
+          canon, (unsigned long long)size, (unsigned long)numFields);
+      if (_nSS > 0)
+        (void)write(_fdSS, _bSS, (size_t)_nSS);
+    }
+  }
+  {
     int _fd = decLogFd();
     if (_fd >= 0) {
       char _b[256];
