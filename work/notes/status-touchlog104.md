@@ -1175,6 +1175,20 @@ Device currently: touchlog104 installed.
   ph=0 with sp decreasing (retry recursion) then silent end.
   Tail subagent running.
 
+## touchlog242 (pad validation; seg206/208 dangling pads)
+- platform+0x1930 identified (spawn-gate dump): _longjmp+0x48
+  `ldr xzr,[x12]` — x12 = decoded sp from sigjmp_buf; fault =
+  decJmpPtr dangling at dead stack pad (guard site exited
+  without restore / nested abandon skipped outer restores).
+  x1=sig (6/11), x4=snprintf residue. Not a lock function.
+- 242: pre-longjmp validation (decode buf sp/lr/fp via tpidrro
+  key, require mapped sp/fp + compat-image lr + savemask<=1;
+  else BADPAD + fall through to tiers). seg208: BADPAD x7
+  (pads detected dangling), process wedged early (killed).
+- Dangling-pad audit subagent running (~25 guard sites).
+- Maps persisted: library-map.md (939 missing symbols, 545
+  weak-null), subsystem-map.md, env-map.md.
+
 ## touchlog241 (GUARDLJ cap + pop validation)
 - seg206 tail root: DEALLOCLEAK pop lands mid-destroy (x20
   restored garbage) -> State/_SharedKeyDefault completer
