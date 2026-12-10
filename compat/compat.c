@@ -241,12 +241,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       (sig == SIGTRAP || sig == SIGSEGV)) {
     ucontext_t *_ucT = (ucontext_t *)uctx;
     uint64_t pcT = hStrip(_ucT->uc_mcontext->__ss.__pc);
-    /* touchlog220: pc=0 destroy call (lr=core+0x3da134) exempt. */
+    /* touchlog220: pc=0 destroy call (lr=core+0x3da134) exempt.
+     * touchlog224: generalize to any mapped lr (app-side null fn
+     * ptr calls during init: lr in OpenCode image). */
     if (pcT == 0) {
       uint64_t lrT = hStrip(_ucT->uc_mcontext->__ss.__lr);
-      const struct imgRange *imgL = imgLookup(lrT);
-      if (imgL && strstr(imgL->name, "libswiftCore") &&
-          (lrT - imgL->base) == 0x3da134ULL)
+      const struct imgRange *imgL = lrT ? imgLookup(lrT) : NULL;
+      if (imgL)
         guardExact = 1;
     }
     const struct imgRange *imgT = imgLookup(pcT);
@@ -711,10 +712,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * clones the hybridize stamps miss (heap HYB metas). */
     if (sig == SIGSEGV && uctx && pc == 0) {
       uint64_t slr = hStrip(lr);
-      const struct imgRange *coreZ = imgLookup(slr);
-      if (coreZ && strstr(coreZ->name, "libswiftCore") &&
-          (slr - coreZ->base) == 0x3da134ULL) {
-        static volatile sig_atomic_t pc0Left = 24;
+      const struct imgRange *coreZ = slr ? imgLookup(slr) : NULL;
+      if (coreZ) {
+        static volatile sig_atomic_t pc0Left = 48;
         if (pc0Left > 0) {
           pc0Left--;
           int _fdZ = decLogFd();
