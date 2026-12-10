@@ -921,16 +921,17 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 }
               }
               xrBr[0] = xrBr[19];
-              /* touchlog202/203: caller loop at core+0x3caa08 iterates
-               * a garbage count (~6000, x20 decrementing) copying
-               * from garbage src base. Zeroing xr[20] alone is
-               * undone by this fn's epilogue (ldp x20 from saved
-               * slot at [sp]) -- zero the saved slot too. */
+              /* touchlog202-204: caller loop at core+0x3caa08 is
+               * do-while (subs x20,#1; b.ne) over a garbage count
+               * (~6000) copying from garbage src base. Epilogue
+               * restores x20 from saved slot at [sp]: set it (and
+               * xr[20]) to 1 so the post-return decrement hits 0
+               * and exits (0 would wrap to -1 and loop forever). */
               if (hStrip(lr) - (uint64_t)dpc.dli_fbase == 0x3caa08ULL) {
-                xrBr[20] = 0;
+                xrBr[20] = 1;
                 uint64_t spBr = uc->uc_mcontext->__ss.__sp;
                 if (spBr && pageMapped((void *)spBr))
-                  *(volatile uint64_t *)spBr = 0;
+                  *(volatile uint64_t *)spBr = 1;
               }
               uc->uc_mcontext->__ss.__pc =
                   (uint64_t)dpc.dli_fbase + epiBr;
