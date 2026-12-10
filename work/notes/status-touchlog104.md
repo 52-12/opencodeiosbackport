@@ -1609,3 +1609,24 @@ Device currently: touchlog104 installed.
   Remaining: substituted-object layout mismatches in
   Observation registrar contexts (lock/kp fields),
   FP-1 window, LazyState. winctx still 0.
+
+## touchlog341-354 (layout + fabrication)
+- 341: tlSanity+arg reverse-match. 342: field-record
+  resolution (desc+16 Fields, recSize=12 bound fix 347).
+  343: complete resolved meta. 344: FIELDRESOLVE-S.
+  345: src0 image restriction. 348: C-first ordering.
+  RESULT: MANUALINIT-S sizes sane (src=2), big gone.
+- 349: LOCKBOGUS FP-pop (works). 350: SCANBAIL pop
+  past Dictionary-scan inline copy (works, seg377
+  3210 lines longest). 351/352: SELFLOOPPOP for
+  pc==lr DSC garbage (fires, death moved to pc=0
+  wild downstream of template-clone kp).
+- 353: pattern candidate onceOff validation (rejects
+  string literals). 354: direct-meta VWT validation.
+- Fabrication still 0 successes: KPABANDON-branch
+  pats are METAS (w0=0x200) or code, bogus-branch
+  rec candidates often wrong globals. Root/leaf
+  resolve from genuine static patterns unproven.
+- Dominant deaths: KPWALK-2 -> wrapper release silent;
+  DSC samepc sled; pc=0 wild after SELFLOOPPOP.
+  winctx probes still 0. Syslog once showed scene+key.
