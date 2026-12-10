@@ -689,11 +689,34 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     lastPc = pc;
     lastLr = lr;
+    /* touchlog220: pc=0 destroy call from dealloc epilogue
+     * (lr=libswiftCore+0x3da134): null destroy/ivarDestroyer slot
+     * on hybrid clones. Skip the null call (pc:=lr); destroyValue-
+     * Witness callers ignore return value. Belt-and-suspenders for
+     * clones the hybridize stamps miss (heap HYB metas). */
+    if (sig == SIGSEGV && uctx && pc == 0) {
+      uint64_t slr = hStrip(lr);
+      const struct imgRange *coreZ = slr ? imgLookup(slr) : NULL;
+      if (coreZ) {
+        static volatile sig_atomic_t pc0Left = 48;
+        if (pc0Left > 0) {
+          pc0Left--;
+          int _fdZ = decLogFd();
+          if (_fdZ >= 0) {
+            const char *_mZ = "PC0RESCUE\n";
+            (void)write(_fdZ, _mZ, strlen(_mZ));
+          }
+        }
+        uc->uc_mcontext->__ss.__pc = slr;
+        decInHandler = 0;
+        return;
+      }
+    }
     /* touchlog218: StringObject.getSharedUTF8Start (core+0x2236fc
      * ldr [x0,#0x18]) / sharedUTF8 getter entry (+0x223714) on NULL
      * self (incompletely-initialized singleton String fields after
      * guard-abandoned init). Return empty-string start pointer. */
-    if (sig == SIGSEGV && uctx) {
+    if (sig == SIGSEGV && uctx && pc != 0) {
       uint64_t spcS = hStrip(pc);
       const struct imgRange *coreS = imgLookup(spcS);
       if (coreS && strstr(coreS->name, "libswiftCore")) {
@@ -721,12 +744,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * ldrb [x8] with x8=0x52): sibling of ANYINIT initializeWithCopy.
      * Entry overwrote src reg (meta loaded into x1), so memcpy
      * rescue impossible; skip the assign (pc:=lr, dest untouched). */
-    if (sig == SIGSEGV && uctx) {
+    if (sig == SIGSEGV && uctx && pc != 0) {
       uint64_t spcT = hStrip(pc);
       const struct imgRange *coreT = imgLookup(spcT);
       if (coreT && strstr(coreT->name, "libswiftCore") &&
-          (spcT - coreT->base) == 0x3f2274ULL ||
-          (spcT - coreT->base) == 0x3f2258ULL) {
+          ((spcT - coreT->base) == 0x3f2274ULL ||
+           (spcT - coreT->base) == 0x3f2258ULL)) {
         static volatile sig_atomic_t asgLeft = 24;
         if (asgLeft > 0) {
           asgLeft--;
@@ -737,29 +760,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
         uc->uc_mcontext->__ss.__pc = hStrip(lr);
-        decInHandler = 0;
-        return;
-      }
-    }
-    /* touchlog220: pc=0 destroy call from dealloc epilogue
-     * (lr=libswiftCore+0x3da134): null destroy/ivarDestroyer slot
-     * on hybrid clones. Skip the null call (pc:=lr); destroyValue-
-     * Witness callers ignore return value. Belt-and-suspenders for
-     * clones the hybridize stamps miss (heap HYB metas). */
-    if (sig == SIGSEGV && uctx && pc == 0) {
-      uint64_t slr = hStrip(lr);
-      const struct imgRange *coreZ = slr ? imgLookup(slr) : NULL;
-      if (coreZ) {
-        static volatile sig_atomic_t pc0Left = 48;
-        if (pc0Left > 0) {
-          pc0Left--;
-          int _fdZ = decLogFd();
-          if (_fdZ >= 0) {
-            const char *_mZ = "PC0RESCUE\n";
-            (void)write(_fdZ, _mZ, strlen(_mZ));
-          }
-        }
-        uc->uc_mcontext->__ss.__pc = slr;
         decInHandler = 0;
         return;
       }
