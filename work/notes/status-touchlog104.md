@@ -2250,3 +2250,12 @@ Device currently: touchlog104 installed.
   DSC dispatch samepc loop. winctx still 0.
 - Next: LazyState tick-box overlay; keep grinding
   Combine/dispatch garbage-fault rescues.
+
+## touchlog459-460 addendum
+- 459 LazyState R2-A tick-box in overlay: @State tick
+  subscribed on read, setter bumps synced box tick copy,
+  update() syncs handle only (no _tick.update()).
+  Device swiftc build needs -l swiftSymbolsCompat.
+- 460 seg: overlay loads fine, LazyState never reached
+  (0 logs), death sig6 ABSCAN as before. winctx 0.
+- Next: C2 when reached, Combine/dispatch garbage.
