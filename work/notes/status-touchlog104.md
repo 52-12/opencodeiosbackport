@@ -1013,6 +1013,25 @@ Device currently: touchlog104 installed.
   seg181 (228) died recorder-flavor early (race). GUARDLJ census
   + DependencyValues-pair-garbage subagents running.
 - Runner green every touchlog.
+
+## touchlog229 (census batch; seg182 spins alive)
+- GUARDLJ census (union touches228, 2345 records): top active =
+  BEDAC adac sig5 (INIT x58, CachedValue), core+0x3f2258 (x73
+  TAIL), core+0x3da11c (x75, tier existed unguarded), wild sig10.
+  Pair-garbage subagent: DependencyValues pair itself VALID
+  (empty-dict singleton -> miss path); garbage dynMeta from
+  abandoned sibling TaskLocal inits (UUID/FailureObserver) whose
+  clonepatch-Any copies poison defaultValue fields.
+- 229 batch: BEDAC guardExact pattern (sig5 pc&0xfff=0xdac x0=1
+  lr=pc-0x77c) + probe generalized to clone bases; +0x3f2258
+  skip-assign rescue (+guardExact); +0x3da11c guardExact (tier
+  exists); RETRY substitutes decStash real meta over Any;
+  G0 salvage extended to TaskLocal-init lrs 199da28/199dbb0 +
+  zero defaultValue field (obj+[meta+0x58], size=VWT clamp 64);
+  ANYINITRESCUE sanitises dest dynMeta -> Any when unusable.
+- seg182: BEDACENTRY fired, process ALIVE spinning (55 SAMP
+  stacks, bgbeat) until killed; spin analysis subagent running.
+  KP computed still not ok=1 in sampled launches.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
