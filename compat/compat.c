@@ -2609,27 +2609,40 @@ void *swift_task_alloc(size_t size) {
   allocLogLine("task_alloc", NULL, size, 0, r);
   return r;
 }
-/* touchlog215: static-template pattern hybridize for allocObject.
- * Static patterns embed their VWT template BEFORE the meta
- * (pvwt < pat), which hybridize() bails on (offset underflow).
- * Copy pattern words to heap, clone+patch template VWT (size from
- * szfield @pat+0x30), sign slot, kind from pattern flags. */
-static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0) {
+/* touchlog216: static-template pattern hybridize for allocObject.
+ * touchlog215 clone was garbage: pvwt=w0=pat-0x50 is NOT an embedded
+ * VWT (memcpy overlapped the pattern itself: flags word = pat word0
+ * pointer low bits; kind from pat+8 pointer bits = 0x7b4 NonHeap|
+ * NonType). Runtime pattern layout (spawn-gate dump): [pat-8] =
+ * shared placeholder VWT (size8), pat+8 = shared core ptr, per-type
+ * descriptor candidate at pat-0x30, InstanceSize stamped at
+ * pat+0x30 by earlier interposers. Build clonepatch-style meta:
+ * Any-template body memcpy, Class kind 0 (all static patterns are
+ * class singletons), size/stride-patched Any-VWT clone (proven
+ * template), descriptor candidate stamped at +0x40 (manual-canon
+ * precedent), superclass +8 = NULL. */
+static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0,
+                                        size_t allocSize) {
   const void *pvwt = strip_pac((void *)w0);
-  if (!pvwt || !pageMapped(pvwt) || !pageMapped((const char *)pvwt + 0x58))
-    return NULL;
-  if (pvwt >= pat)
+  if (!pvwt || pvwt >= pat)
     return NULL; /* heap case: hybridize() handles */
   if ((size_t)((const char *)pat - (const char *)pvwt) > 0x400)
     return NULL;
-  if (!pageMapped((const char *)pat + 0xB8))
+  if (!pageMapped(pat) || !pageMapped((const char *)pat + 0x38))
     return NULL;
-  uint32_t szfield = 0;
-  uint16_t alignfield = 0;
-  if (pageMapped((const char *)pat + 0x34)) {
-    szfield = *(const uint32_t *)((const char *)pat + 0x30);
-    alignfield = *(const uint16_t *)((const char *)pat + 0x34);
-  }
+  const void *anyM = anyMetadata();
+  if (!anyM || !pageMapped((const char *)anyM - 16) ||
+      !pageMapped((const char *)anyM + 0x100))
+    return NULL;
+  const void *anyVwt =
+      strip_pac(*(void *const *)((const char *)anyM - 8));
+  if (!anyVwt || !pageMapped(anyVwt) ||
+      !pageMapped((const char *)anyVwt + 0x58))
+    return NULL;
+  uint32_t szfield = *(const uint32_t *)((const char *)pat + 0x30);
+  uint64_t instSize = (szfield >= 16 && szfield <= 0x10000)
+                          ? szfield
+                          : (allocSize >= 16 ? (uint64_t)allocSize : 48);
   unsigned char *buf = (unsigned char *)malloc(0x120);
   unsigned char *vwt = (unsigned char *)malloc(0x60);
   if (!buf || !vwt) {
@@ -2639,25 +2652,28 @@ static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0) {
   }
   unsigned char *meta = buf + 16;
   memset(buf, 0, 0x120);
-  memcpy(meta, pat, 0xC0);
-  memcpy(vwt, pvwt, 0x60);
-  uint32_t *flags = (uint32_t *)(vwt + 0x50);
-  *flags &= ~0x400000u; /* clear Incomplete */
-  if (szfield > 0 && szfield < 0x10000) {
-    *(uint64_t *)(vwt + 0x40) = szfield;
-    if (alignfield <= 0x3F) {
-      *(uint64_t *)(vwt + 0x48) =
-          ((uint64_t)szfield + alignfield) & ~(uint64_t)alignfield;
-      *flags = (*flags & ~0xFFu) | alignfield;
-    }
-  }
-  uint64_t destroyFn = resolveCompactPtr((const unsigned char *)pat + 0x0C);
-  *(void **)(buf + 0) = (void *)(uintptr_t)destroyFn;
+  memcpy(buf + 8, (const char *)anyM - 8, 0x108); /* clonepatch recipe */
+  *(void **)(buf + 0) =
+      (void *)strip_pac(*(void *const *)((const char *)anyM - 16));
+  memcpy(vwt, anyVwt, 0x60);
+  uint64_t payload = instSize > 16 ? instSize - 16 : 8;
+  *(uint64_t *)(vwt + 0x40) = payload;
+  *(uint64_t *)(vwt + 0x48) = (payload + 7) & ~(uint64_t)7;
+  *(uint32_t *)(vwt + 0x50) &= 0x7B00FFu;     /* valid VWT flags mask */
+  *(uint32_t *)(vwt + 0x50) &= ~0x400000u;    /* clear Incomplete */
   *(void **)(buf + 8) = compat_signVW(vwt, buf + 8);
-  uint32_t pflags = pageMapped((const char *)pat + 0x10)
-                        ? *(const uint32_t *)((const char *)pat + 8)
-                        : 0;
-  *(uint64_t *)(meta + 0) = (uint64_t)((pflags >> 21) & 0x7FFu);
+  *(uint64_t *)(meta + 0) = 0; /* Class kind (5.7 enum) */
+  *(void **)(meta + 8) = NULL; /* superclass: manual-canon precedent */
+  *(uint64_t *)(meta + 0x30) = instSize;
+  /* descriptor candidate: word at pat-0x30 (image ptr, varies/type) */
+  if (pageMapped((const char *)pat - 0x30)) {
+    const void *dcand =
+        strip_pac(*(void *const *)((const char *)pat - 0x30));
+    if (dcand && pageMapped(dcand) &&
+        pageMapped((const char *)dcand + 12) && dcand != pat)
+      *(void **)(meta + 0x40) =
+          (void *)((uintptr_t)dcand & 0x0000ffffffffffffULL);
+  }
   return meta;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
@@ -2688,16 +2704,35 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
        * stride correction) instead of feeding RO pattern to
        * allocObject (heap-corruption cascade source). */
       {
+        /* touchlog216: validate kind extraction. pat+8 is a POINTER
+         * in static patterns (bits>>21 = 0x7b4 garbage); only accept
+         * enumerated kinds, else Struct default for heap patterns. */
         uint64_t kw = 0x200;
-        if (pageMapped((const char *)meta + 0x10))
-          kw = ((*(const uint32_t *)((const char *)meta + 8)) >> 21) & 0x7FFu;
+        if (pageMapped((const char *)meta + 0x10)) {
+          uint64_t k0 = ((*(const uint32_t *)((const char *)meta + 8)) >> 21) &
+                        0x7FFu;
+          if (k0 == 0 || k0 == 0x200 || k0 == 0x201 || k0 == 0x202 ||
+              k0 == 0x203 || k0 == 0x300 || k0 == 0x301 || k0 == 0x302 ||
+              k0 == 0x303)
+            kw = k0;
+        }
         hybridizeAllocEnabled = 1;
         const void *hm = hybridize(meta, kw);
         hybridizeAllocEnabled = 0;
         if (hm && hm != meta && metaUsable(hm)) {
+          /* sanitize cloned VWT flags in place (heap-owned) */
+          const void *hv =
+              strip_pac(*(void *const *)((const char *)hm - 8));
+          if (hv && pageMapped(hv) &&
+              pageMapped((const char *)hv + 0x58)) {
+            uint32_t *hfl = (uint32_t *)((char *)hv + 0x50);
+            if (*hfl & ~0x7B00FFu)
+              *hfl &= 0x7B00FFu;
+            *hfl &= ~0x400000u;
+          }
           meta = hm;
         } else {
-          const void *hm2 = hybridizeStaticAlloc(meta, w0);
+          const void *hm2 = hybridizeStaticAlloc(meta, w0, size);
           if (hm2 && metaUsable(hm2))
             meta = hm2;
         }
@@ -6198,7 +6233,7 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
                          "HYB pat=%p off=%zu usable=%zu kind=%llx szf=%u "
                          "am=%u heap=%d\n",
                          pat, off, usable,
-                         (unsigned long long)decKindWord, szfield,
+                         (unsigned long long)kindWord, szfield,
                          alignfield, isHeap);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
