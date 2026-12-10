@@ -8745,6 +8745,21 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           break;
         }
       }
+      if (!pat360 && real_genericMetaFn && gmGuardDepth == 0) {
+        /* touchlog361: pattern via non-blocking builder request */
+        gmGuardDepth++;
+        sigjmp_buf _jb101;
+        decPadPush(&_jb101);
+        if (sigsetjmp(_jb101, 1) == 0) {
+          struct MetaResp r101 = real_genericMetaFn(0x101, args, desc);
+          decPadPop();
+          if (r101.meta)
+            pat360 = r101.meta;
+        } else {
+          decPadPop();
+        }
+        gmGuardDepth--;
+      }
     }
     if (pat360) {
       sigjmp_buf _jb8;
