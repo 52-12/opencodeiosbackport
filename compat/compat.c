@@ -7051,6 +7051,27 @@ static int layoutFromFieldRecord341(void *self, int isClass, unsigned idx,
     }
     if (!m || !pageMapped(m) || !pageMapped((const char *)m - 8))
       return 0;
+    /* touchlog343: decoder may return another pattern copy --
+     * complete it to canonical before trusting VWT size. */
+    {
+      const void *descM =
+          (const void *)strip_pac(*(void *const *)((const char *)m + 8));
+      const void *canonM = NULL;
+      if (descM && pageMapped(descM) &&
+          pageMapped((const char *)m + 0x58)) {
+        sigjmp_buf _jbM2;
+        decPadPush(&_jbM2);
+        if (sigsetjmp(_jbM2, 1) == 0) {
+          canonM = compat_completeGeneric(
+              descM, (const void *const *)((const char *)m + 0x10), m);
+          decPadPop();
+        } else {
+          decPadPop();
+        }
+      }
+      if (canonM && metaUsable(canonM))
+        m = canonM;
+    }
     const void *tl2 = (const void *)((const char *)strip_pac(
                                          *(void *const *)((const char *)m - 8)) +
                                      0x40);
