@@ -1089,7 +1089,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 (unsigned long long)*(const uint32_t *)(xr9[0] + 0x24),
                 (void *)xr9[20],
                 (long long)(int32_t)*(const uint32_t *)(xr9[0] + 0x24)),
-                (void *)(xr9[20] + (int64_t)(int32_t)*(const uint32_t *)(xr9[0] + 0x24))));
+                (void *)(xr9[20] + (int64_t)(int32_t)*(const uint32_t *)(xr9[0] + 0x24)));
             if (n9b > 0)
               (void)write(fd9b, buf9b, (size_t)n9b);
           }
