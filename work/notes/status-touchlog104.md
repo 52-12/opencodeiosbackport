@@ -2555,3 +2555,19 @@ Device currently: touchlog104 installed.
 - Next: SharedKey cluster determinism (0x19bb700/
   0x22bb8/0x19a7274 chain), content via S layout
   runtime completion audit.
+
+## touchlog517-525 addendum
+- 517 SEPOST tier (sendEvent abort resume): gated
+  524 successor-frame, 525 UIKitCore-chain. Suspect
+  misfires on init B-frame aborts (517-524 deaths).
+- 518 R4 plain-box -> 521 tick-box restored (e22832d).
+- 519 fallback keeps plausible tl size (dead-ish).
+- 520 P1-P3 patch -> 522 reverted (neutral).
+- 523 SEPOST-off: WINDOWED (winctx+hitTest, death
+  post-window abort generic pop x25 sane).
+- 525 sample 3 launches: 1 alive-at-3s, 2 dead
+  (SharedKey SELFLOOPDIE race ~66% pre-window).
+- Frida: window nwin=1 reliable when alive; hosting
+  subs=0; main thread stalls (watchdog ~20s).
+- Next: SharedKey chain head 0x19a7274 tier,
+  S runtime completion audit, SEPOST keep gated.
