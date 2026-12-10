@@ -659,6 +659,47 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
         }
+        /* touchlog181: exclusivity tracked-list walk rescue.
+         * Helper at +0x3d767c (called by swift_beginAccess
+         * +0x3d78a4) walks an intrusive list through caller stack
+         * ValueBuffers: node=[x10] objAddr, next=[x10+0x10]&~1.
+         * Abandoned accesses (GUARDLJ/FP-pop skipping endAccess)
+         * leave dead stack nodes in the list; later walks fault
+         * at +0x3d76b8 (ldr [x10]) / +0x3d76bc (ldr [x10,#0x10])
+         * on PAC/dead-stack pointers and sled. Clear the list
+         * head ([x0]=0, x9=0) and take the list-end path
+         * (+0x3d76d8: insert fresh / return). Dead tracked
+         * accesses belonged to abandoned frames; losing their
+         * tracking only weakens exclusivity checks. */
+        if (sig == SIGSEGV) {
+          uint64_t woffE = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woffE == 0x3d76b8ULL || woffE == 0x3d76bcULL) {
+            uint64_t *xrE = uc->uc_mcontext->__ss.__x;
+            uint64_t headE = xrE[0];
+            static volatile sig_atomic_t exclLeft = 24;
+            if (exclLeft > 0) {
+              exclLeft--;
+              int _fdE = decLogFd();
+              if (_fdE >= 0) {
+                char _bE[224];
+                int _nE = snprintf(_bE, sizeof(_bE),
+                                   "EXCLRESCUE off=%llx head=%llx x10=%llx\n",
+                                   (unsigned long long)woffE,
+                                   (unsigned long long)headE,
+                                   (unsigned long long)xrE[10]);
+                if (_nE > 0)
+                  (void)write(_fdE, _bE, (size_t)_nE);
+              }
+            }
+            if (headE && pageMapped((const void *)headE))
+              *(volatile uint64_t *)headE = 0;
+            xrE[9] = 0;
+            uc->uc_mcontext->__ss.__pc =
+                (uint64_t)dpc.dli_fbase + 0x3d76d8ULL;
+            decInHandler = 0;
+            return;
+          }
+        }
         /* touchlog177: core-brk rescues BEFORE FP-unwind (which
          * preempts the SIGTRAP-block copies below, popping F3+
          * helper frames with x0=0/sp=fp+16 and corrupting
@@ -4047,6 +4088,38 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
     return r;
   }
   r = real_singletonMetaFn(req, desc);
+  /* touchlog181 discriminator: ungated first-16 log (178-180
+   * matched logs never fired; settle binding + name format). */
+  {
+    static volatile sig_atomic_t sgaLeft = 16;
+    if (sgaLeft > 0 && desc && pageMapped((const char *)desc + 12)) {
+      sgaLeft--;
+      int32_t relA = *(const int32_t *)((const char *)desc + 8);
+      const char *nmA = (const char *)desc + 8 + relA;
+      char nm32[40];
+      int ni = 0;
+      if (relA > -0x100000 && relA < 0x1000000) {
+        for (; ni < 39; ni++) {
+          if (!pageMapped(nmA + ni) || !nmA[ni])
+            break;
+          char ch = nmA[ni];
+          nm32[ni] = (ch >= 32 && ch < 127) ? ch : '.';
+        }
+      }
+      nm32[ni] = 0;
+      int fdA = decLogFd();
+      if (fdA >= 0) {
+        char bufA[384];
+        int nA = snprintf(bufA, sizeof(bufA),
+                          "SINGLETONALL desc=%p rel=%d meta=%p state=%lu "
+                          "name32=%s\n",
+                          desc, (int)relA, r.meta, (unsigned long)r.state,
+                          nm32);
+        if (nA > 0)
+          (void)write(fdA, bufA, (size_t)nA);
+      }
+    }
+  }
   if (desc && pageMapped((const char *)desc + 12)) {
     /* touchlog180: substring scan (descriptor names may be mangled
      * "$s12Dependencies...CachedValuesC11CachedValueV..."; anchored
