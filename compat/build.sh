@@ -4,6 +4,23 @@ cd "$(dirname "$0")"
 
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 CC="$(xcrun --sdk iphoneos --find clang)"
+CXX="$(xcrun --sdk iphoneos --find clang++)"
+
+# __swift57_hooks table (device build links hooks.o; missing here made
+# runner-built dylibs silently lack the getTypeByMangledName hook).
+"$CXX" \
+  -target arm64-apple-ios16.0 \
+  -isysroot "$SDK" \
+  -O2 -c hooks.cpp -o hooks.o
+
+# Device build links -lswiftCore -lswift_Concurrency -lc++ from the
+# 16.1 SDK's usr/lib/swift; runner SDKs may not ship that dir (dyld
+# cache only), so only add when present (undefined,dynamic_lookup
+# resolves them at load either way).
+EXTRA_LIBS=""
+if [ -d "$SDK/usr/lib/swift" ]; then
+  EXTRA_LIBS="-L$SDK/usr/lib/swift -lswiftCore -lswift_Concurrency -lc++"
+fi
 
 "$CC" \
   -target arm64-apple-ios16.0 \
@@ -14,8 +31,9 @@ CC="$(xcrun --sdk iphoneos --find clang)"
   -Wl,-undefined,dynamic_lookup \
   -framework UIKit \
   -framework Foundation \
+  $EXTRA_LIBS \
   -o libiOS16Compat.dylib \
-  compat.c compat.m chkstk.S rr.S thunks.S ts5_newbuffer.c typeref_table.c
+  compat.c compat.m chkstk.S rr.S thunks.S ts5_newbuffer.c typeref_table.c hooks.o
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libiOS16Compat.dylib
@@ -72,6 +90,52 @@ if [ -n "$SWIFTC" ]; then
   else
     echo "note: SwiftUI overlay build failed against this SDK; skipping (build on device with 16.1 SDK)"
     rm -f libswiftSwiftUI.dylib
+  fi
+fi
+
+# Symbols/UIKitTraits overlays: same module-abi-name trick as the
+# SwiftUI overlay. On runners with iOS >=17 SDKs the real frameworks
+# already declare these types -> duplicate-definition failure is
+# expected and non-fatal (build on device with the 16.1 SDK instead).
+if [ -n "$SWIFTC" ]; then
+  if "$SWIFTC" \
+      -target arm64-apple-ios16.0 \
+      -sdk "$SDK" \
+      -emit-library \
+      -swift-version 5 \
+      -enable-library-evolution \
+      -module-name SymbolsCompat \
+      -module-abi-name Symbols \
+      -Xlinker -install_name \
+      -Xlinker @executable_path/Frameworks/libswiftSymbolsCompat.dylib \
+      -o libswiftSymbolsCompat.dylib \
+      Symbols.swift 2>/dev/null; then
+    if command -v ldid >/dev/null 2>&1; then
+      ldid -S libswiftSymbolsCompat.dylib
+    fi
+  else
+    echo "note: SymbolsCompat overlay build failed against this SDK; skipping (build on device with 16.1 SDK)"
+    rm -f libswiftSymbolsCompat.dylib
+  fi
+
+  if "$SWIFTC" \
+      -target arm64-apple-ios16.0 \
+      -sdk "$SDK" \
+      -emit-library \
+      -swift-version 5 \
+      -enable-library-evolution \
+      -module-name UIKitCompat \
+      -module-abi-name UIKit \
+      -Xlinker -install_name \
+      -Xlinker @executable_path/Frameworks/libswiftUIKitCompat.dylib \
+      -o libswiftUIKitCompat.dylib \
+      UIKitTraits.swift 2>/dev/null; then
+    if command -v ldid >/dev/null 2>&1; then
+      ldid -S libswiftUIKitCompat.dylib
+    fi
+  else
+    echo "note: UIKitCompat overlay build failed against this SDK; skipping (build on device with 16.1 SDK)"
+    rm -f libswiftUIKitCompat.dylib
   fi
 fi
 

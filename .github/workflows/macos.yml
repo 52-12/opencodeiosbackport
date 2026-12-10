@@ -1,8 +1,8 @@
 name: macOS compat
 
+# Manual-only: no push trigger (touchlog workflow pushes every
+# build; push-triggered runs burned Actions minutes as spam).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       run_swiftdump:
@@ -13,6 +13,10 @@ on:
         description: "Direct URL to the IPA (used when run_swiftdump is true)"
         required: false
         default: ""
+      probe_source:
+        description: "Probe official-source buildability on this runner (Xcode/SDK versions, Project.swift platform)"
+        type: boolean
+        default: false
 
 jobs:
   compat:
@@ -40,7 +44,42 @@ jobs:
           path: |
             compat/libiOS16Compat.dylib
             compat/libswiftObservation.dylib
-          if-no-files-found: error
+            compat/libswiftSwiftUI.dylib
+            compat/libswiftSymbolsCompat.dylib
+            compat/libswiftUIKitCompat.dylib
+          if-no-files-found: warn
+
+  source-probe:
+    name: Official source probe
+    if: ${{ inputs.probe_source }}
+    runs-on: macos-15
+    steps:
+      - name: Probe toolchain + official source
+        run: |
+          {
+            echo "== toolchain =="
+            sw_vers
+            xcodebuild -version || true
+            swift --version || true
+            xcodebuild -showsdks || true
+            xcrun --sdk iphoneos --show-sdk-path || true
+            tuist version || echo "no tuist"
+            echo "== clone official source (sparse ios/) =="
+            git clone --depth 1 --filter=blob:none --sparse https://github.com/anomalyco/opencode-mobile.git upstream
+            cd upstream
+            git sparse-checkout set ios packages
+            git log -1 --oneline
+            grep -n "Platform.iOS" ios/Project.swift || true
+            ls ios | head -20
+          } 2>&1 | tee probe.log
+
+      - name: Upload probe log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-probe
+          path: "probe.log"
+          if-no-files-found: ignore
 
   swiftdump:
     name: SwiftDump
