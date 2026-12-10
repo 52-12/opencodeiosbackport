@@ -3107,8 +3107,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * prologue, x21/x26-x28 untouched by B). */
           if (riA && strstr(riA->name, "UIKitCore"))
             seenUIKit525 = 1;
-          if (seenUIKit525 && riA && strstr(riA->name, "SwiftUI") &&
-              (rA - riA->base) == 0x1d1014ULL) {
+          if (0 && seenUIKit525 && riA && strstr(riA->name, "SwiftUI") &&
+              (rA - riA->base) == 0x1d1014ULL) { /* touchlog528: SEPOST fully off (523 windowed config) */
             /* touchlog524: require sendEvent-chain successor frame
              * (SwiftUI+0x13216c at [nextA+8]) -- init-time B-frame
              * aborts must not misfire (seg517-523 regression suspect). */
