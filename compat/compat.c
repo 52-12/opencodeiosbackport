@@ -5810,13 +5810,19 @@ static const void *compat_getKeyPathCommon(const void *pattern,
    * from caller adrp, fabricate from it, never call impl. */
   {
     int bogus325 = 0;
-    if (onceOff != 0 && !pageMapped((const char *)pattern + onceOff))
-      bogus325 = 1;
-    if (!bogus325 && pageMapped((const char *)pattern + 24)) {
-      uint32_t bh325 = *(const uint32_t *)((const char *)pattern + 20);
-      if ((bh325 & 0x3F000000u) != 0 || (bh325 & 0xFFFFFFu) < 8 ||
-          (bh325 & 0xFFFFFFu) > 0x10000u)
-        bogus325 = 1;
+    /* touchlog366: require BOTH signals (genuine DSC patterns can
+     * have unmapped onceOff cache vars; heap boxes fail both). */
+    {
+      int onceBad366 =
+          (onceOff != 0 && !pageMapped((const char *)pattern + onceOff));
+      int hdrBad366 = 0;
+      if (pageMapped((const char *)pattern + 24)) {
+        uint32_t bh325 = *(const uint32_t *)((const char *)pattern + 20);
+        if ((bh325 & 0x3F000000u) != 0 || (bh325 & 0xFFFFFFu) < 8 ||
+            (bh325 & 0xFFFFFFu) > 0x10000u)
+          hdrBad366 = 1;
+      }
+      bogus325 = onceBad366 && hdrBad366;
     }
     if (bogus325) {
       const void *rec =
