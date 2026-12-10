@@ -7029,6 +7029,24 @@ void swift_endAccess(void *buffer) {
   (void)buffer;
   (void)real_endAccessFn;
 }
+/* touchlog293: GM in-flight re-entry guard. Re-entrant same-key
+ * GKP from inside a completer self-awaits forever in core
+ * (seg296/299 spin core+0x3e7644). Return Any+Incomplete instead. */
+static __thread struct { const void *desc, *a0, *a1; } gmFly[16];
+static __thread int gmFlyN;
+static int gmFlyPush(const void *desc, const void *const *args) {
+  const void *a0 = (args && pageMapped(args)) ? args[0] : NULL;
+  const void *a1 =
+      (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
+  for (int i = 0; i < gmFlyN; i++)
+    if (gmFly[i].desc == desc && gmFly[i].a0 == a0 && gmFly[i].a1 == a1)
+      return -2; /* re-entry */
+  if (gmFlyN >= 16)
+    return -1;
+  int idx = gmFlyN++;
+  gmFly[idx].desc = desc; gmFly[idx].a0 = a0; gmFly[idx].a1 = a1;
+  return idx;
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
@@ -7153,6 +7171,20 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
    * patterns/args; catch and fall through to the table fallback below
    * instead of dying (or wedging in the fatal handler). */
   int savedOGDgm = onceGuardDepth;
+  int gmIdx0 = gmFlyPush(desc, args); /* touchlog293 */
+  if (gmIdx0 == -2) {
+    static volatile sig_atomic_t gmReLeft = 16;
+    if (gmReLeft > 0) {
+      gmReLeft--;
+      int _fdR = decLogFd();
+      if (_fdR >= 0) {
+        const char *_mR = "GMREENTER\n";
+        (void)write(_fdR, _mR, strlen(_mR));
+      }
+    }
+    struct MetaResp rre = {anyMetadata(), 1};
+    return rre;
+  }
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decPadPush(&_jb);
@@ -7164,11 +7196,13 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     decGuardDepth++;
     r = real_genericMetaFn(req, args, desc);
     decPadPop(); /* touchlog244 */
+    if (gmIdx0 >= 0) gmFlyN = gmIdx0; /* touchlog293 */
     onceGuardDepth = savedOGDgm;
   } else {
     gmFaultSig = sjvGm;
     gmFaulted = 1;
     decPadPop(); /* touchlog244 */
+    if (gmIdx0 >= 0) gmFlyN = gmIdx0; /* touchlog293 */
     onceGuardDepth = savedOGDgm;
     static volatile sig_atomic_t gmFaultLeft = 40;
     if (gmFaultLeft > 0) {
@@ -7221,6 +7255,11 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * substitution). Retry with Initializer request: the correct
      * protocol answer is the real incomplete instantiation with
      * state=Incomplete so accessors defer, not Any+Complete. */
+    int gmIdx1 = gmFlyPush(desc, args); /* touchlog293 */
+    if (gmIdx1 == -2) {
+      struct MetaResp rre1 = {anyMetadata(), 1};
+      return rre1;
+    }
     sigjmp_buf _jb4;
     sigjmp_buf *_prev4 = decJmpPtr;
     decPadPush(&_jb4);
@@ -7229,12 +7268,14 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decGuardDepth++;
       r = real_genericMetaFn(1, args, desc);
       decPadPop(); /* touchlog244 */
+      if (gmIdx1 >= 0) gmFlyN = gmIdx1; /* touchlog293 */
       if (r.meta) {
         r.state = 1; /* Incomplete */
         return r;
       }
     } else {
       decPadPop(); /* touchlog244 */
+      if (gmIdx1 >= 0) gmFlyN = gmIdx1; /* touchlog293 */
     }
   }
   if (r.meta && !metaUsable(r.meta) && !gmBadHit) { /* touchlog291 */
@@ -7242,6 +7283,11 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * resolved, e.g. PersistentReference<M> with valid M). Retry the
      * real builder â completion may succeed on a later pass once the
      * dependency graph settles. */
+    int gmIdx2 = gmFlyPush(desc, args); /* touchlog293 */
+    if (gmIdx2 == -2) {
+      struct MetaResp rre2 = {anyMetadata(), 1};
+      return rre2;
+    }
     for (int attempt = 0; attempt < 2 && r.meta && !metaUsable(r.meta);
          attempt++) {
       sigjmp_buf _jb6;
@@ -7296,6 +7342,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         break;
       }
     }
+    if (gmIdx2 >= 0) gmFlyN = gmIdx2; /* touchlog293 */
   }
   if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
     /* CompletionFunction-based completion (ppc path): allocate canonical
