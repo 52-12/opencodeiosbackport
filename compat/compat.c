@@ -7950,13 +7950,9 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
     r.state = 0;
     return r;
   }
-  /* touchlog364: usable pattern copies are Complete for completer
-   * checks (real checkState aborts on 6.2 patterns, _DKWR RCA). */
-  if (meta && metaUsable(meta)) {
-    r.meta = (void *)meta;
-    r.state = 0;
-    return r;
-  }
+  /* touchlog364 REVERTED (365): usable-meta shortcut caused
+   * deterministic early DSC deaths (segs372-374) -- completers
+   * proceeded with pattern-layout metas. Real checkState stands. */
   int savedOGDcs = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
