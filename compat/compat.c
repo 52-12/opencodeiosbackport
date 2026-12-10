@@ -2503,6 +2503,45 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             fbFA = fA;
             fbPf431 = pfA431;
           }
+          /* touchlog464: AG fatal initial-value abort (agabort.md
+           * tier A): precondition_failure frame F has [F+8]==AG+0x4CCC
+           * (return into UpdateStack::update after fatal bl). Resume
+           * update at AG+0x4AD8 (SetOutputValue zero-init path) with
+           * its frame (fp=[F]), x19/x20 from F's saved slots. */
+          if (riA && strstr(riA->name, "AttributeGraph") &&
+              (rA - riA->base) == 0x4CCCULL) {
+            uint64_t ufp464 = nextA;
+            if (ufp464 && pageMapped((void *)ufp464) &&
+                pageMapped((void *)(ufp464 + 8)) &&
+                pageMapped((void *)(fA - 0x10))) {
+              static volatile sig_atomic_t ag464Left = 16;
+              if (ag464Left > 0) {
+                ag464Left--;
+                int _fd464 = decLogFd();
+                if (_fd464 >= 0) {
+                  char _b464[256];
+                  int _n464 = snprintf(_b464, sizeof(_b464),
+                      "AGFATAL464 F=%llx U=%llx x19=%llx x20=%llx\n",
+                      (unsigned long long)fA, (unsigned long long)ufp464,
+                      (unsigned long long)*(const uint64_t *)(fA - 8),
+                      (unsigned long long)*(const uint64_t *)(fA - 0x10));
+                  if (_n464 > 0)
+                    (void)write(_fd464, _b464, (size_t)_n464);
+                }
+              }
+              uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(fA - 8);
+              uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)(fA - 0x10);
+              uc->uc_mcontext->__ss.__pc = riA->base + 0x4AD8ULL;
+              uc->uc_mcontext->__ss.__sp = ufp464 - 0x70;
+              uc->uc_mcontext->__ss.__fp = ufp464;
+              uc->uc_mcontext->__ss.__lr =
+                  hStrip(*(const uint64_t *)(ufp464 + 8));
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              decInHandler = 0;
+              decNest = 0;
+              return;
+            }
+          }
           if (riA && strstr(riA->name, "libswiftCore") &&
               (rA - riA->base) == 0x3da134ULL) {
             static volatile sig_atomic_t abortLeft = 16;
