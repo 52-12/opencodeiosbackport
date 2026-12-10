@@ -245,7 +245,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x36fb3cULL || offT == 0x36fb8cULL ||
                     (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL) ||
                     offT == 0x3e0f1cULL || offT == 0x3eceacULL ||
-                    offT == 0x36fafcULL || offT == 0x36fb50ULL);
+                    offT == 0x36fafcULL || offT == 0x36fb50ULL ||
+                    offT == 0x39a958ULL || offT == 0x39a990ULL ||
+                    offT == 0x39a9c0ULL || offT == 0x39a9c8ULL ||
+                    offT == 0x39aa04ULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -880,6 +883,49 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               xrF[19] = (uint64_t)fakeF;
             decInHandler = 0;
             return; /* pc unchanged: retry load */
+          }
+        }
+        /* touchlog201: _BridgeStorage copy-witness rescues.
+         * Variants at +0x39a944/+0x39a97c/+0x39a9ac/+0x39a9f0 copy
+         * an (obj, bridge) pair from src [x1] to dest [x19]; src
+         * garbage (small int / unmapped) from undersized-alloc
+         * heap corruption faults the load and sleds (samepc).
+         * Return dest untouched via each variant's epilogue. */
+        if (sig == SIGSEGV) {
+          uint64_t woffBr = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t epiBr = 0;
+          if (woffBr == 0x39a958ULL)
+            epiBr = 0x39a964ULL;
+          else if (woffBr == 0x39a990ULL)
+            epiBr = 0x39a99cULL;
+          else if (woffBr == 0x39a9c0ULL || woffBr == 0x39a9c8ULL)
+            epiBr = 0x39a9e0ULL;
+          else if (woffBr == 0x39aa04ULL)
+            epiBr = 0x39aa14ULL;
+          if (epiBr) {
+            uint64_t *xrBr = uc->uc_mcontext->__ss.__x;
+            if (xrBr[1] && !pageMapped((void *)xrBr[1])) {
+              static volatile sig_atomic_t bridgeLeft = 24;
+              if (bridgeLeft > 0) {
+                bridgeLeft--;
+                int _fdBr = decLogFd();
+                if (_fdBr >= 0) {
+                  char _bBr[224];
+                  int _nBr = snprintf(_bBr, sizeof(_bBr),
+                                      "BRIDGERESCUE off=%llx x1=%llx x19=%llx\n",
+                                      (unsigned long long)woffBr,
+                                      (unsigned long long)xrBr[1],
+                                      (unsigned long long)xrBr[19]);
+                  if (_nBr > 0)
+                    (void)write(_fdBr, _bBr, (size_t)_nBr);
+                }
+              }
+              xrBr[0] = xrBr[19];
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase + epiBr;
+              decInHandler = 0;
+              return;
+            }
           }
         }
         /* touchlog187: _DictionaryStorage.allocate auth rescues.

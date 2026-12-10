@@ -853,3 +853,32 @@ Device currently: touchlog104 installed.
   FP-pop x19/x20 pf-restore verified correct by local analysis
   (audit's f-frame claim wrong); GUARDLJ preempts exact rescues
   (fixed 179 exemption).
+
+## touchlog198-200 (manual DS meta works; death moves downstream)
+- 198: pacda signing verified (__inst 0xDAC10928 = pacda x8,x9,
+  ref-assembled arm64e). Signed cloned VWTs at all clone sites.
+  Manual _DictionaryStorage<CacheKey,CachedValue> meta built in
+  v1 interposer (kind=0, VWT clone stride/size 56 signed, Data =
+  DS desc signed disc ae86, flags region copied from core
+  archetype pattern, InstanceSize 56 @+0x30, args +0x50/+0x58/
+  +0x60): V1TRES src=dsinst, allocate() fb20 auth PASSES first
+  time (no brk). Builder/accessor instantiation abandoned
+  (dispatch_once recursion trap in dsGen/dsAcc even as first
+  touch; decoder/real attempts also trap/lock token).
+- 199: HELPERNULLRESCUE (checkState helper x0=0 -> w0=0 @3e1058)
+  + F3NULLRESCUE (x20=0 -> {NULL,Abstract} via epilogue 3ed214)
+  fire; fb3c/fb8c stride overrides 56/64. Progress to completer
+  null-arg allocate faults.
+- 200: ALLOCNULLRESCUE substitutes fabricated Key(56)/Value(64)
+  metas at allocate entry loads (fafc/fb50) when completer canon
+  args are NULL; retries in place. DS allocate fully working
+  (no fb20/fb74 brks, no ldr rescues in seg150). Death moved
+  downstream: BridgeStorage copy sled at core+0x39a990 family
+  (ldp [x1] with x1=small/garbage src from undersized allocations
+  of OTHER dictionary types via Any-fallback strides) ->
+  samepc DIELOG. Decoder accessors now mostly complete
+  (dec-accdone frequent; INSTRESCUE prologue skips helping).
+- Runner: manual-only, 16.5 SDK download works, every touchlog
+  green (~1 min); SwiftUI overlay still device-only.
+- 201: BridgeStorage variant epilogue rescues (39a944/97c/9ac/
+  9f0 families: x1 unmapped -> return dest untouched).
