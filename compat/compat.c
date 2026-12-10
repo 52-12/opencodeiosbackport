@@ -399,6 +399,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
       if (padOk && cntA <= 3)
         siglongjmp(*decJmpPtr, sig);
+      /* touchlog243: decline reset — stale pad/depth must not be
+       * re-entered by later faults (dangling-pad audit). */
+      decJmpPtr = NULL;
+      decGuardDepth = 0;
     }
   }
   /* touchlog237: nested fault while handling — minimal resume
@@ -6477,11 +6481,12 @@ static const void *call_accessor(const void *desc, const void *const *args,
     a[i] = args[i];
   struct MetaResp r;
   int savedOGDca = onceGuardDepth;
+  int savedDGDca = decGuardDepth; /* touchlog243 saved-depth abandon */
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) != 0) {
-    decGuardDepth--;
+    decGuardDepth = savedDGDca;
     decJmpPtr = _prev;
     onceGuardDepth = savedOGDca;
     FILE *_f = decLogFile();
@@ -6564,11 +6569,12 @@ static const void *guarded_generic_meta(const void *pat,
   if (!real_genericMetaFn)
     return NULL;
   int savedOGDgg = onceGuardDepth;
+  int savedDGDgg = decGuardDepth; /* touchlog243 saved-depth abandon */
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) != 0) {
-    decGuardDepth--;
+    decGuardDepth = savedDGDgg;
     decJmpPtr = _prev;
     onceGuardDepth = savedOGDgg;
     return NULL;
