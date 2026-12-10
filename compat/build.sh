@@ -2,7 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+if [ -n "${IPHONEOS_SDK:-}" ]; then
+  # Downloaded 16.x SDK (e.g. Theos iPhoneOS16.5.sdk on the runner):
+  # its headers lack the mincore/dispatch decls that conflict with
+  # our custom decls on 18.x SDKs, so no COMPAT_HAVE_SDK_DECLS.
+  SDK="$IPHONEOS_SDK"
+  SDKDEFS=""
+else
+  SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+  SDKDEFS="-DCOMPAT_HAVE_SDK_DECLS"
+fi
 CC="$(xcrun --sdk iphoneos --find clang)"
 CXX="$(xcrun --sdk iphoneos --find clang++)"
 
@@ -25,7 +34,7 @@ fi
 "$CC" \
   -target arm64-apple-ios16.0 \
   -isysroot "$SDK" \
-  -DCOMPAT_HAVE_SDK_DECLS \
+  $SDKDEFS \
   -O2 \
   -dynamiclib \
   -install_name @executable_path/Frameworks/libiOS16Compat.dylib \

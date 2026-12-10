@@ -32,6 +32,14 @@ jobs:
           swift --version
           xcrun --sdk iphoneos --show-sdk-path
 
+      - name: Download iPhoneOS 16.5 SDK (Theos mirror)
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk"
+          curl -fL https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
+          tar -xf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP/sdk"
+          ls "$RUNNER_TEMP/sdk"
+          echo "IPHONEOS_SDK=$RUNNER_TEMP/sdk/iPhoneOS16.5.sdk" >> "$GITHUB_ENV"
+
       - name: Build
         run: |
           chmod +x compat/build.sh

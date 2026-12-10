@@ -209,11 +209,34 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
-  if (decGuardDepth > 0 && decJmpPtr) {
+  /* touchlog179 (guard audit #7/#4a): exact-site libswiftCore
+   * rescues (ANYINIT/BRKHELP/F3TOP below) are ucontext-only and
+   * stack-safe under an active guard -- abandoning via GUARDLJ
+   * instead loses their {meta,Complete} returns and corrupts
+   * completer state. Exempt those pcs from GUARDLJ (fall through
+   * to the normal rescue path; guard stays armed). Also guard
+   * reset+log with decInHandler so a fault inside reset cannot
+   * recurse reset->longjmp. */
+  int guardExact = 0;
+  if (decGuardDepth > 0 && decJmpPtr && uctx &&
+      (sig == SIGTRAP || sig == SIGSEGV)) {
+    ucontext_t *_ucT = (ucontext_t *)uctx;
+    uint64_t pcT = hStrip(_ucT->uc_mcontext->__ss.__pc);
+    const struct imgRange *imgT = imgLookup(pcT);
+    if (imgT && strstr(imgT->name, "libswiftCore")) {
+      uint64_t offT = pcT - imgT->base;
+      guardExact = (offT == 0x3f22e0ULL || offT == 0x3f22e8ULL ||
+                    offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
+                    offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL);
+    }
+  }
+  if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
      * pushed inside the guard frame, else later touches trap
      * "lock recursively" in libdispatch. */
-    compat_resetOnceTokens();
+    if (!decInHandler) {
+      decInHandler = 1;
+      compat_resetOnceTokens();
     {
       static volatile sig_atomic_t glLeft = 80;
       if (glLeft > 0 && uctx) {
@@ -233,6 +256,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             (void)write(_fd, _b, (size_t)_n);
         }
       }
+    }
+      decInHandler = 0;
     }
     siglongjmp(*decJmpPtr, sig);
   }
@@ -776,6 +801,16 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             uc->uc_mcontext->__ss.__pc = r;
             uc->uc_mcontext->__ss.__sp = f + 16;
             uc->uc_mcontext->__ss.__x[0] = 0;
+            /* touchlog179 (guard audit #1/#2): landing fp/lr were
+             * left pointing into abandoned walker frames -- later
+             * fp-relative accesses (e.g. BEDAC v44@bp-0xf0) read
+             * walker slots. Set fp to landing frame's saved caller
+             * fp ([f]) and lr to the resume address; x1=0xFF gives
+             * MetaResp pair-return callers {NULL, Abstract} instead
+             * of garbage state (catch convention at checkState). */
+            uc->uc_mcontext->__ss.__fp = next;
+            uc->uc_mcontext->__ss.__lr = r;
+            uc->uc_mcontext->__ss.__x[1] = 0xFF;
             /* touchlog161 (research-walk-rescue §4.3.2): restore the
              * landing function's x19/x20 from the walker frame's saved
              * slots ([pf-8]=x19, [pf-0x10]=x20), never from the landing
@@ -3987,12 +4022,14 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
  * 5.7 builder with no compat involvement. BEDAC (DictionaryStorage
  * resize for CachedValues) sizes its stack temp from [VWT+0x40] of
  * that meta and addresses entries with stride [VWT+0x48], while the
- * resize loop hardcodes 56-byte entries. If the builder returns a
- * pattern/archetype meta whose VWT size/stride are not 56, temp
- * copies overflow into the saved self slot (bp-0xf0) -- observed
- * *self/saved-slot corruption to core-static addresses. Log the
- * reported size/stride; when not 56, install a cloned VWT with
- * size=stride=56 (guarded write to [meta-8]). */
+ * resize loop hardcodes entry strides (CacheKey 56, CachedValue
+ * 64). If the builder returns a pattern/archetype meta whose VWT
+ * size/stride disagree, temp copies overflow into the saved self
+ * slot (bp-0xf0) -- observed *self/saved-slot corruption to
+ * core-static addresses. Log reported size/stride; when wrong,
+ * install a cloned VWT with size=stride=target (guarded [meta-8]
+ * write). touchlog179: interposer bound via patch.py SHIM_SYMBOLS;
+ * touchlog178 correction to 56 for CachedValue was wrong (64). */
 typedef struct MetaResp (*singletonMetaFn)(uintptr_t, const void *);
 static singletonMetaFn real_singletonMetaFn;
 __attribute__((constructor)) static void init_singletonMeta(void) {
@@ -4011,65 +4048,91 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
   }
   r = real_singletonMetaFn(req, desc);
   if (r.meta && desc && pageMapped((const char *)desc + 12)) {
-    int isCV = 0;
+    /* touchlog179: exact nominal-name token match. Correct sizes
+     * (swift-dependencies 1.17.1 DependencyValues.swift): CacheKey
+     * 56B, CachedValue 64B (existential 40 + UUID? 24). The plural
+     * CachedValues class meta is log-only here. Log before any
+     * mapped-VWT gating so pattern metas still discriminate. */
+    char tokCV[48];
+    tokCV[0] = 0;
     int32_t relCV = *(const int32_t *)((const char *)desc + 8);
     const char *nmCV = (const char *)desc + 8 + relCV;
     if (relCV > -0x10000 && relCV < 0x100000 && pageMapped(nmCV)) {
-      for (int i = 0; i < 120 && pageMapped(nmCV + i) && nmCV[i]; i++) {
-        if (!strncmp(nmCV + i, "CachedValue", 11)) {
-          isCV = 1;
-          break;
+      int ti = 0;
+      while (ti < 47 && pageMapped(nmCV + ti) &&
+             ((nmCV[ti] >= 'A' && nmCV[ti] <= 'Z') ||
+              (nmCV[ti] >= 'a' && nmCV[ti] <= 'z') ||
+              (nmCV[ti] >= '0' && nmCV[ti] <= '9') || nmCV[ti] == '_')) {
+        tokCV[ti] = nmCV[ti];
+        ti++;
+      }
+      tokCV[ti] = 0;
+    }
+    uint64_t targetCV = 0;
+    if (!strcmp(tokCV, "CacheKey"))
+      targetCV = 56;
+    else if (!strcmp(tokCV, "CachedValue"))
+      targetCV = 64;
+    int watchCV = targetCV != 0 || !strcmp(tokCV, "CachedValues");
+    if (watchCV) {
+      const void *vwtCV = NULL;
+      uint64_t szCV = 0, stCV = 0;
+      uint32_t flCV = 0;
+      uint64_t kindCV = 0xffffffffffffffffULL;
+      int fixedCV = 0;
+      if (pageMapped(r.meta)) {
+        kindCV = *(const uint64_t *)r.meta;
+        if (pageMapped((const char *)r.meta - 8)) {
+          vwtCV = *(void *const *)((const char *)r.meta - 8);
+          if (vwtCV && pageMapped(vwtCV) &&
+              pageMapped((const char *)vwtCV + 0x58)) {
+            szCV = *(const uint64_t *)((const char *)vwtCV + 0x40);
+            stCV = *(const uint64_t *)((const char *)vwtCV + 0x48);
+            flCV = *(const uint32_t *)((const char *)vwtCV + 0x50);
+          }
         }
       }
-    }
-    if (isCV && pageMapped(r.meta) && pageMapped((const char *)r.meta - 8)) {
-      const void *vwtCV = *(void *const *)((const char *)r.meta - 8);
-      if (vwtCV && pageMapped(vwtCV) && pageMapped((const char *)vwtCV + 0x58)) {
-        uint64_t szCV = *(const uint64_t *)((const char *)vwtCV + 0x40);
-        uint64_t stCV = *(const uint64_t *)((const char *)vwtCV + 0x48);
-        uint32_t flCV = *(const uint32_t *)((const char *)vwtCV + 0x50);
-        int fixedCV = 0;
-        if (szCV != 56 || stCV != 56) {
-          unsigned char *cloned = (unsigned char *)malloc(0x60);
-          if (cloned && pageMapped((const void *)vwtCV) &&
-              pageMapped((const char *)vwtCV + 0x58)) {
-            memcpy(cloned, vwtCV, 0x60);
-            *(uint64_t *)(cloned + 0x40) = 56;
-            *(uint64_t *)(cloned + 0x48) = 56;
-            sigjmp_buf _jbCV;
-            sigjmp_buf *_prevCV = decJmpPtr;
-            decJmpPtr = &_jbCV;
-            if (sigsetjmp(_jbCV, 1) == 0) {
-              onceGuardDepth = onceTokDepth;
-              decGuardDepth++;
-              *(void **)((char *)r.meta - 8) = cloned;
-              decGuardDepth--;
-              fixedCV = 1;
-            } else {
-              decGuardDepth--;
-            }
-            decJmpPtr = _prevCV;
-            if (!fixedCV)
-              free(cloned);
+      if (targetCV && vwtCV && pageMapped(vwtCV) &&
+          pageMapped((const char *)vwtCV + 0x58) &&
+          (szCV != targetCV || stCV != targetCV)) {
+        unsigned char *cloned = (unsigned char *)malloc(0x60);
+        if (cloned) {
+          memcpy(cloned, vwtCV, 0x60);
+          *(uint64_t *)(cloned + 0x40) = targetCV;
+          *(uint64_t *)(cloned + 0x48) = targetCV;
+          sigjmp_buf _jbCV;
+          sigjmp_buf *_prevCV = decJmpPtr;
+          decJmpPtr = &_jbCV;
+          if (sigsetjmp(_jbCV, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            *(void **)((char *)r.meta - 8) = cloned;
+            decGuardDepth--;
+            fixedCV = 1;
+          } else {
+            decGuardDepth--;
           }
+          decJmpPtr = _prevCV;
+          if (!fixedCV)
+            free(cloned);
         }
-        static volatile sig_atomic_t sglLeft = 12;
-        if (sglLeft > 0) {
-          sglLeft--;
-          int fdCV = decLogFd();
-          if (fdCV >= 0) {
-            char bufCV[320];
-            int nCV = snprintf(bufCV, sizeof(bufCV),
-                               "SINGLETONCV meta=%p kind=%llx vwt=%p "
-                               "size=%llu stride=%llu flags=%x fixed=%d\n",
-                               r.meta,
-                               (unsigned long long)*(const uint64_t *)r.meta,
-                               vwtCV, (unsigned long long)szCV,
-                               (unsigned long long)stCV,
-                               (unsigned)flCV, fixedCV);
-            if (nCV > 0)
-              (void)write(fdCV, bufCV, (size_t)nCV);
-          }
+      }
+      static volatile sig_atomic_t sglLeft = 16;
+      if (sglLeft > 0) {
+        sglLeft--;
+        int fdCV = decLogFd();
+        if (fdCV >= 0) {
+          char bufCV[384];
+          int nCV = snprintf(bufCV, sizeof(bufCV),
+                             "SINGLETONCV tok=%s meta=%p kind=%llx vwt=%p "
+                             "size=%llu stride=%llu flags=%x target=%llu "
+                             "fixed=%d\n",
+                             tokCV, r.meta, (unsigned long long)kindCV, vwtCV,
+                             (unsigned long long)szCV,
+                             (unsigned long long)stCV, (unsigned)flCV,
+                             (unsigned long long)targetCV, fixedCV);
+          if (nCV > 0)
+            (void)write(fdCV, bufCV, (size_t)nCV);
         }
       }
     }
