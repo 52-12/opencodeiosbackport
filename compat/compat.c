@@ -1036,7 +1036,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * (BIN_PATCH brk). Log VWT size vs witness, emulate stp/blr. */
   /* touchlog400: lr/fp shadow for 18e508c ret (frame smashed by deep
    * completer-subtree overflow -> lr=0 at ret). */
-  static struct { uint64_t sp, lr, fp; } shad400[16];
+  static struct { uint64_t sp, lr, fp, r[10]; } shad400[16];
   static int shad400N;
   if (sig == SIGTRAP && uctx) {
     ucontext_t *uc9 = (ucontext_t *)uctx;
@@ -1097,12 +1097,23 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * size -> undersized buffers -> smash) */
           restoreManLay((const void *)xr9[2]);
           restoreManLay((const void *)xr9[20]);
-          /* touchlog400: shadow return lr/fp keyed by entry sp */
-          if (shad400N < 16) {
-            shad400[shad400N].sp = uc9->uc_mcontext->__ss.__sp;
-            shad400[shad400N].lr = uc9->uc_mcontext->__ss.__lr;
-            shad400[shad400N].fp = uc9->uc_mcontext->__ss.__fp;
-            shad400N++;
+          /* touchlog400/407: shadow lr/fp + x19-x28 keyed by entry sp
+           * (overwrite same-sp stale entry) */
+          {
+            uint64_t esp400 = uc9->uc_mcontext->__ss.__sp;
+            int slot400 = -1;
+            for (int si = 0; si < shad400N; si++)
+              if (shad400[si].sp == esp400)
+                slot400 = si;
+            if (slot400 < 0 && shad400N < 16)
+              slot400 = shad400N++;
+            if (slot400 >= 0) {
+              shad400[slot400].sp = esp400;
+              shad400[slot400].lr = uc9->uc_mcontext->__ss.__lr;
+              shad400[slot400].fp = uc9->uc_mcontext->__ss.__fp;
+              for (int ri = 0; ri < 10; ri++)
+                shad400[slot400].r[ri] = xr9[19 + ri];
+            }
           }
           /* emulate stp x28,x27,[sp,#-0x60]! */
           uint64_t nsp9 = uc9->uc_mcontext->__ss.__sp - 0x60;
@@ -1139,22 +1150,32 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (n9c > 0)
               (void)write(fd9c, buf9c, (size_t)n9c);
           }
-          /* touchlog400: restore shadowed lr/fp if smashed to 0 */
-          if (!uc9->uc_mcontext->__ss.__lr) {
-            for (int si400 = 0; si400 < shad400N; si400++) {
+          /* touchlog400/407: restore shadowed x19-x28 always (stack
+           * slots may be copy-smashed even when lr survives); lr/fp
+           * only if smashed to 0. Latest same-sp entry wins. */
+          {
+            int f400 = -1;
+            for (int si400 = shad400N - 1; si400 >= 0; si400--) {
               if (shad400[si400].sp == uc9->uc_mcontext->__ss.__sp) {
-                uc9->uc_mcontext->__ss.__lr = shad400[si400].lr;
-                uc9->uc_mcontext->__ss.__fp = shad400[si400].fp;
+                f400 = si400;
+                break;
+              }
+            }
+            if (f400 >= 0) {
+              for (int ri = 0; ri < 10; ri++)
+                xr9[19 + ri] = shad400[f400].r[ri];
+              if (!uc9->uc_mcontext->__ss.__lr) {
+                uc9->uc_mcontext->__ss.__lr = shad400[f400].lr;
+                uc9->uc_mcontext->__ss.__fp = shad400[f400].fp;
                 int fdS = decLogFd();
                 if (fdS >= 0) {
                   char bufS[160];
                   int nS = snprintf(bufS, sizeof(bufS), "SHADRESTORE400 lr=%llx fp=%llx\n",
-                      (unsigned long long)shad400[si400].lr,
-                      (unsigned long long)shad400[si400].fp);
+                      (unsigned long long)shad400[f400].lr,
+                      (unsigned long long)shad400[f400].fp);
                   if (nS > 0)
                     (void)write(fdS, bufS, (size_t)nS);
                 }
-                break;
               }
             }
           }
