@@ -11445,6 +11445,50 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
   }
+  /* touchlog539: MC return-size probe (which site returns size-0/Any) */
+  if (desc && r.meta) {
+    char nm539[64];
+    nm539[0] = 0;
+    gmDescName(desc, nm539, sizeof(nm539));
+    if (strstr(nm539, "ModifiedContent")) {
+      static volatile sig_atomic_t mcSzLeft = 24;
+      if (mcSzLeft > 0) {
+        mcSzLeft--;
+        uint64_t sz539 = ~0ULL, st539 = ~0ULL, a0sz539 = ~0ULL, a1sz539 = ~0ULL;
+        const void *v539 = NULL;
+        if (pageMapped(r.meta) && pageMapped((const char *)r.meta - 8)) {
+          v539 = strip_pac(*(const void *const *)((const char *)r.meta - 8));
+          if (v539 && pageMapped((const char *)v539 + 0x48)) {
+            sz539 = *(const uint64_t *)((const char *)v539 + 0x40);
+            st539 = *(const uint64_t *)((const char *)v539 + 0x48);
+          }
+        }
+        const void *a0539 = (args && pageMapped(args)) ? args[0] : NULL;
+        const void *a1539 = (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
+        if (a0539 && pageMapped(a0539) && pageMapped((const char *)a0539 - 8)) {
+          const void *vv = strip_pac(*(const void *const *)((const char *)a0539 - 8));
+          if (vv && pageMapped((const char *)vv + 0x40)) a0sz539 = *(const uint64_t *)((const char *)vv + 0x40);
+        }
+        if (a1539 && pageMapped(a1539) && pageMapped((const char *)a1539 - 8)) {
+          const void *vv = strip_pac(*(const void *const *)((const char *)a1539 - 8));
+          if (vv && pageMapped((const char *)vv + 0x40)) a1sz539 = *(const uint64_t *)((const char *)vv + 0x40);
+        }
+        int _fd539 = decLogFd();
+        if (_fd539 >= 0) {
+          char _b539[384];
+          int _n539 = snprintf(_b539, sizeof(_b539),
+              "MCSZ539 meta=%p state=%lu sz=%llx st=%llx a0=%p a0sz=%llx a1=%p a1sz=%llx any=%d\n",
+              r.meta, (unsigned long)r.state,
+              (unsigned long long)sz539, (unsigned long long)st539,
+              a0539, (unsigned long long)a0sz539,
+              a1539, (unsigned long long)a1sz539,
+              r.meta == anyMetadata());
+          if (_n539 > 0)
+            (void)write(_fd539, _b539, (size_t)_n539);
+        }
+      }
+    }
+  }
   /* touchlog536 (modcontent.md Fix2): also complete DSC
    * ModifiedContent descs (caller args -> completer publishes size). */
   int allowComplete536 = desc && descIsAppImage(desc);
