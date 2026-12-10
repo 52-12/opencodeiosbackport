@@ -2964,11 +2964,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   extern kern_return_t mach_vm_protect(
                       unsigned int, unsigned long long, unsigned long long,
                       int, int); /* touchlog478b: SDK header guards it */
+                  /* touchlog479: two-step protect (raise max first) */
                   kern_return_t kr478 = mach_vm_protect(
+                      mach_task_self(), pg478, 0x4000, TRUE,
+                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+                  kern_return_t kr2_478 = mach_vm_protect(
                       mach_task_self(), pg478, 0x4000, FALSE,
                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+                  int mpr478 = mprotect((void *)pg478, 0x4000,
+                      PROT_READ | PROT_WRITE | PROT_EXEC);
+                  if (kr478 != KERN_SUCCESS)
+                    kr478 = kr2_478;
+                  (void)mpr478;
                   int ok478 = 0;
-                  if (kr478 == KERN_SUCCESS) {
+                  if (kr478 == KERN_SUCCESS || kr2_478 == KERN_SUCCESS ||
+                      mpr478 == 0) {
                     *(volatile uint32_t *)(void *)pfA478 = 0xD4208E80U;
                     __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
                     gPfAddr478 = pfA478;
@@ -2978,8 +2988,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   if (_fd478 >= 0) {
                     char _b478[256];
                     int _n478 = snprintf(_b478, sizeof(_b478),
-                        "PFPATCH478 kr=%d ok=%d orig=%x addr=%llx\n",
-                        (int)kr478, ok478, gPfOrig478,
+                        "PFPATCH478 kr=%d kr2=%d mpr=%d ok=%d orig=%x addr=%llx\n",
+                        (int)kr478, (int)kr2_478, mpr478, ok478, gPfOrig478,
                         (unsigned long long)pfA478);
                     if (_n478 > 0)
                       (void)write(_fd478, _b478, (size_t)_n478);
