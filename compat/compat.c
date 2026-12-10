@@ -412,6 +412,19 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           tpidrS = rTS;
         }
         uint64_t keyS = *(const uint64_t *)(tpidrS + 0x38);
+        /* touchlog245: snapshot top pad for BADPAD diag. */
+        int snapTop = decPadTop;
+        uint64_t snapSpd = 0, snapLrd = 0, snapPadSp = 0;
+        uint32_t snapSm = 0xFFFF;
+        if (decPadTop > 0) {
+          const uint64_t *tb = (const uint64_t *)decPads[decPadTop - 1].buf;
+          snapPadSp = decPads[decPadTop - 1].sp;
+          if (tb && pageMapped(tb) && pageMapped(tb + 0x18)) {
+            snapSpd = (tb[0x60 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+            snapLrd = (tb[0x58 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+            snapSm = *(const uint32_t *)((const char *)tb + 0xb8);
+          }
+        }
         for (int pi = decPadTop - 1; pi >= 0; pi--) {
           const uint64_t *bufW = (const uint64_t *)decPads[pi].buf;
           if (!bufW || decPads[pi].sp < faultSp)
@@ -432,6 +445,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
         decPadTop = 0; /* no valid pad: truncate all, legacy below */
+        {
+          static volatile sig_atomic_t bp2Left = 8;
+          if (bp2Left > 0) {
+            bp2Left--;
+            int _fd2 = decLogFd();
+            if (_fd2 >= 0) {
+              char _b2[384];
+              int _n2 = snprintf(_b2, sizeof(_b2),
+                                 "BADPAD2 top=%d faultSp=%llx padSp=%llx spd=%llx lrd=%llx sm=%u\n",
+                                 snapTop, (unsigned long long)faultSp,
+                                 (unsigned long long)snapPadSp,
+                                 (unsigned long long)snapSpd,
+                                 (unsigned long long)snapLrd, snapSm);
+              if (_n2 > 0)
+                (void)write(_fd2, _b2, (size_t)_n2);
+            }
+          }
+        }
+        }
       }
       /* touchlog242: validate landing pad before longjmp (dangling
        * decJmpPtr -> _longjmp fault at platform+0x1930, seg202-207).
