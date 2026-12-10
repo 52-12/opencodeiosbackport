@@ -1118,6 +1118,19 @@ Device currently: touchlog104 installed.
   deep sample pending census).
 - Early-flavor deaths (PATMETA<=6, AppLog release/malloc abort)
   now ~50-70% of launches: census subagent running (segs185-200).
+
+## touchlog239 (SIGABRT rescue ungated; seg203 loop flavor)
+- Census verdict: sig6 aborts unguarded fall to die: because
+  rescue block sat inside `sig != SIGABRT` gate. Flavor (b)
+  DEALLOCLEAK pop fails on T2 broken fp chains.
+- 239: gate includes SIGABRT; abort fallback lands at first APP
+  frame (not first core frame = getCache unreachable wrapper);
+  fakeKVmeta destroy -> kvNoopDestroy (inline DS values must not
+  swift_deallocObject; manual DS object destroy unchanged).
+- Samples seg201-205: early flavors dominate (0/5 deep).
+  seg203/205 deterministic loop: sig11 x500 at core+0x3d87xx
+  (swift_allocBox region) lr +0x413654, pairbudget DIELOG.
+  Loop subagent running (fakeKV interaction suspect).
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
