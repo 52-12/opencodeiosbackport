@@ -10658,14 +10658,27 @@ struct confCacheEntry {
 };
 static struct confCacheEntry confCache[512];
 static pthread_mutex_t confCacheLock = PTHREAD_MUTEX_INITIALIZER;
+/* touchlog415: TrollStore-rebased __DATA_CONST desc slots carry a
+ * spurious bit33 (descRuntime+0x200000000, verified vs file chain
+ * target43 0x1bcc854 -> 0x102074854 seg413). Retry with bit33 clear
+ * when stripped value is unmapped. */
+static const void *confDescFix415(const void *p) {
+  uint64_t v = confStrip(p);
+  if (!v || pageMapped((const void *)v) || imgLookup(v))
+    return (const void *)v;
+  uint64_t v2 = v & ~0x200000000ULL;
+  if (pageMapped((const void *)v2) || imgLookup(v2))
+    return (const void *)v2;
+  return (const void *)v;
+}
 static const void *confTypeDescOf(const void *meta, int slot) {
   const void *d = NULL;
   if (slot == 0) {
     if (meta && pageMapped((const char *)meta + 16))
-      d = (const void *)confStrip(*(void *const *)((const char *)meta + 8));
+      d = (const void *)confDescFix415(*(void *const *)((const char *)meta + 8));
   } else if (slot == 1) {
     if (meta && pageMapped((const char *)meta + 72))
-      d = (const void *)confStrip(*(void *const *)((const char *)meta + 64));
+      d = (const void *)confDescFix415(*(void *const *)((const char *)meta + 64));
   } else {
     /* touchlog412/414: pattern descriptor candidates at meta-0x30
      * (canon) and pat-0x30 = meta-0xb8 (pattern at meta-0x88);
@@ -10675,7 +10688,7 @@ static const void *confTypeDescOf(const void *meta, int slot) {
       const void *cand414 = (const char *)meta + offs414[oi];
       if (!pageMapped(cand414))
         continue;
-      const void *cd = (const void *)confStrip(*(void *const *)cand414);
+      const void *cd = (const void *)confDescFix415(*(void *const *)cand414);
       if (!cd || cd == meta)
         continue;
       if ((pageMapped(cd) || imgLookup((uint64_t)cd)) &&
@@ -10686,7 +10699,7 @@ static const void *confTypeDescOf(const void *meta, int slot) {
       }
     }
     if (!d && meta && pageMapped((const char *)meta - 0x30))
-      d = (const void *)confStrip(*(void *const *)((const char *)meta - 0x30));
+      d = (const void *)confDescFix415(*(void *const *)((const char *)meta - 0x30));
   }
   /* touchlog412: accept image-range membership (DSC pages may miss
    * pageMapped cache) + descriptor-kind sanity. */
