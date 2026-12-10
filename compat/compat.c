@@ -2568,6 +2568,24 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               uc->uc_mcontext->__ss.__x[19 + ri431] =
                   *(const uint64_t *)(fbPf431 - 8 - ri431 * 8);
           }
+          /* touchlog462: resume diagnostics (seg461 silent death after pop) */
+          {
+            const struct imgRange *ri462 = imgLookup(fbPcA);
+            int _fd462 = decLogFd();
+            if (_fd462 >= 0) {
+              char _b462[320];
+              int _n462 = snprintf(_b462, sizeof(_b462),
+                  "ABORTPOP462 pc=%llx img=%s off=%llx x21=%llx x25=%llx fbFA=%llx pf=%llx\n",
+                  (unsigned long long)fbPcA,
+                  ri462 ? ri462->name : "?",
+                  ri462 ? (unsigned long long)(fbPcA - ri462->base) : 0ULL,
+                  (unsigned long long)uc->uc_mcontext->__ss.__x[21],
+                  (unsigned long long)uc->uc_mcontext->__ss.__x[25],
+                  (unsigned long long)fbFA, (unsigned long long)fbPf431);
+              if (_n462 > 0)
+                (void)write(_fd462, _b462, (size_t)_n462);
+            }
+          }
           uc->uc_mcontext->__ss.__pc = fbPcA;
           uc->uc_mcontext->__ss.__sp = fbFA + 16;
           uc->uc_mcontext->__ss.__fp = fbNextA;
