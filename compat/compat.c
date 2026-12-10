@@ -414,7 +414,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
       /* touchlog244: pad-stack walk — truncate to first valid
        * ancestor pad (dead/younger pads discarded), then longjmp. */
-      if (decPadTop > 0 && cntA <= 3) {
+      if (decPadTop > 0) { /* touchlog249: valid pads always land */
         uint64_t faultSp = 0;
         if (uctx) {
           ucontext_t *_ucS = (ucontext_t *)uctx;
@@ -515,7 +515,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
       }
-      if (padOk && cntA <= 3)
+      if (padOk)
         siglongjmp(*decJmpPtr, sig);
       /* touchlog243: decline reset — stale pad/depth must not be
        * re-entered by later faults (dangling-pad audit).
@@ -524,7 +524,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       decJmpPtr = NULL;
       decGuardDepth = 0;
       decPadTop = 0;
-      goto die;
+      if (cntA > 3) goto die; /* touchlog249 cap invalid declines */
     }
   }
   /* touchlog237: nested fault while handling — minimal resume
