@@ -3135,37 +3135,38 @@ static void kpCallGetter(void *getter, void *result, void *base,
  * CurValue in x0/x1 by value, args ptr x2, size x3. The
  * DependencyValues subscript getter loads storage fields via
  * [x0] where x0=object word (by value). */
-static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
-                           uint64_t w1, void *argBuf, size_t argSize,
-                           uint64_t metaW, uint64_t witW,
-                           uint64_t *ret0, uint64_t *ret1) {
+static void kpCallGetterBV(void *getter, void *result, void *argStruct,
+                           uint64_t w0, uint64_t w1, uint64_t tailMeta,
+                           uint64_t tailWit, uint64_t *ret0,
+                           uint64_t *ret1) {
+  /* touchlog225 ABI (verified vs sub_10199B3A4/D470 decompile):
+   * x0=args struct ptr, x1/x2=CurValue words by value,
+   * x3=KeyMeta (arg tail -16), x4=KeyWitness (arg tail -8), x8=sret. */
   register void *rOut asm("x9") = result;
-  register uint64_t rW0 asm("x10") = w0;
-  register uint64_t rW1 asm("x11") = w1;
-  register void *rArg asm("x12") = argBuf;
-  register size_t rSize asm("x13") = argSize;
-  register void *rFn asm("x14") = getter;
-  register uint64_t rMeta asm("x15") = metaW;
-  register uint64_t rWit asm("x16") = witW;
+  register void *rAs asm("x10") = argStruct;
+  register uint64_t rW0 asm("x11") = w0;
+  register uint64_t rW1 asm("x12") = w1;
+  register uint64_t rMeta asm("x13") = tailMeta;
+  register uint64_t rWit asm("x14") = tailWit;
+  register void *rFn asm("x15") = getter;
   uint64_t o0 = 0, o1 = 0;
   asm volatile("str x30, [sp, #-16]!\n"
                "mov x8, %[out]\n"
-               "mov x0, %[w0]\n"
-               "mov x1, %[w1]\n"
-               "mov x2, %[arg]\n"
-               "mov x3, %[sz]\n"
-               "mov x4, %[meta]\n"
-               "mov x5, %[wit]\n"
+               "mov x0, %[as]\n"
+               "mov x1, %[w0]\n"
+               "mov x2, %[w1]\n"
+               "mov x3, %[meta]\n"
+               "mov x4, %[wit]\n"
                "blr %[fn]\n"
                "mov %[r0], x0\n"
                "mov %[r1], x1\n"
                "ldr x30, [sp], #16\n"
                : [r0] "=r"(o0), [r1] "=r"(o1)
-               : [out] "r"(rOut), [w0] "r"(rW0), [w1] "r"(rW1),
-                 [arg] "r"(rArg), [sz] "r"(rSize), [fn] "r"(rFn),
-                 [meta] "r"(rMeta), [wit] "r"(rWit)
+               : [out] "r"(rOut), [as] "r"(rAs), [w0] "r"(rW0),
+                 [w1] "r"(rW1), [fn] "r"(rFn), [meta] "r"(rMeta),
+                 [wit] "r"(rWit)
                : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
-                 "x8", "x17");
+                 "x8", "x16", "x17");
   *ret0 = o0;
   *ret1 = o1;
 }
@@ -3347,9 +3348,18 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
             const void *vv = kpMetaVWT(valueMeta);
             mvwt = vv ? (uint64_t)(uintptr_t)vv : 0;
           }
-          kpCallGetterBV(getter, nt, bw0, bw1, (void *)argData, argSize,
-                         (uint64_t)(uintptr_t)valueMeta, mvwt, &gr0,
-                         &gr1);
+          /* touchlog225: x0=args struct ptr, x1/x2=CurValue words,
+           * x3/x4=arg tail (meta,witness) at size-16/-8 (B40C). */
+          uint64_t tailMeta = 0, tailWit = 0;
+          if (hasArgs && argSize >= 16 && pageMapped(argData) &&
+              pageMapped((const char *)argData + argSize - 8)) {
+            tailMeta = kpStrip(
+                *(const void *const *)((const char *)argData + argSize - 16));
+            tailWit = kpStrip(
+                *(const void *const *)((const char *)argData + argSize - 8));
+          }
+          kpCallGetterBV(getter, nt, (void *)argData, bw0, bw1,
+                         tailMeta, tailWit, &gr0, &gr1);
         } else {
           void *flat = malloc(curSz + argSize + 16);
           if (!flat) {
