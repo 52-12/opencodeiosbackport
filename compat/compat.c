@@ -7559,11 +7559,11 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
       if (!manualFieldLayout341(tl505, self, id == 1, (unsigned)i505,
                                  &o505))
         continue;
-      /* touchlog506: patch on TRUSTED sources (2=field-record,
-       * 1=meta-complete, 3=arg-match) whenever size disagrees --
-       * placeholder sizes (2824-style) pass sanity but are wrong.
-       * src==0 (sanity) means o.size==sz by construction: skip. */
-      if (o505.src == 0 || o505.size == sz505)
+      /* touchlog506/507: patch on TRUSTED sources (2=field-record,
+       * 1=meta-complete, 3=arg-match). Placeholder sizes (2824-style)
+       * pass sanity but are inflated; field-record GROWTH patches
+       * (8->32 seg506) resolve via wrong metas -- shrink-only. */
+      if (o505.src == 0 || o505.size >= sz505)
         continue;
       uint64_t align505 = (uint64_t)o505.alignMask + 1;
       uint64_t stride505 = o505.size;
