@@ -5139,39 +5139,8 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
   if (n > 0)
     (void)write(fd, buf, (size_t)n);
 }
-/* touchlog317: exit-family interposers (silent-death discriminator).
- * Log + backtrace, then call real. */
-static void exitTrace(const char *what, int code) {
-  int _fdE = decLogFd();
-  if (_fdE >= 0) {
-    char _bE[256];
-    int _nE = snprintf(_bE, sizeof(_bE), "EXITHOOK %s code=%d\n", what, code);
-    if (_nE > 0)
-      (void)write(_fdE, _bE, (size_t)_nE);
-    void *btE[10];
-    int bnE = backtrace(btE, 10);
-    if (bnE > 0)
-      backtrace_symbols_fd(btE, bnE, _fdE);
-  }
-}
-typedef void (*exitFn)(int);
-static exitFn real_exitFn, real__exitFn;
-__attribute__((constructor)) static void init_exitTrace(void) {
-  real_exitFn = (exitFn)dlsym(RTLD_NEXT, "exit");
-  real__exitFn = (exitFn)dlsym(RTLD_NEXT, "_exit");
-}
-void _exit(int code) {
-  exitTrace("_exit", code);
-  if (real__exitFn)
-    real__exitFn(code);
-  __builtin_trap();
-}
-void exit(int code) {
-  exitTrace("exit", code);
-  if (real_exitFn)
-    real_exitFn(code);
-  __builtin_trap();
-}
+/* touchlog320: exit-family interposers REMOVED (never fired;
+ * tiny-death regression suspect segs340-354). */
 void compat_logInitAfter(unsigned id, void *self, void *fieldOffsets,
                          uintptr_t numFields) {
   /* touchlog305: pop initFly entry */
