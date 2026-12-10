@@ -564,10 +564,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * garbage from destroy-tail wrappers, seg377): FP-pop to
      * first app frame with mapped saved-lr; generic pc:=lr
      * would loop samepc to death. */
+    /* touchlog442: also trigger on same-image DSC garbage loops
+     * (huge fault addr, pc/lr near each other in one DSC image). */
+    int slCond442 = 0;
+    if (uctx) {
+      uint64_t pc442 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+      uint64_t lr442 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+      if (pc442 == lr442) {
+        slCond442 = 1;
+      } else if (sig == SIGSEGV && info &&
+                 (uint64_t)(uintptr_t)info->si_addr > 0x1000000000000ULL) {
+        const struct imgRange *ip442 = pc442 ? imgLookup(pc442) : NULL;
+        const struct imgRange *il442 = lr442 ? imgLookup(lr442) : NULL;
+        if (ip442 && il442 && ip442 == il442 &&
+            (pc442 > lr442 ? pc442 - lr442 : lr442 - pc442) < 0x2000ULL)
+          slCond442 = 1;
+      }
+    }
     if (uctx && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL ||
-                 sig == SIGTRAP) && /* touchlog441: +ILL/TRAP garbage-code */
-        hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc) ==
-            hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr)) {
+                 sig == SIGTRAP) && slCond442) {
       ucontext_t *uc = (ucontext_t *)uctx;
       uint64_t fp351 = uc->uc_mcontext->__ss.__fp;
       uint64_t pf351 = 0;
