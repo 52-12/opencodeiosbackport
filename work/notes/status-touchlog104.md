@@ -2193,3 +2193,16 @@ Device currently: touchlog104 installed.
 - Next: C2 R2/R3 when reached, Combine box layout,
   FP-1 (instance-level probe via UIApplication delegate),
   LazyState tick-box.
+
+## touchlog445-451 addendum
+- 445 stack-scan 0x20000. Seg445 died sig6 ABSCAN.
+- 446-448 FP1 probe thread: SystemSceneDelegate
+  (UIResponder) + NotificationAppDelegate found.
+- 449 delay 2s: app dies first. 450 delay 300ms: same.
+- 451 delay 50ms: FP1INST448 app+delegate present,
+  delClass=SwiftUI.AppDelegate (H-a confirmed:
+  SwiftUI own delegate; no delegateClass hijack).
+  respCfg=-1 (dlsym object_respondsToSelector miss).
+- Seg451 death sig6 ABSCAN fallthrough (abort-pop chain).
+- Next: LazyState tick-box, C2 when reached, Combine
+  subscriber-box layout garbage is current wall.
