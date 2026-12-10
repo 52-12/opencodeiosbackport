@@ -6497,8 +6497,8 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
     uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
     if (sz > 0x100000) /* touchlog309: clamp garbage field sizes (LockIsolated T pattern) */
       sz = 64;
-    if (align > 4096 || (align & (align - 1)) != 0)
-      return 0;
+    if (align > 4096 || (align & (align - 1)) != 0) /* touchlog311: clamp garbage align */
+      align = 8;
     offset = (offset + align - 1) & ~(align - 1);
     foffs[i] = offset;
     offset += sz;
