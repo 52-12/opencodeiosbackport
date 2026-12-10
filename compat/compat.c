@@ -45,6 +45,7 @@ typedef struct {
   uint64_t fp;
   sigjmp_buf *prevJmp;
   int prevDepth;
+  void *site; /* touchlog286: push caller (guard site) */
 } DecPad;
 static __thread DecPad decPads[256]; /* touchlog267: was 64 (completer cycle overflow) */
 static __thread int decPadTop;
@@ -58,6 +59,7 @@ static inline void decPadPush(sigjmp_buf *jb) {
     decPads[decPadTop].fp = fp;
     decPads[decPadTop].prevJmp = decJmpPtr;
     decPads[decPadTop].prevDepth = decGuardDepth;
+    decPads[decPadTop].site = __builtin_return_address(0);
     decPadTop++;
   }
   decJmpPtr = jb;
@@ -373,6 +375,30 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* kpGetterPhase fwd-defined at top */
     guardExact = 1;
   }
+  /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
+   * faults die immediately (seg285: 301-cycle silent retry loop;
+   * handler pc+4 skips turned abort-traps into fallthrough). */
+  if (uctx && (sig == SIGTRAP || sig == SIGILL || sig == SIGSEGV || sig == SIGBUS)) {
+    uint64_t pcP = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    const struct imgRange *imgP = pcP ? imgLookup(pcP) : NULL;
+    if (imgP && imgNameContains(pcP, "libsystem_platform")) {
+      uint64_t offP = pcP - imgP->base;
+      if ((offP >= 0x6068ULL && offP <= 0x6320ULL) || offP == 0x8c8ULL ||
+          offP == 0x8ccULL || (offP >= 0x18e8ULL && offP <= 0x194cULL)) {
+        int _fdP = decLogFd();
+        if (_fdP >= 0) {
+          char _bP[256];
+          int _nP = snprintf(_bP, sizeof(_bP),
+                             "PLATSLED sig=%d off=%llx lr=%p\n", sig,
+                             (unsigned long long)offP,
+                             (void *)((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+          if (_nP > 0)
+            (void)write(_fdP, _bP, (size_t)_nP);
+        }
+        goto die;
+      }
+    }
+  }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
      * pushed inside the guard frame, else later touches trap
@@ -444,9 +470,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (_fdA2 >= 0) {
             char _bA2[256];
             int _nA2 = snprintf(_bA2, sizeof(_bA2),
-                                "ABANDON top=%d depth=%d cnt=%d jmp=%p\n",
+                                "ABANDON top=%d depth=%d cnt=%d jmp=%p site=%p\n",
                                 decPadTop, decGuardDepth, cntA,
-                                (void *)decJmpPtr);
+                                (void *)decJmpPtr,
+                                decPadTop > 0 ? decPads[decPadTop - 1].site : NULL);
             if (_nA2 > 0)
               (void)write(_fdA2, _bA2, (size_t)_nA2);
           }
