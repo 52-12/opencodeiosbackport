@@ -231,7 +231,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
                     offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
-                    offT == 0x36fb3cULL || offT == 0x36fb8cULL);
+                    offT == 0x36fb3cULL || offT == 0x36fb8cULL ||
+                    (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL));
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -750,6 +751,41 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             xrE[9] = 0;
             uc->uc_mcontext->__ss.__pc =
                 (uint64_t)dpc.dli_fbase + 0x3d76d8ULL;
+            decInHandler = 0;
+            return;
+          }
+        }
+        /* touchlog191: runtime-instantiation prologue skip.
+         * Helper at +0x3e0a6c (entered via authenticated br from
+         * +0x3e0a68 dispatcher) faults at its prologue stp
+         * (+0x3e0a7c, si_addr=0) under every guarded generic-
+         * instantiation attempt (decoder call_accessor, completer,
+         * DSINST dsGen) -- deterministic across launches. Skip
+         * prologue insns (+0x3e0a6c..+0x3e0a88 pacibsp/sub/stps);
+         * body starts at +0x3e0a88 (add x29,sp,#0x50) -- frame
+         * math then relies on caller sp/fp as-is (epilogue slots
+         * may be stale; pair budget bounds any sled). */
+        if (sig == SIGSEGV || sig == SIGTRAP) {
+          uint64_t woffI = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woffI >= 0x3e0a6cULL && woffI <= 0x3e0a88ULL &&
+              (woffI & 3ULL) == 0) {
+            static volatile sig_atomic_t instLeft = 32;
+            if (instLeft > 0) {
+              instLeft--;
+              int _fdI = decLogFd();
+              if (_fdI >= 0) {
+                char _bI[224];
+                int _nI = snprintf(_bI, sizeof(_bI),
+                                   "INSTRESCUE off=%llx fault=%p sp=%llx\n",
+                                   (unsigned long long)woffI,
+                                   info ? info->si_addr : NULL,
+                                   (unsigned long long)uc->uc_mcontext->__ss
+                                       .__sp);
+                if (_nI > 0)
+                  (void)write(_fdI, _bI, (size_t)_nI);
+              }
+            }
+            uc->uc_mcontext->__ss.__pc = spc0 + 4;
             decInHandler = 0;
             return;
           }
