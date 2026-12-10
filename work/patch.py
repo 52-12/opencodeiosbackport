@@ -337,6 +337,11 @@ BIN_PATCHES = [
     # fallthrough returns the stable entry triple (x19,x22,x23) after
     # cleanup bl 15CB4. A/B touchlog152 (SIGABRT at 1170c40 chain).
     (0x101A15AB4, bytes.fromhex("1f2003d5")),
+    # Diagnostic probe (touchlog183): BRK at BEDAC entry (0x19bedac,
+    # DictionaryStorage resize for CachedValues). compat.c handler
+    # logs swiftself x20 + *x20 (storage ptr), emulates overwritten
+    # `stp x28,x27,[sp,#-0x60]!`, resumes.
+    (0x1019BEDAC, bytes.fromhex("c07b21d4")),
 ]
 
 def patch_macho(path, force_weak, overlays):

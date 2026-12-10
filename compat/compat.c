@@ -334,6 +334,52 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       return;
     }
   }
+  /* touchlog183: BEDAC entry probe (BIN_PATCH brk at app+0x19bedac,
+   * DictionaryStorage resize for CachedValues). Log swiftself x20,
+   * *x20 (storage ptr), args; emulate overwritten
+   * `stp x28,x27,[sp,#-0x60]!`, resume. Discriminates storage-field
+   * garbage-at-entry vs in-function overflow. */
+  if (sig == SIGTRAP && uctx) {
+    ucontext_t *uc1 = (ucontext_t *)uctx;
+    uint64_t pc1 = hStrip(uc1->uc_mcontext->__ss.__pc);
+    const struct imgRange *pcImg1 = imgLookup(pc1);
+    if (pcImg1 && strstr(pcImg1->name, "OpenCode.app/OpenCode") &&
+        pc1 - pcImg1->base == 0x19bedacULL) {
+      uint64_t *xr1 = uc1->uc_mcontext->__ss.__x;
+      static volatile sig_atomic_t bedacLeft = 10;
+      if (bedacLeft > 0) {
+        bedacLeft--;
+        int fd1 = decLogFd();
+        if (fd1 >= 0) {
+          uint64_t self1 = xr1[20];
+          uint64_t stored1 = (self1 && pageMapped((const void *)self1))
+                                 ? *(const uint64_t *)self1
+                                 : 0;
+          uint64_t lr1 = hStrip(uc1->uc_mcontext->__ss.__lr);
+          const struct imgRange *lrImg1 = lr1 ? imgLookup(lr1) : NULL;
+          char buf1[320];
+          int n1 = snprintf(buf1, sizeof(buf1),
+                            "BEDACENTRY self=%llx stored=%llx x0=%llx x1=%llx "
+                            "lrOff=%llx fp=%llx\n",
+                            (unsigned long long)self1,
+                            (unsigned long long)stored1,
+                            (unsigned long long)xr1[0],
+                            (unsigned long long)xr1[1],
+                            (unsigned long long)(lrImg1 ? (lr1 - lrImg1->base) : 0),
+                            (unsigned long long)uc1->uc_mcontext->__ss.__fp);
+          if (n1 > 0)
+            (void)write(fd1, buf1, (size_t)n1);
+        }
+      }
+      uint64_t sp1 = uc1->uc_mcontext->__ss.__sp - 0x60;
+      *(uint64_t *)sp1 = xr1[28];
+      *(uint64_t *)(sp1 + 8) = xr1[27];
+      uc1->uc_mcontext->__ss.__sp = sp1;
+      uc1->uc_mcontext->__ss.__pc = pc1 + 4;
+      decInHandler = 0;
+      return;
+    }
+  }
   /* Minimal async-safe logging: ucontext regs + guarded FP walk only.
    * NEVER _Unwind_Backtrace here: it faults on async/Swift frames and
    * re-enters this handler forever, wedging the main thread (that was
