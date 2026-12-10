@@ -7051,6 +7051,55 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
   struct MetaResp r = {NULL, 1};
+  /* touchlog295: entry-level re-entry guard (covers manual-complete
+   * path at :7312 too). Liveness = entry fp in current FP chain. */
+  {
+    void *fp295 = __builtin_frame_address(0);
+    if (desc && fp295) {
+      static __thread struct { const void *desc; void *fp; } gmFlyE[32];
+      static __thread int gmFlyENext;
+      int hit295 = 0;
+      for (int i = 0; i < 32; i++) {
+        if (gmFlyE[i].desc != desc || !gmFlyE[i].fp)
+          continue;
+        uint64_t f295 = (uint64_t)fp295;
+        for (int hop = 0; hop < 32 && f295 && pageMapped((void *)f295) &&
+                            pageMapped((void *)(f295 + 8));
+             hop++) {
+          uint64_t nxt295 = *(const uint64_t *)f295;
+          if (nxt295 == (uint64_t)gmFlyE[i].fp) {
+            hit295 = 1;
+            break;
+          }
+          if (nxt295 <= f295)
+            break;
+          f295 = nxt295;
+        }
+        if (hit295)
+          break;
+      }
+      if (hit295) {
+        static volatile sig_atomic_t gmReLeft2 = 16;
+        if (gmReLeft2 > 0) {
+          gmReLeft2--;
+          int _fdR2 = decLogFd();
+          if (_fdR2 >= 0) {
+            char _bR2[160];
+            int _nR2 = snprintf(_bR2, sizeof(_bR2),
+                                "GMREENTER desc=%p req=%llx\n", desc,
+                                (unsigned long long)req);
+            if (_nR2 > 0)
+              (void)write(_fdR2, _bR2, (size_t)_nR2);
+          }
+        }
+        struct MetaResp rre295 = {anyMetadata(), 1};
+        return rre295;
+      }
+      int slot295 = gmFlyENext++ & 31;
+      gmFlyE[slot295].desc = desc;
+      gmFlyE[slot295].fp = fp295;
+    }
+  }
   /* Decoder-pattern-first RE-ENABLED (touchlog133 A/B vs canonical-first):
    * EE8-family 6.2-offset readers need pattern-layout metas; decoder
    * results are hybridized for runtime consumers. */
