@@ -3746,6 +3746,19 @@ __attribute__((constructor)) static void init_decGuard(void) {
   sigaction(SIGTRAP, &sa, NULL);
   sigaction(SIGILL, &sa, NULL);
   cachedAnyMeta = anyMetadata(); /* handler-side Any substitution source */
+  /* touchlog389: pacda self-test at load (main thread) */
+  {
+    int _fdP = decLogFd();
+    if (_fdP >= 0) {
+      uint64_t s1 = (uint64_t)compat_signVWd((void *)0x103d60f00ULL, (void *)0x119e893a0ULL, 0xae86ULL);
+      uint64_t s2 = (uint64_t)compat_signVWd((void *)0x103d60f00ULL, (void *)0x119e893a0ULL, 0ULL);
+      uint64_t s3 = (uint64_t)compat_signVWd((void *)0x1000f0000ULL, (void *)0x2000ULL, 0x2e3fULL);
+      char _bP[256];
+      int _nP = snprintf(_bP, sizeof(_bP), "PACLOAD s1=%llx s2=%llx s3=%llx\n",
+          (unsigned long long)s1, (unsigned long long)s2, (unsigned long long)s3);
+      (void)write(_fdP, _bP, (size_t)_nP);
+    }
+  }
   imgRangesInit();               /* signal-safe image lookup table */
   (void)decLogFd();              /* pre-open log fd outside signal context */
   imgMapDump();                  /* touchlog159: IMGMAP lines for offline
