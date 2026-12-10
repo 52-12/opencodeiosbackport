@@ -1958,3 +1958,34 @@ Device currently: touchlog104 installed.
   dies CONFFALSE/pc=0 wild at 137xxx frames. winctx 0.
 - Next: CONFFALSE conformsToProtocol, FP-1 window,
   LazyState, pairing.
+
+## touchlog341-419 summary
+- Layout: field-record resolution primary; LockIsolated/
+  State complete reliably. MANUALINIT-S sizes sane.
+- Pops: LOCKBOGUS/SCanBAIL/SCANBAIL/SUBSCBAIL/SELFLOOPPOP/
+  F3POP(all x19-x22 restore) verified firing.
+- Silent deaths: pad truncation, stale decInHandler
+  cleared (312), chkstk clamped, objValid per-ptr.
+- Helper SEGV: resume-at-lr x0=1 (382, f3frames.md).
+- PAC: inline pacda NOP; top-level asm works but REAL
+  signing regresses -> signVWd identity (390/391).
+- INIT_TRAMP sret TypeLayout write (398). Completer
+  overwrites VWT size (288->64): restoreManLay stash/
+  restore at completer-return, checkState-owned,
+  copy-helper entries, GM exits (394/402/408).
+- Copy probes (392/393 BIN_PATCH brk): SCR403 buf27
+  scratch redirect, TAKE401 B1 redirect+copyback,
+  SHADRESTORE400/407 full x19-x28 shadow at rets.
+- ASSOC NULL -> usable meta substitution (404).
+- CONFFALSE fixed (415): TrollStore bit33-flip on chained
+  desc slots; confDescFix415 clears bit33 retry ->
+  CONFHIT ObservableState witness table.
+- Loop budgets: total-entry 200k (417), SELFLOOPPOP
+  per-target 40 (418). Seg418/419: _SharedKeyDefault
+  completer cycle -> GMREENTER/SELFLOOPDIE at 877b48.
+- Seg405-415: 2000-2700 lines, past 190e6b8 subtree.
+  winctx probes still 0 (probe = touch lookup, not
+  creation; window may exist then die in body).
+- Next: _SharedKeyDefault completer cycle break,
+  FP-1 delegateClass probe, LazyState tick-box,
+  pairing (withValue GOT verify, AsyncStream).
