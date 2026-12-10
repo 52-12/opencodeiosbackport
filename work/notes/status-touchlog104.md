@@ -2571,3 +2571,18 @@ Device currently: touchlog104 installed.
   subs=0; main thread stalls (watchdog ~20s).
 - Next: SharedKey chain head 0x19a7274 tier,
   S runtime completion audit, SEPOST keep gated.
+
+## touchlog521-530 addendum
+- 521 R4 tick-box restored; 522 P1-P3 reverted;
+- 523 SEPOST off: WINDOWED (winctx nz=9).
+- 524/525 SEPOST gated (successor+UIKitCore),
+  526 entry guard, 527 budget400: window rate
+  collapsed (0/~10 sampled, SELFLOOPDIE carousel
+  3f22e0<->19bee54<->3d89c0 x36 -> die at 401 too).
+- 528 SEPOST fully off + 530 entry-guard off:
+  window back (1/4 sampled, winctx nz=9, hitTest x8).
+- 529 Sdump in window hook: S singleton CORRECT
+  (kind 200, VWT size/stride 0xa08, FOV step 0x80).
+  Garbage is downstream (Dependency clones/ModifiedContent).
+- Subagent auditing ModifiedContent<DRV> layout path.
+- Window rate ~25% (SharedKey carousel race).
