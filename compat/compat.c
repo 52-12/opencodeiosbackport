@@ -7253,6 +7253,7 @@ static void kpZeroOut(void *out, const void *kp) {
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
 static const void *gkpTemplate; /* touchlog356 fwd (def below) */
 int compat_tryWalk(void *out, void *root, const void *kp) {
+  return 0; /* touchlog508 R3 A/B: pure passthrough to real walker */
   /* touchlog356: template-clone kp must not walk (wrong root/leaf
    * getters -> garbage values -> pc=0 wild deaths, seg357+).
    * Return -2 zeroed instead. */
@@ -7860,6 +7861,7 @@ static const void *kpResolveRef322(const void *fieldAddr) {
   return NULL;
 }
 static const void *compat_fabricateKeyPath(const void *pattern) {
+  return NULL; /* touchlog508 R3 A/B: fabrication disabled */
   if (!gkpTemplate || !pattern || !pageMapped(pattern))
     return NULL;
   const void *rootM = NULL, *leafM = NULL;
