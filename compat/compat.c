@@ -1321,6 +1321,49 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             return;
           }
         }
+        /* touchlog258: generalized helper rescue (seg232 loop):
+         * isCanonicalStaticallySpecializedGenericMetadata sites
+         * with garbage unmapped x0 (stale stack word): lie x0=1
+         * (canonical) and resume at lr — callers short-circuit.
+         * Companion +0x39f278: substitute Any meta into x0, retry. */
+        if (sig == SIGSEGV) {
+          uint64_t woffN2 = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t *xrN2 = uc->uc_mcontext->__ss.__x;
+          if ((woffN2 == 0x3e0f1cULL || woffN2 == 0x3e0fd8ULL ||
+               woffN2 == 0x3e0ffcULL || woffN2 == 0x3e1060ULL) &&
+              xrN2[0] != 0 && !pageMapped((const void *)xrN2[0])) {
+            static volatile sig_atomic_t badLeft = 24;
+            if (badLeft > 0) {
+              badLeft--;
+              int _fdN2 = decLogFd();
+              if (_fdN2 >= 0) {
+                const char *_mN2 = "HELPERBADRESCUE\n";
+                (void)write(_fdN2, _mN2, strlen(_mN2));
+              }
+            }
+            xrN2[0] = 1;
+            uc->uc_mcontext->__ss.__pc = hStrip(lr);
+            uc->uc_mcontext->__ss.__lr = hStrip(lr);
+            decInHandler = 0;
+            return;
+          }
+          if (woffN2 == 0x39f278ULL && xrN2[0] != 0 &&
+              !pageMapped((const void *)(xrN2[0] - 8)) && cachedAnyMeta) {
+            static volatile sig_atomic_t g278Left = 24;
+            if (g278Left > 0) {
+              g278Left--;
+              int _fdN2 = decLogFd();
+              if (_fdN2 >= 0) {
+                const char *_mN2 = "GEN278RESCUE\n";
+                (void)write(_fdN2, _mN2, strlen(_mN2));
+              }
+            }
+            xrN2[0] = (uint64_t)(uintptr_t)cachedAnyMeta;
+            uc->uc_mcontext->__ss.__pc = spc0; /* retry insn */
+            decInHandler = 0;
+            return;
+          }
+        }
         /* touchlog200: allocate() null Key/Value meta substitution.
          * Loads at +0x36fafc (ldr [x20,#-8]!, x20=Key meta) and
          * +0x36fb50 (ldr [x19,#-8]!, x19=Value meta) fault with
@@ -1590,8 +1633,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint64_t slrB = hStrip(lr);
           uint64_t baseB = (uint64_t)dpc.dli_fbase;
           static volatile sig_atomic_t brkTopLeft = 32;
-          if ((woffB == 0x3e0f58ULL || woffB == 0x3e0ff8ULL) &&
-              (slrB == baseB + 0x3ecea0ULL || slrB == baseB + 0x11ea0ULL)) {
+          if ((woffB == 0x3e0f58ULL || woffB == 0x3e0ff8ULL ||
+               woffB == 0x3e1030ULL) && /* touchlog258 */
+              (slrB == baseB + 0x3ecea0ULL || slrB == baseB + 0x11ea0ULL ||
+               slrB == baseB + 0x3ed354ULL)) {
             if (brkTopLeft > 0) {
               brkTopLeft--;
               int _fdB = decLogFd();
