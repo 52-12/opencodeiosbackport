@@ -800,6 +800,53 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       return;
     }
   }
+  /* touchlog458: CompactMap value-witness destroy (Combine DSC
+   * off 0x1582c blraa [VWT+8]): garbage VWT (substituted metas)
+   * -> garbage fn fetch fault with lr=Combine+0x15830, or autda
+   * fault at 0x15818/1c. Skip destroy (leak): jump epilogue
+   * 0x15844 with x0=0. */
+  if (uctx && (sig == SIGSEGV || sig == SIGBUS)) {
+    uint64_t pc458 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    uint64_t lr458 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+    const struct imgRange *im458 = pc458 ? imgLookup(pc458) : NULL;
+    const struct imgRange *il458 = lr458 ? imgLookup(lr458) : NULL;
+    int hit458 = 0;
+    uint64_t base458 = 0;
+    if (im458 && strstr(im458->name, "Combine.framework/Combine")) {
+      uint64_t off458 = pc458 - im458->base;
+      if (off458 >= 0x15818ULL && off458 <= 0x1582cULL) {
+        hit458 = 1;
+        base458 = im458->base;
+      }
+    }
+    if (!hit458 && il458 && strstr(il458->name, "Combine.framework/Combine") &&
+        (lr458 - il458->base) == 0x15830ULL &&
+        (!im458 || (pc458 - im458->base) >= 0x4000000ULL)) {
+      hit458 = 1;
+      base458 = il458->base;
+    }
+    if (hit458) {
+      static volatile sig_atomic_t cbLeft458 = 24;
+      if (cbLeft458 > 0) {
+        cbLeft458--;
+        int _fd458 = decLogFd();
+        if (_fd458 >= 0) {
+          char _b458[256];
+          int _n458 = snprintf(_b458, sizeof(_b458),
+              "COMBINEFIX458 pc=%llx lr=%llx x1=%llx\n",
+              (unsigned long long)pc458, (unsigned long long)lr458,
+              (unsigned long long)(((ucontext_t *)uctx)->uc_mcontext->__ss.__x[1]));
+          if (_n458 > 0)
+            (void)write(_fd458, _b458, (size_t)_n458);
+        }
+      }
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = base458 + 0x15844ULL;
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[0] = 0;
+      decInHandler = 0;
+      decNest = 0;
+      return;
+    }
+  }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
    * handler pc+4 skips turned abort-traps into fallthrough). */
