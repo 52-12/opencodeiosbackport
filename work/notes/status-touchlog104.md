@@ -2484,3 +2484,23 @@ Device currently: touchlog104 installed.
 - Next: bisect manual-init (struct-only 503),
   post-window abort tier, DRV copy root (S=0xa08
   field-record layout vs real-init offsets).
+
+## touchlog502-510 addendum
+- 502 R1 manual-init OFF: WINDOW (winctx nz=9/launch,
+  key 390x844, hitTest hosting view). 503 struct-only
+  reintroduces TUPOPx7 -> 504 both OFF restored.
+- 505 FTPATCH fieldTypes shrink patch (trusted src).
+  506 growth patches suspect (8->32 wrong metas)
+  -> 507 shrink-only. Processes now live ~15-20s
+  (watchdog) vs 1-3s before; black window frontmost.
+- 508 R3 KP passthrough+no fabrication: neutral
+  (KPWALK-2=0, no storm, content still empty).
+- 509 R2 gmGuardReturn short-circuit: neutral
+  (subs still 0). 510 DRV guard stack logging added
+  (lazy.log stack= lines pending a bogus hit).
+- Frida live (17.18 matched pair; NSArray bridge broken
+  -> objc_msgSend pattern): hierarchy UIWindow>
+  UITransition>UIDropShadow>_UIHostingView(subs=0).
+  Body getter calls all happen <2s (pre-attach).
+- DSC patching infeasible in-process (kr=2/4).
+- Next: hvrows one-shot -> body box/DRV word live read.
