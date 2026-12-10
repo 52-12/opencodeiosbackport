@@ -445,6 +445,38 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
     }
   }
+  /* touchlog339: bogus os_unfair_lock_lock entry (x0 tiny/garbage
+   * lock addr from substituted-meta field offsets, seg373):
+   * skip lock acquisition, resume at lr (limp; lock not held). */
+  if (uctx && sig == SIGSEGV) {
+    uint64_t pcL = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    const struct imgRange *imgL339 = pcL ? imgLookup(pcL) : NULL;
+    if (imgL339 && imgNameContains(pcL, "libsystem_platform") &&
+        (pcL - imgL339->base) == 0x23bcULL) {
+      uint64_t *xrL = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x;
+      if (xrL[0] < 0x10000ULL) {
+        static volatile sig_atomic_t lockBogLeft = 16;
+        if (lockBogLeft > 0) {
+          lockBogLeft--;
+          int _fdLB = decLogFd();
+          if (_fdLB >= 0) {
+            char _bLB[192];
+            int _nLB = snprintf(_bLB, sizeof(_bLB),
+                                "LOCKBOGUS x0=%llx lr=%p\n",
+                                (unsigned long long)xrL[0],
+                                (void *)((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+            if (_nLB > 0)
+              (void)write(_fdLB, _bLB, (size_t)_nLB);
+          }
+        }
+        ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc =
+            hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+        decInHandler = 0;
+        decNest = 0;
+        return;
+      }
+    }
+  }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
    * handler pc+4 skips turned abort-traps into fallthrough). */
