@@ -76,6 +76,9 @@ static uintptr_t safeGetEnumTagSinglePayload(const void *v, unsigned empty,
 static void safeStoreEnumTagSinglePayload(void *v, unsigned tag,
                                           unsigned empty,
                                           const void *t); /* below */
+static const void *decStashArgs[16]; /* touchlog211: decoder stash */
+static int decStashN;
+static const void *decStashDesc;
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -6103,11 +6106,7 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
   return buf + 16;
 }
 
-/* touchlog211: decoder BoundGeneric stash for manual Dictionary
- * meta construction in v1 fallback. */
-static const void *decStashArgs[16];
-static int decStashN;
-static const void *decStashDesc;
+/* touchlog211: decoder BoundGeneric stash globals defined near top. */
 static const void *resolve_record_direct(const char *s, size_t n) {
   static int decLogLeft = 200;
   int doLog = decLogLeft > 0;
