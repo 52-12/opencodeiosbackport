@@ -1093,6 +1093,19 @@ Device currently: touchlog104 installed.
   KPWALK ok=1 then SILENT death (no DIELOG/crash log) —
   suspect handler re-entry _exit(42). Audit subagent running.
 - KP computed remains SOLVED across 234-236 deep launches.
+
+## touchlog237 (handler hardening; seg197 deep sled variant)
+- Silent-death audit: pre-first-write window at guardExact
+  strstr (unvalidated name deref) + global decInHandler
+  cross-thread false exits + sampler nesting.
+- 237: decInHandler -> __thread + decNest bounded nested
+  resume (pc:=lr, cap 8, NESTEDDIE then exit); guardExact uses
+  imgNameContains (pageMapped-validated); BEDAC sp1 stores
+  pageMapped-guarded; G0 memset range-checked; sampler skips
+  while decInHandler. decNest reset on clean entry.
+- seg197 (deep): PATMETA37, KP ok=1 x15 ok=-2 x0, NESTEDDIE 0
+  (no silent exit), death sig10 sled pc=0x108a44370
+  (fp=compat data page). Pop-mechanism subagent running.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
