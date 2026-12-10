@@ -7334,7 +7334,28 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   if (sjvGm == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
-    r = real_genericMetaFn(req, args, desc);
+    /* touchlog302: blocking Complete (req=0) self-await spins in
+     * core doInitialization for cyclic generics (State<->_Shared).
+     * Try non-blocking 0x101 first: suspension returns pattern
+     * instead of spinning; existing manual-complete path below
+     * then finishes it without the Allocating entry blocking. */
+    if (req == 0 && desc && descIsAppImage(desc)) {
+      struct MetaResp r101 = real_genericMetaFn(0x101, args, desc);
+      if (r101.meta) {
+        r = r101;
+        if (r.state == 0 && metaUsable(r.meta)) {
+          decPadPop(); /* touchlog244 */
+          if (gmIdx0 >= 0) gmFlyN = gmIdx0; /* touchlog293 */
+          onceGuardDepth = savedOGDgm;
+          return r;
+        }
+        /* pattern obtained without blocking: skip req=0 call */
+      } else {
+        r = real_genericMetaFn(req, args, desc);
+      }
+    } else {
+      r = real_genericMetaFn(req, args, desc);
+    }
     decPadPop(); /* touchlog244 */
     if (gmIdx0 >= 0) gmFlyN = gmIdx0; /* touchlog293 */
     onceGuardDepth = savedOGDgm;
