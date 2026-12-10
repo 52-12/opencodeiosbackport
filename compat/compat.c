@@ -2287,6 +2287,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           if (inKeyPathHook)
             goto die;
+          /* touchlog430: pop-resume mid-frame with abort-context regs
+           * manufactures garbage continuations (seg426-429 populate
+           * x7=0 death). Prefer guard-pad abandon when available. */
+          if (decJmpPtr && decGuardDepth > 0) {
+            decInHandler = 0;
+            siglongjmp(*decJmpPtr, sig);
+          }
           uc->uc_mcontext->__ss.__pc = fbPcA;
           uc->uc_mcontext->__ss.__sp = fbFA + 16;
           uc->uc_mcontext->__ss.__fp = fbNextA;
