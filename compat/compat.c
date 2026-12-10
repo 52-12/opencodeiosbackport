@@ -11599,9 +11599,17 @@ static const void *guarded_tuple_meta498(const void *const *elems, int ne,
       tm498 = patchTupleVWT(s, tm498);
       return tm498;
     }
-    if (tm498)
-      DECLOG("dec-tuple unusable req=%llx meta=%p",
-             (unsigned long long)reqs498[ri498], tm498);
+    if (tm498) {
+      int _fd498 = decLogFd();
+      if (_fd498 >= 0) {
+        char _b498[160];
+        int _n498 = snprintf(_b498, sizeof(_b498),
+            "dec-tuple unusable req=%llx meta=%p\n",
+            (unsigned long long)reqs498[ri498], tm498);
+        if (_n498 > 0)
+          (void)write(_fd498, _b498, (size_t)_n498);
+      }
+    }
   }
   return NULL;
 }
