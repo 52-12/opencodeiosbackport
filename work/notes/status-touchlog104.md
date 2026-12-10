@@ -1932,3 +1932,29 @@ Device currently: touchlog104 installed.
 - Deep segs 900-3210 lines. winctx probes still 0.
 - Next: identify null-call in 190e6b8 subtree
   (subagent), metaUsable class-word0 issue, FP-1.
+
+## touchlog341-405 summary
+- Layout: field-record resolution primary; MANUALINIT-S
+  sizes sane. LockIsolated/State complete reliably.
+- Pops verified: LOCKBOGUS/SCanBAIL/SCANBAIL/SUBSCBAIL/
+  SELFLOOPPOP/F3POP(+x19-x22 restore 384).
+- Silent deaths: pad truncation, stale decInHandler
+  cleared, chkstk clamped, release guards.
+- Helper SEGV: resume-at-lr x0=1 correct (382, f3frames).
+- PAC: inline pacda NOPs; top-level asm pacda works but
+  REAL signing regresses (plain-load readers) -> signVWd
+  identity (391). Stores stay plain + tier rescues.
+- INIT_TRAMP sret fix (398): write TypeLayout to *x8.
+- Completer overwrites VWT size with placeholder-based
+  layout (288->64hex40): restoreManLay stash/restore at
+  completer-return + checkState-owned + copy-helper
+  entry probes (402). Hex misread resolved (0x120=288).
+- Copy-site probes (392/393 BIN_PATCH brk): 190e558/
+  18e508c copies; SCR403 buf27 scratch redirect (403/405),
+  TAKE401 B1 take redirect+copyback, SHADRESTORE400
+  lr/fp shadow at 18e508c ret.
+- ASSOC NULL -> usable meta substitution (404).
+- Seg405: 2023 lines (was ~1200): past 190e6b8 subtree,
+  dies CONFFALSE/pc=0 wild at 137xxx frames. winctx 0.
+- Next: CONFFALSE conformsToProtocol, FP-1 window,
+  LazyState, pairing.
