@@ -1296,3 +1296,17 @@ Device currently: touchlog104 installed.
 - 260: KP garbage/unmapped/bad-size/isa -> -2 zeroed result
   (no real-walker fallback). seg238-240 mid deaths PATMETA10
   STRNULL -> wild-pc; RCA subagent running.
+
+## touchlog261-266 (pop validation; KP -2 tradeoff)
+- 261: wild-pc FP-pop-or-die at DIELOG site. 262: pop even
+  when lr mapped (stack garbage). 263: STRNULL FP-pop to app
+  (skip corrupted sharedUTF8 epilogue) — seg247 survived
+  STRNULL, seg248 longest (2526 lines) wedged at SceneWindow
+  getKeyPath ABORTPOP.
+- 264: resetOnceTokens on ABORTPOP + inKeyPathHook SIGABRT
+  exemption. 265: ABORTPOP in hook -> die (wedge containment).
+- 266: ANYINIT during KP getter -> longjmp abandon (KP -2 +
+  memo2) instead of epilogue-resume lock-park. Tradeoff:
+  subscript KP now -2 (zeroed) not ok=1. seg252 deep reached
+  Shared getter wild fault; seg253 mid core+140a5c.
+  Wedges converted to clean DIELOGs; deep rate ~1/3.
