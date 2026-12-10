@@ -124,7 +124,7 @@ public struct DebugReplaceableView: View {
                     let w = compat_probeQword(rawPtr, Int64(off), &d0, &vs)
                     var isSto = 0
                     if w >= 0x1_0000 && w & 7 == 0 {
-                        isSto = Int(compat_isStorageObj(w, baseMeta556))
+                        isSto = Int(compat_isStorageObj(w, UInt64(truncatingIfNeeded: baseMeta556)))
                     }
                     neigh += String(w, radix: 16) + "/" + String(d0, radix: 16) + "/" + String(vs, radix: 16) + "/" + String(isSto) + " "
                 }
