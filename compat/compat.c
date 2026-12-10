@@ -3081,8 +3081,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * island bl). B frame = nextA; slots: x19@fp-8 x20@fp-0x10
            * x22@fp-0x18 x23@fp-0x20 x24@fp-0x28 x25@fp-0x30 (subset
            * prologue, x21/x26-x28 untouched by B). */
-          if (riA && strstr(riA->name, "SwiftUI") &&
-              (rA - riA->base) == 0x1d1014ULL) {
+          if (0 && riA && strstr(riA->name, "SwiftUI") &&
+              (rA - riA->base) == 0x1d1014ULL) { /* touchlog523: SEPOST disabled (misfire suspect) */
             uint64_t bfp517 = nextA;
             if (bfp517 && pageMapped((const void *)bfp517) &&
                 pageMapped((const void *)(bfp517 + 8)) &&
