@@ -2563,17 +2563,30 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fd464, _b464, (size_t)_n464);
                 }
               }
-              /* touchlog465: do NOT restore x19/x20 from F slots
-               * (precondition_failure frame locals there, seg464
-               * x19=0x1930 garbage). Abort-time regs already hold
-               * update's live callee-saved values (ABI-preserved
-               * through vasprintf/free/abort chain). */
-              uc->uc_mcontext->__ss.__pc = riA->base + 0x4AD8ULL;
+              /* touchlog465/467: x19 was clobbered with attrID by
+               * fatal block (ldr w19,[x25]); abort-time x19!=this.
+               * Derive this=*(Ufp-0xe0) (update frame slot), x1 =
+               * expected meta [x22+8] (x22 live), x0 = zero page.
+               * Resume at AG+0x4ADC (SetOutputValue) per agspin.md. */
+              {
+                static unsigned char zeroPage467[4096];
+                uint64_t this467 = 0;
+                if (ufp464 && pageMapped((const void *)(ufp464 - 0xe0)))
+                  this467 = *(const uint64_t *)(ufp464 - 0xe0);
+                if (this467 && pageMapped((const void *)(this467 + 0x68)))
+                  uc->uc_mcontext->__ss.__x[19] = this467;
+                uint64_t x22_467 = uc->uc_mcontext->__ss.__x[22];
+                if (x22_467 && pageMapped((const void *)(x22_467 + 0x10)))
+                  uc->uc_mcontext->__ss.__x[1] =
+                      *(const uint64_t *)(x22_467 + 8);
+                uc->uc_mcontext->__ss.__x[0] = (uint64_t)zeroPage467;
+                uc->uc_mcontext->__ss.__pc = riA->base + 0x4ADCULL;
+              }
               uc->uc_mcontext->__ss.__sp = ufp464 - 0x70;
               uc->uc_mcontext->__ss.__fp = ufp464;
               uc->uc_mcontext->__ss.__lr =
                   hStrip(*(const uint64_t *)(ufp464 + 8));
-              uc->uc_mcontext->__ss.__x[0] = 0;
+              /* touchlog467: x0 already set to zero page above */
               decInHandler = 0;
               decNest = 0;
               return;
