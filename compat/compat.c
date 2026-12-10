@@ -1009,6 +1009,56 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
           xrS[0] = (uint64_t)emptyStr;
+          /* touchlog263: FP-pop past sharedUTF8+_converted frames to
+           * app caller (their epilogue saved-lr slots are corrupted
+           * on guard-abandoned stacks -> wild ret, seg238-240).
+           * x0=emptyStr x1=0 (count): append becomes no-op. */
+          {
+            uint64_t fS = uc->uc_mcontext->__ss.__fp;
+            uint64_t pfS = 0;
+            int triesS = 0, landedS = 0;
+            while (fS && triesS++ < 48 && pageMapped((void *)fS) &&
+                   pageMapped((void *)(fS + 8))) {
+              uint64_t nextS = *(const uint64_t *)fS;
+              uint64_t rS = hStrip(*(const uint64_t *)(fS + 8));
+              const struct imgRange *riS = rS ? imgLookup(rS) : NULL;
+              if (riS && strstr(riS->name, "OpenCode.app/OpenCode")) {
+                uint64_t c19S = 0, c20S = 0;
+                int haveS = 0;
+                if (pfS && pageMapped((void *)(pfS - 0x10))) {
+                  c19S = *(const uint64_t *)(pfS - 8);
+                  c20S = *(const uint64_t *)(pfS - 0x10);
+                  haveS = 1;
+                }
+                if (haveS &&
+                    ((c20S >= 0x10000ULL && !pageMapped((const void *)c20S)) ||
+                     (c19S >= 0x10000ULL && !pageMapped((const void *)c19S)))) {
+                  if (!nextS || nextS <= fS)
+                    break;
+                  pfS = fS;
+                  fS = nextS;
+                  continue;
+                }
+                uc->uc_mcontext->__ss.__pc = rS;
+                uc->uc_mcontext->__ss.__sp = fS + 16;
+                uc->uc_mcontext->__ss.__fp = nextS;
+                uc->uc_mcontext->__ss.__lr = rS;
+                xrS[1] = 0;
+                if (haveS) {
+                  xrS[19] = c19S;
+                  xrS[20] = c20S;
+                }
+                decInHandler = 0;
+                landedS = 1;
+                return;
+              }
+              if (!nextS || nextS <= fS)
+                break;
+              pfS = fS;
+              fS = nextS;
+            }
+            (void)landedS;
+          }
           uc->uc_mcontext->__ss.__pc = hStrip(lr);
           decInHandler = 0;
           return;
