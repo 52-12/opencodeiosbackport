@@ -986,6 +986,33 @@ Device currently: touchlog104 installed.
 - Death flavors race per launch: A BOX/UTF8, C recorder libobjc
   garbage receiver (same selector x1=0x19be5eca2), KP tail,
   lock spin. All downstream of GUARDLJ abandons in init/KP.
+
+## touchlog225-228 (walker ABI settled; ANYINIT/ASSIGN rescues)
+- Walker-ABI subagent (spawn-gate dumps of core+0x24e2d4 chain):
+  real chain getAtKeyPath(+0x179770) -> stub +0x3c7a44 ->
+  +0x3808f0 -> dispatcher +0x174e78 -> apply +0x175550 call site
+  core+0x175900. ABI: x8=sret, x0=CurValue PTR (always ptr),
+  x1=argData, x2=argSize, x3-x7 unset. Getter loader disc 0x6f72,
+  blraa disc 0x4a7e. Component getter -> thunk app+0x199b40c
+  (marshals arg-tail meta/wit + Cur words into B3A4/D470).
+- 225 (B3A4-direct ABI) built but DISCARDED uninstalled (wrong
+  for thunk entry). 226: walker ABI restored (kpCallGetter
+  x0=curPtr) + padded sret (>=256B; D470 sizes writes by assoc
+  Value meta, may exceed placeholder VWT size 8) + removed
+  gr0 copy-back (result always via x8).
+- KP computed still faults: inside D470, initializeWithCopy
+  with garbage dynMeta (dict existential words). Fault sites:
+  core+0x3f22e8 (ldrb [vwt+0x52], vwt garbage) and +0x3f22f8
+  (null-VWT path ldrb [x8], x8=0x52 trap).
+- 227: ANYINITRESCUE extended to +0x3f22f8 (+guardExact). Fires.
+- 228: ASSIGNRESCUE for assignWithCopy sibling null-VWT trap at
+  core+0x3f2274 (pc:=lr skip; src reg overwritten so memcpy
+  impossible) + guardExact. Fires 2x in seg181.
+- seg180 (227): reached KP tail again (1831 lines) but computed
+  KP still ok=-2 x17 -> next fault assign trap (now rescued);
+  seg181 (228) died recorder-flavor early (race). GUARDLJ census
+  + DependencyValues-pair-garbage subagents running.
+- Runner green every touchlog.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
