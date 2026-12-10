@@ -101,7 +101,10 @@ public struct DebugReplaceableView: View {
             buf.loadUnaligned(as: UInt.self)
         }
         guard raw != 0, raw & 0x7 == 0, raw >= 0x1_0000 else {
-            _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16))")
+            // touchlog510: include caller stack (origin of corrupt copies)
+            let syms = Thread.callStackSymbols
+            let top = syms.prefix(6).joined(separator: " | ")
+            _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16)) stack=\(top)")
             return AnyView(EmptyView())
         }
         return storage.makeAnyView()
