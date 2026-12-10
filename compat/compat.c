@@ -5659,8 +5659,12 @@ static const void *kpScanForPattern(uint64_t lr) {
         if (ci336 && strstr(ci336->name, "OpenCode.app/OpenCode") &&
             pageMapped(cand) && pageMapped((const char *)cand + 24)) { /* touchlog336: main-exe only */
           uint32_t bh = *(const uint32_t *)((const char *)cand + 20);
+          int32_t oo353 = *(const int32_t *)cand;
+          /* touchlog353: reject string literals etc: onceOff must
+           * be 0 or point at a mapped cache word. */
           if ((bh & 0x3F000000u) == 0 && (bh & 0xFFFFFFu) >= 8 &&
-              (bh & 0xFFFFFFu) <= 0x10000u && pc >= foundPc) {
+              (bh & 0xFFFFFFu) <= 0x10000u && pc >= foundPc &&
+              (oo353 == 0 || pageMapped((const char *)cand + oo353))) {
             found = cand;
             foundPc = pc;
           }
