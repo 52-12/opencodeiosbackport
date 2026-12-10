@@ -1230,3 +1230,20 @@ Device currently: touchlog104 installed.
 - Early RCA (248-250 segs): RELSKIP clusters = many distinct
   ptrs each double-released after tier resumes; BADPAD lines
   are declines at compat+0xde34 (retainGuarded) faults.
+
+## touchlog255 (generic validated pop + Tier G whitelist)
+- seg227 sled root: generic pc:=lr into APP epilogue (0x18f84)
+  with deep sp -> pair-rotated pop -> stack sled. Tier G also
+  seeded sled x20 via locals misread as saved regs.
+- 255: generic tail validated FP-pop when fp>sp+0x10 (pop to
+  slr frame, 241-validated restores; fallback raw resume);
+  Tier G restricted to lrOff {1a101e0,1a1044c}.
+- seg228 (deep): PATMETA37, KP ok, NO sled — death walk
+  DIELOG in caulk-misattributed garbage pc. Caulk subagent.
+- 242-254 recap: pad validation (242), decline reset (243),
+  pad-stack all sites (244), BADPAD2 diag (245, write() lost
+  in splice, restored 253), decline->die (246, reverted 251
+  fallthrough: die-at-decline killed deep launches),
+  ABANDON diag (252), saved-depth (243), cap-invalid-only
+  (249), conforms loop pop-break (250), release tracking +
+  KP memo2 (248), SIGABRT ungated + fakeKV noop (239).
