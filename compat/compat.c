@@ -493,6 +493,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                                  (unsigned long long)snapFpd,
                                  (unsigned long long)snapRaw58,
                                  (unsigned long long)snapRaw50, snapSm);
+              if (_n2 > 0)
+                (void)write(_fd2, _b2, (size_t)_n2);
           }
         }
         }
