@@ -327,6 +327,7 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
 uint64_t g_takeDest401, g_takeScr401, g_takeCopy401; /* touchlog401 */
+uint64_t g_scrDest403, g_scrBuf403, g_scrCopy403; /* touchlog403 */
 static void restoreManLay(const void *canon); /* touchlog402 fwd */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
@@ -1051,7 +1052,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isMov9 = (off9 == 0x190e94cULL);   /* mov x0,x23 */
       int isTake9 = (off9 == 0x18e51acULL);  /* blr take into B1 */
       int isMovB0 = (off9 == 0x18e51b0ULL);  /* mov x0,#0 after take */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0) {
+      int isMov5140 = (off9 == 0x18e5140ULL); /* ldr x8,[x28,#0x10] after buf27 copy */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1222,6 +1224,45 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             g_takeDest401 = 0; g_takeScr401 = 0; g_takeCopy401 = 0;
           }
           xr9[0] = 0; /* mov x0,#0 */
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (off9 == 0x18e513cULL) {
+          /* touchlog403: buf27 copy witness may exceed [vwt+0x40]
+           * allocation (arg-size derived offsets) -> redirect dest
+           * to scratch, copyback at 5140. */
+          uint64_t mC = xr9[2];
+          const void *vwtC = (mC && pageMapped((const void *)(mC - 8)))
+              ? (const void *)strip_pac(*(void *const *)(mC - 8)) : NULL;
+          uint64_t szC = (vwtC && pageMapped((const char *)vwtC + 0x48))
+              ? *(const uint64_t *)((const char *)vwtC + 0x40) : 0;
+          g_scrDest403 = xr9[0]; g_scrBuf403 = 0; g_scrCopy403 = 0;
+          if (szC && szC <= 0x10000) {
+            g_scrBuf403 = (uint64_t)malloc(1024);
+            if (g_scrBuf403) {
+              g_scrCopy403 = szC < 1024 ? szC : 1024;
+              xr9[0] = g_scrBuf403;
+            }
+          }
+          {
+            int fdC2 = decLogFd();
+            if (fdC2 >= 0) {
+              char bufC2[256];
+              int nC2 = snprintf(bufC2, sizeof(bufC2), "SCR403 dest=%p scr=%llx sz=%llx wit=%llx\n",
+                  (void *)g_scrDest403, (unsigned long long)g_scrBuf403,
+                  (unsigned long long)szC, (unsigned long long)xr9[8]);
+              if (nC2 > 0)
+                (void)write(fdC2, bufC2, (size_t)nC2);
+            }
+          }
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = (uint64_t)strip_pac((void *)xr9[8]);
+        } else if (isMov5140) {
+          if (g_scrBuf403 && g_scrDest403) {
+            memcpy((void *)g_scrDest403, (const void *)g_scrBuf403, (size_t)g_scrCopy403);
+            free((void *)g_scrBuf403);
+            g_scrDest403 = 0; g_scrBuf403 = 0; g_scrCopy403 = 0;
+          }
+          /* emulate ldr x8,[x28,#0x10] */
+          xr9[8] = *(const uint64_t *)(xr9[28] + 0x10);
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else {
           /* emulate blr x8 */
