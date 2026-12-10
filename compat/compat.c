@@ -469,6 +469,46 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               (void)write(_fdLB, _bLB, (size_t)_nLB);
           }
         }
+        /* touchlog349: pop past DSC caller (resume-at-lr faults on
+         * [x0+0x18] with x0=0 from garbage lock field, seg373). */
+        {
+          uint64_t fp349 = ((ucontext_t *)uctx)->uc_mcontext->__ss.__fp;
+          uint64_t pf349 = 0;
+          int hops349 = 0;
+          while (fp349 && hops349++ < 8 && pageMapped((void *)fp349) &&
+                 pageMapped((void *)(fp349 + 8))) {
+            uint64_t nxt349 = *(const uint64_t *)fp349;
+            uint64_t r349 = hStrip(*(const uint64_t *)(fp349 + 8));
+            if (r349 && pageMapped((const void *)r349)) {
+              uint64_t c19_349 = 0, c20_349 = 0;
+              int have349 = 0;
+              if (pf349 && pageMapped((void *)(pf349 - 0x10))) {
+                c19_349 = *(const uint64_t *)(pf349 - 8);
+                c20_349 = *(const uint64_t *)(pf349 - 0x10);
+                have349 = !(c19_349 >= 0x10000ULL &&
+                            !pageMapped((const void *)c19_349)) &&
+                          !(c20_349 >= 0x10000ULL &&
+                            !pageMapped((const void *)c20_349));
+              }
+              ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = r349;
+              ((ucontext_t *)uctx)->uc_mcontext->__ss.__sp = fp349 + 16;
+              ((ucontext_t *)uctx)->uc_mcontext->__ss.__fp = nxt349;
+              ((ucontext_t *)uctx)->uc_mcontext->__ss.__lr = r349;
+              xrL[0] = 0;
+              if (have349) {
+                xrL[19] = c19_349;
+                xrL[20] = c20_349;
+              }
+              decInHandler = 0;
+              decNest = 0;
+              return;
+            }
+            if (!nxt349 || nxt349 <= fp349)
+              break;
+            pf349 = fp349;
+            fp349 = nxt349;
+          }
+        }
         ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc =
             hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
         decInHandler = 0;
