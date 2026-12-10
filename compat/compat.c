@@ -2795,32 +2795,27 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     if (xs484 && pageMapped((const void *)xs484))
                       attr484 =
                           *(const uint32_t *)xs484;
-                    /* ctx top fix (keep chain link if mapped) */
+                    /* touchlog485: slot := this (live UpdateStack).
+                     * Root cause (update_attribute disasm): push at
+                     * AG+0x3edc stores sp+0x10|tag; abandoned inner
+                     * evals skip the 0x3fe0 restore, leaving slot
+                     * dangling at stale inner ctx (garbage fields).
+                     * Point slot at THIS eval's UpdateStack (real
+                     * [this+0x60] buffer / [this+0x68] depth, top =
+                     * attrID) -- no fabrication. */
                     uint64_t ka484 =
                         riA->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
                     uint64_t key484 = ~0ULL;
                     if (pageMapped((const void *)ka484))
                       key484 = *(const uint64_t *)ka484;
                     int ctxOk484 = 0;
-                    if (key484 < 0x10000) {
+                    if (key484 >= 0x100 && key484 < 0x200 && this467 &&
+                        pageMapped((const void *)(this467 + 0x68))) {
                       uint64_t tp484 = 0;
                       __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp484));
-                      uint64_t sp484 = 0;
                       if (tp484 &&
-                          pageMapped((const void *)(tp484 + key484 * 8)))
-                        sp484 = *(const uint64_t *)(tp484 + key484 * 8);
-                      uint64_t ctx484 = sp484 & ~1ULL;
-                      if (ctx484 &&
-                          pageMapped((const void *)(ctx484 + 0x68))) {
-                        static uint64_t agCtxArr484[8];
-                        uint64_t c10_484 =
-                            *(const uint64_t *)(ctx484 + 0x10);
-                        agCtxArr484[0] = attr484;
-                        *(uint64_t *)(ctx484 + 0x60) =
-                            (uint64_t)agCtxArr484;
-                        *(uint64_t *)(ctx484 + 0x68) = 1;
-                        if (!(c10_484 && pageMapped((const void *)c10_484)))
-                          *(uint64_t *)(ctx484 + 0x10) = 0;
+                          pageMapped((const void *)(tp484 + key484 * 8))) {
+                        *(uint64_t *)(tp484 + key484 * 8) = this467;
                         ctxOk484 = 1;
                       }
                     }
