@@ -2259,3 +2259,15 @@ Device currently: touchlog104 installed.
 - 460 seg: overlay loads fine, LazyState never reached
   (0 logs), death sig6 ABSCAN as before. winctx 0.
 - Next: C2 when reached, Combine/dispatch garbage.
+
+## touchlog459-461 addendum
+- 459 LazyState R2-A tick-box (device swiftc, needs
+  -l swiftSymbolsCompat). 460 seg: loads fine,
+  LazyState never reached (0 logs), sig6 ABSCAN.
+- FP1INST: delegate=SwiftUI.AppDelegate (H-a).
+- 461 ABORTPOP walk 48->256: ABORTPOPRESCUE fires
+  (seg461, pc=1029f37f4) then silent death (watchdog/
+  handler wedge). Seg461: 1378 lines. winctx 0.
+- Next: AG abort root (graph inconsistency from
+  substituted attribute values), LazyState verify
+  when reached, C2 R2/R3 when reached.
