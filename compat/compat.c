@@ -4083,6 +4083,17 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
   }
   allocLogLine("allocObject", meta, size, alignMask, r);
   relUntrack(r); /* touchlog248: address reuse clears released mark */
+  { /* touchlog314 discriminator: death after ALLOC? */
+    static volatile sig_atomic_t allocExitLeft = 400;
+    if (allocExitLeft > 0 && size >= 88 && size <= 512) {
+      allocExitLeft--;
+      int _fdAE = decLogFd();
+      if (_fdAE >= 0) {
+        const char *_mAE = "ALLOCEXIT\n";
+        (void)write(_fdAE, _mAE, strlen(_mAE));
+      }
+    }
+  }
   return r;
 }
 /* KeyPath getAt logging (diagnostic): 5.7 swift_getAtKeyPath PAC-
@@ -7714,6 +7725,22 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
     if (gmIdx2 >= 0) gmFlyN = gmIdx2; /* touchlog293 */
+  }
+  { /* touchlog314 discriminator: reached post-builder path */
+    static volatile sig_atomic_t gmRetLeft = 40;
+    if (gmRetLeft > 0) {
+      gmRetLeft--;
+      int _fdGR = decLogFd();
+      if (_fdGR >= 0) {
+        char _bGR[192];
+        int _nGR = snprintf(_bGR, sizeof(_bGR),
+                            "GMRET meta=%p state=%lu usable=%d\n", r.meta,
+                            (unsigned long)r.state,
+                            r.meta ? metaUsable(r.meta) : 0);
+        if (_nGR > 0)
+          (void)write(_fdGR, _bGR, (size_t)_nGR);
+      }
+    }
   }
   if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
     /* CompletionFunction-based completion (ppc path): allocate canonical
