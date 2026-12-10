@@ -3982,6 +3982,100 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
   }
   return r;
 }
+/* swift_getSingletonMetadata interposer (touchlog178): the app's
+ * CachedValue accessor (app+0x19a706c) gets its meta from the real
+ * 5.7 builder with no compat involvement. BEDAC (DictionaryStorage
+ * resize for CachedValues) sizes its stack temp from [VWT+0x40] of
+ * that meta and addresses entries with stride [VWT+0x48], while the
+ * resize loop hardcodes 56-byte entries. If the builder returns a
+ * pattern/archetype meta whose VWT size/stride are not 56, temp
+ * copies overflow into the saved self slot (bp-0xf0) -- observed
+ * *self/saved-slot corruption to core-static addresses. Log the
+ * reported size/stride; when not 56, install a cloned VWT with
+ * size=stride=56 (guarded write to [meta-8]). */
+typedef struct MetaResp (*singletonMetaFn)(uintptr_t, const void *);
+static singletonMetaFn real_singletonMetaFn;
+__attribute__((constructor)) static void init_singletonMeta(void) {
+  real_singletonMetaFn =
+      (singletonMetaFn)dlsym(RTLD_NEXT, "swift_getSingletonMetadata");
+  if (!real_singletonMetaFn)
+    real_singletonMetaFn =
+        (singletonMetaFn)dlsym(RTLD_NEXT, "_swift_getSingletonMetadata");
+}
+struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
+  struct MetaResp r;
+  if (!real_singletonMetaFn) {
+    r.meta = NULL;
+    r.state = 0xFF;
+    return r;
+  }
+  r = real_singletonMetaFn(req, desc);
+  if (r.meta && desc && pageMapped((const char *)desc + 12)) {
+    int isCV = 0;
+    int32_t relCV = *(const int32_t *)((const char *)desc + 8);
+    const char *nmCV = (const char *)desc + 8 + relCV;
+    if (relCV > -0x10000 && relCV < 0x100000 && pageMapped(nmCV)) {
+      for (int i = 0; i < 120 && pageMapped(nmCV + i) && nmCV[i]; i++) {
+        if (!strncmp(nmCV + i, "CachedValue", 11)) {
+          isCV = 1;
+          break;
+        }
+      }
+    }
+    if (isCV && pageMapped(r.meta) && pageMapped((const char *)r.meta - 8)) {
+      const void *vwtCV = *(void *const *)((const char *)r.meta - 8);
+      if (vwtCV && pageMapped(vwtCV) && pageMapped((const char *)vwtCV + 0x58)) {
+        uint64_t szCV = *(const uint64_t *)((const char *)vwtCV + 0x40);
+        uint64_t stCV = *(const uint64_t *)((const char *)vwtCV + 0x48);
+        uint32_t flCV = *(const uint32_t *)((const char *)vwtCV + 0x50);
+        int fixedCV = 0;
+        if (szCV != 56 || stCV != 56) {
+          unsigned char *cloned = (unsigned char *)malloc(0x60);
+          if (cloned && pageMapped((const void *)vwtCV) &&
+              pageMapped((const char *)vwtCV + 0x58)) {
+            memcpy(cloned, vwtCV, 0x60);
+            *(uint64_t *)(cloned + 0x40) = 56;
+            *(uint64_t *)(cloned + 0x48) = 56;
+            sigjmp_buf _jbCV;
+            sigjmp_buf *_prevCV = decJmpPtr;
+            decJmpPtr = &_jbCV;
+            if (sigsetjmp(_jbCV, 1) == 0) {
+              onceGuardDepth = onceTokDepth;
+              decGuardDepth++;
+              *(void **)((char *)r.meta - 8) = cloned;
+              decGuardDepth--;
+              fixedCV = 1;
+            } else {
+              decGuardDepth--;
+            }
+            decJmpPtr = _prevCV;
+            if (!fixedCV)
+              free(cloned);
+          }
+        }
+        static volatile sig_atomic_t sglLeft = 12;
+        if (sglLeft > 0) {
+          sglLeft--;
+          int fdCV = decLogFd();
+          if (fdCV >= 0) {
+            char bufCV[320];
+            int nCV = snprintf(bufCV, sizeof(bufCV),
+                               "SINGLETONCV meta=%p kind=%llx vwt=%p "
+                               "size=%llu stride=%llu flags=%x fixed=%d\n",
+                               r.meta,
+                               (unsigned long long)*(const uint64_t *)r.meta,
+                               vwtCV, (unsigned long long)szCV,
+                               (unsigned long long)stCV,
+                               (unsigned)flCV, fixedCV);
+            if (nCV > 0)
+              (void)write(fdCV, bufCV, (size_t)nCV);
+          }
+        }
+      }
+    }
+  }
+  return r;
+}
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
                                          const void *desc) {
