@@ -1517,9 +1517,11 @@ die: {
  * thread immediately before siglongjmp; tokens at/below onceGuardDepth
  * belong to live outer callouts and are left alone. */
 static void compat_resetOnceTokens(void) {
-  if (!onceArmed)
-    return; /* only tryWalk guard frames abandon swift_once callouts
-             * (gate restored touchlog144: unconditional reset regressed) */
+  /* touchlog192: gate removed. Floors are stacked at instantiation-
+   * chain guard sites (v1/DSINST/checkState/singleton/genericMeta/
+   * call_accessor/guarded_generic_meta); other sites clobber
+   * upward only (under-reset = safe). Per-token DONE/GEN/owner
+   * checks below protect live outer callouts. */
   int lo = onceGuardDepth;
   if (lo < 0)
     lo = 0;
@@ -3330,6 +3332,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     }
   }
   if (!res) {
+    int savedOGDv1 = onceGuardDepth;
     sigjmp_buf _jb;
     sigjmp_buf *_prev = decJmpPtr;
     decJmpPtr = &_jb;
@@ -3340,9 +3343,11 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
       m = callRealInContext(s, n, strip_pac(ctx), args);
       decGuardDepth--;
       decJmpPtr = _prev;
+      onceGuardDepth = savedOGDv1;
     } else {
       decGuardDepth--;
       decJmpPtr = _prev;
+      onceGuardDepth = savedOGDv1;
     }
     /* touchlog162 §5.3: with a table entry, accept real only if
      * usable (pattern buffers from real v1 are the original poison). */
@@ -3412,6 +3417,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         const void *cvDesc = (const void *)(dsAppBase + 0x1bf7ba8ULL);
         const void *dsDesc = (const void *)(dsCoreBase + 0x39ee48ULL);
         if (pageMapped(ckMeta) && pageMapped(cvDesc) && pageMapped(dsDesc)) {
+          int savedOGDds = onceGuardDepth;
           sigjmp_buf _jbDS;
           sigjmp_buf *_prevDS = decJmpPtr;
           decJmpPtr = &_jbDS;
@@ -3467,6 +3473,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
             struct DSResp dr = dsGen(0, dargs, dsDesc);
             decGuardDepth--;
             decJmpPtr = _prevDS;
+            onceGuardDepth = savedOGDds;
             if (dr.meta && dr.state == 0 && metaUsable(dr.meta))
               dsInst = dr.meta;
             {
@@ -3489,6 +3496,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
           } else {
             decGuardDepth--;
             decJmpPtr = _prevDS;
+            onceGuardDepth = savedOGDds;
             static volatile sig_atomic_t dsLogLeft2 = 8;
             if (dsLogLeft2 > 0) {
               dsLogLeft2--;
@@ -4418,6 +4426,7 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
   }
   if (!real_checkStateFn)
     return r;
+  int savedOGDcs = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
@@ -4427,9 +4436,11 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
     r = real_checkStateFn(req, meta);
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDcs;
   } else {
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDcs;
     if (doLog) {
       int fd = decLogFd();
       if (fd >= 0) {
@@ -4578,6 +4589,7 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
           memcpy(cloned, vwtCV, 0x60);
           *(uint64_t *)(cloned + 0x40) = targetCV;
           *(uint64_t *)(cloned + 0x48) = targetCV;
+          int savedOGDsc = onceGuardDepth;
           sigjmp_buf _jbCV;
           sigjmp_buf *_prevCV = decJmpPtr;
           decJmpPtr = &_jbCV;
@@ -4592,6 +4604,7 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
             decGuardDepth--;
           }
           decJmpPtr = _prevCV;
+          onceGuardDepth = savedOGDsc;
           if (!fixedCV)
             free(cloned);
         }
@@ -4688,6 +4701,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       size_t rl = typeref_record_len(cand);
       if (!rl)
         continue;
+      int savedOGDpm = onceGuardDepth;
       sigjmp_buf _jb2;
       sigjmp_buf *_prev2 = decJmpPtr;
       decJmpPtr = &_jb2;
@@ -4698,15 +4712,18 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         dm = resolve_record_direct(cand, rl);
         decGuardDepth--;
         decJmpPtr = _prev2;
+        onceGuardDepth = savedOGDpm;
       } else {
         decGuardDepth--;
         decJmpPtr = _prev2;
+        onceGuardDepth = savedOGDpm;
       }
       if (dm && metaLoose(dm)) {
         /* Try completion first: decoder pattern -> completed canonical
          * (valid for both EE8 6.2-offset readers and runtime). */
         const void *done = NULL;
         {
+          int savedOGDcm = onceGuardDepth;
           sigjmp_buf _jb9;
           sigjmp_buf *_prev9 = decJmpPtr;
           decJmpPtr = &_jb9;
@@ -4716,9 +4733,11 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
             done = compat_completeGeneric(desc, args, dm);
             decGuardDepth--;
             decJmpPtr = _prev9;
+            onceGuardDepth = savedOGDcm;
           } else {
             decGuardDepth--;
             decJmpPtr = _prev9;
+            onceGuardDepth = savedOGDcm;
           }
         }
         if (done && metaUsable(done)) {
@@ -4790,6 +4809,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   /* Guarded: the 5.7 builder faults (SIGSEGV) on some 6.2-supplied
    * patterns/args; catch and fall through to the table fallback below
    * instead of dying (or wedging in the fatal handler). */
+  int savedOGDgm = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
@@ -4802,11 +4822,13 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     r = real_genericMetaFn(req, args, desc);
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDgm;
   } else {
     gmFaultSig = sjvGm;
     gmFaulted = 1;
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDgm;
     static volatile sig_atomic_t gmFaultLeft = 40;
     if (gmFaultLeft > 0) {
       gmFaultLeft--;
@@ -5141,12 +5163,14 @@ static const void *call_accessor(const void *desc, const void *const *args,
   for (int i = 0; i < nargs && i < 8; i++)
     a[i] = args[i];
   struct MetaResp r;
+  int savedOGDca = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) != 0) {
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDca;
     FILE *_f = decLogFile();
     if (_f) {
       fprintf(_f, "dec-acc CRASH desc=%p acc=%p nargs=%d\n", desc,
@@ -5160,6 +5184,7 @@ static const void *call_accessor(const void *desc, const void *const *args,
   r = acc(0, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
   decGuardDepth--;
   decJmpPtr = _prev;
+  onceGuardDepth = savedOGDca;
   {
     FILE *_f = decLogFile();
     if (_f) {
@@ -5225,12 +5250,14 @@ static const void *guarded_generic_meta(const void *pat,
                                         const void *const *args) {
   if (!real_genericMetaFn)
     return NULL;
+  int savedOGDgg = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
   decJmpPtr = &_jb;
   if (sigsetjmp(_jb, 1) != 0) {
     decGuardDepth--;
     decJmpPtr = _prev;
+    onceGuardDepth = savedOGDgg;
     return NULL;
   }
   onceGuardDepth = onceTokDepth;
@@ -5238,6 +5265,7 @@ static const void *guarded_generic_meta(const void *pat,
   struct MetaResp r = real_genericMetaFn(0, args, pat);
   decGuardDepth--;
   decJmpPtr = _prev;
+  onceGuardDepth = savedOGDgg;
   return r.meta;
 }
 
