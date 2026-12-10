@@ -1247,3 +1247,15 @@ Device currently: touchlog104 installed.
   ABANDON diag (252), saved-depth (243), cap-invalid-only
   (249), conforms loop pop-break (250), release tracking +
   KP memo2 (248), SIGABRT ungated + fakeKV noop (239).
+
+## touchlog255-257 (pop validation; seg232 longest)
+- seg228 caulk death = handler pc+4 sled on DSC data ptr
+  misattributed to caulk inflated slot (segSize==0 fallback).
+- 255: generic validated pop (fp>sp) + Tier G lrOff whitelist
+  {1a101e0,1a1044c}. 256: fetch-fault FP-pop-or-die (intra
+  branch) + TierG x22!=0 + imgSegSize 16MB clamp. 257:
+  fetch-fault pop-or-die at generic tail (pc==lr sleds).
+- seg232 (257 deep): PATMETA37, KP ok x19, longest seg yet
+  (2396 lines); death pairbudget loop at core+0x3a5f1c/
+  5fd8/6060 x76ea. Dealloc-loop subagent running.
+- CRLF accident (252) normalized; compat.c now UTF-8/LF.
