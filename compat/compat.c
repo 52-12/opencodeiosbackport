@@ -1871,6 +1871,43 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                                           ri->base));
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
+        /* touchlog470: AG TLS-walk fault slot dump (who corrupted it) */
+        if (ri && strstr(ri->name, "AttributeGraph") &&
+            ((hStrip(pc) - ri->base) == 0xb668ULL ||
+             (hStrip(pc) - ri->base) == 0xb6a0ULL)) {
+          static volatile sig_atomic_t agTlsLeft = 8;
+          if (agTlsLeft > 0) {
+            agTlsLeft--;
+            uint64_t key470 = ~0ULL, slot470 = ~0ULL;
+            uint64_t c60_470 = ~0ULL, c68_470 = ~0ULL, c10_470 = ~0ULL;
+            uint64_t ka470 = ri->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+            if (pageMapped((const void *)ka470))
+              key470 = *(const uint64_t *)ka470;
+            if (key470 < 0x10000) {
+              uint64_t tp470 = 0;
+              __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp470));
+              if (tp470 && pageMapped((const void *)(tp470 + key470 * 8)))
+                slot470 = *(const uint64_t *)(tp470 + key470 * 8);
+            }
+            uint64_t ctx470 = slot470 & ~1ULL;
+            if (ctx470 && pageMapped((const void *)(ctx470))) {
+              if (pageMapped((const void *)(ctx470 + 0x60)))
+                c60_470 = *(const uint64_t *)(ctx470 + 0x60);
+              if (pageMapped((const void *)(ctx470 + 0x68)))
+                c68_470 = *(const uint64_t *)(ctx470 + 0x68);
+              if (pageMapped((const void *)(ctx470 + 0x10)))
+                c10_470 = *(const uint64_t *)(ctx470 + 0x10);
+            }
+            n = snprintf(buf, sizeof(buf),
+                "AGT469 key=%llx slot=%llx ctx60=%llx ctx68=%llx ctx10=%llx x8=%llx\n",
+                (unsigned long long)key470, (unsigned long long)slot470,
+                (unsigned long long)c60_470, (unsigned long long)c68_470,
+                (unsigned long long)c10_470,
+                (unsigned long long)xr[8]);
+            if (n > 0)
+              (void)write(fd, buf, (size_t)n);
+          }
+        }
       }
       ri = imgLookup(hStrip(lr));
       if (ri) {
