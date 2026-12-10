@@ -68,6 +68,7 @@ static bool pageMapped(const void *p); /* defined below; used by handler */
 static const void *strip_pac(const void *p); /* defined below */
 static void *compat_signVW(void *p, void *slot); /* defined below */
 static void *compat_signVWd(void *p, void *slot, uint64_t disc); /* below */
+static unsigned char *dsVWTClone(void); /* defined below */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -235,7 +236,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
                     offT == 0x36fb3cULL || offT == 0x36fb8cULL ||
-                    (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL));
+                    (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL) ||
+                    offT == 0x3e0f1cULL || offT == 0x3eceacULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -793,6 +795,48 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             return;
           }
         }
+        /* touchlog199: null-meta checkState chain rescues.
+         * Helper entry (+0x3e0f1c ldr [x0]) with x0=0 (completer
+         * read NULL generic arg from canon): return w0=0 via
+         * +0x3e1058. F3 slow path (+0x3eceac ldr [x20]) with
+         * x20=0: return {NULL, Abstract} via epilogue +0x3ed214
+         * (x1=0xFF; epilogue leaves x1 untouched, verified). */
+        if (sig == SIGSEGV) {
+          uint64_t woffN = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t *xrN = uc->uc_mcontext->__ss.__x;
+          if (woffN == 0x3e0f1cULL && xrN[0] == 0) {
+            static volatile sig_atomic_t nullLeft = 24;
+            if (nullLeft > 0) {
+              nullLeft--;
+              int _fdN = decLogFd();
+              if (_fdN >= 0) {
+                const char *_mN = "HELPERNULLRESCUE\n";
+                (void)write(_fdN, _mN, strlen(_mN));
+              }
+            }
+            xrN[0] = 0;
+            uc->uc_mcontext->__ss.__pc =
+                (uint64_t)dpc.dli_fbase + 0x3e1058ULL;
+            decInHandler = 0;
+            return;
+          }
+          if (woffN == 0x3eceacULL && xrN[20] == 0) {
+            static volatile sig_atomic_t nullLeft2 = 24;
+            if (nullLeft2 > 0) {
+              nullLeft2--;
+              int _fdN = decLogFd();
+              if (_fdN >= 0) {
+                const char *_mN = "F3NULLRESCUE\n";
+                (void)write(_fdN, _mN, strlen(_mN));
+              }
+            }
+            xrN[1] = 0xFF;
+            uc->uc_mcontext->__ss.__pc =
+                (uint64_t)dpc.dli_fbase + 0x3ed214ULL;
+            decInHandler = 0;
+            return;
+          }
+        }
         /* touchlog187: _DictionaryStorage.allocate auth rescues.
          * Sites in stdlib allocate (libswiftCore+0x36fxxx):
          * brk at +0x36fb20/+0x36fb74 = autda fail (disc 0x2e3f) on
@@ -810,7 +854,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             const void *candG = strip_pac((void *)xrG[8]);
             static volatile sig_atomic_t allocLeft = 24;
             if (isBrkG) {
-              if (candG && pageMapped(candG) &&
+              if (woffG == 0x36fb20ULL && dsVWTClone()) {
+                /* touchlog199: fabricated DS VWT (stride/size 56)
+                 * signed for this slot -- archetype pattern
+                 * [meta-8] strip-candidate is garbage. */
+                void *svG = compat_signVW(dsVWTClone(), (void *)xrG[20]);
+                xrG[16] = (uint64_t)svG;
+                xrG[8] = (uint64_t)svG;
+                candG = dsVWTClone();
+              } else if (candG && pageMapped(candG) &&
                   pageMapped((const char *)candG + 0x58)) {
                 xrG[16] = (uint64_t)candG;
                 xrG[8] = (uint64_t)candG;
@@ -851,6 +903,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               if (candG && pageMapped(candG) &&
                   pageMapped((const char *)candG + 0x48))
                 strideG = *(const uint64_t *)((const char *)candG + 0x48);
+              /* touchlog199: correct tail strides (Key 56 / Value
+               * 64) when candidate VWT template reports otherwise
+               * (CacheKey pattern stride reads 32). */
+              if (woffG == 0x36fb3cULL && strideG != 56)
+                strideG = 56;
+              if (woffG == 0x36fb8cULL && strideG != 64)
+                strideG = 64;
               xrG[8] = strideG;
               if (allocLeft > 0) {
                 allocLeft--;
@@ -1727,6 +1786,29 @@ static void *dsCopyVWT(void *dest, const void *src, const void *self) {
   (void)self;
   memcpy(dest, src, 56);
   return dest;
+}
+/* touchlog199: fabricated DS VWT clone (Any template, size/stride
+ * 56) for allocate() fb20 substitution when DS archetype pattern
+ * meta auth fails. */
+static unsigned char *dsVWTClone(void) {
+  static unsigned char *c;
+  if (!c) {
+    const void *anyM = anyMetadata();
+    const void *av =
+        (anyM && pageMapped((const char *)anyM - 8))
+            ? strip_pac(*(void *const *)((const char *)anyM - 8))
+            : NULL;
+    if (av && pageMapped(av) && pageMapped((const char *)av + 0x58)) {
+      c = (unsigned char *)malloc(0x60);
+      if (c) {
+        memcpy(c, av, 0x60);
+        *(uint64_t *)(c + 0x40) = 56;
+        *(uint64_t *)(c + 0x48) = 56;
+        *(uint32_t *)(c + 0x50) = 0x30007u;
+      }
+    }
+  }
+  return c;
 }
 
 static const char *typeref_lookup(const char *s, size_t *out_len) {
