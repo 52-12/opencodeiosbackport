@@ -3920,16 +3920,16 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
   kpStage = "entry";
   if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 0x20)) {
     kpStage = "kp-unmapped";
-    return 0;
+    return -2; /* touchlog260: garbage kp — real walker crashes too */
   }
   const unsigned char *k = (const unsigned char *)kp;
   uint32_t bh = *(const uint32_t *)(k + 24);
   size_t compSize = bh & 0xFFFFFFu;
   if (compSize < 4 || compSize > 0x10000u)
-    return 0;
+    return -2; /* touchlog260 */
   const void *isa = (const void *)kpStrip(*(void *const *)kp);
   if (!isa || !pageMapped((const char *)isa + 0x90))
-    return 0;
+    return -2; /* touchlog260 */
   const void *curMeta = (const void *)kpStrip(*(void *const *)((const char *)isa + 0x80));
   const void *valueMeta = (const void *)kpStrip(*(void *const *)((const char *)isa + 0x88));
   if (!kpMetaVWT(curMeta) || !kpMetaVWT(valueMeta))
