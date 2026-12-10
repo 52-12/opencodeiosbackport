@@ -1162,6 +1162,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
           compat_resetOnceTokens(); /* touchlog264: pop skips once-complete; reset owned tokens so next touch re-runs (seg248 wedge) */
+          /* touchlog265: abort inside getKeyPath hook/completer:
+           * popping skips completer unlock -> self-deadlock wedge
+           * (seg248/249). Die cleanly instead (diagnosable). */
+          if (inKeyPathHook)
+            goto die;
           uc->uc_mcontext->__ss.__pc = fbPcA;
           uc->uc_mcontext->__ss.__sp = fbFA + 16;
           uc->uc_mcontext->__ss.__fp = fbNextA;
