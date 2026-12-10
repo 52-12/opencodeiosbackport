@@ -1145,6 +1145,44 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
+        /* touchlog283: Shared getter (FFC4) witness-copy load
+         * `ldr x9,[x1,#0x38]` with x1 = packed-counts word (not a
+         * VWT*): intra pc+4 skip leaves stale x9 -> blr wild fetch
+         * (seg276). Pop FFC4 frame entirely (sret already zeroed
+         * by walker; caller gets zero result). Slots: x19@[fp-8],
+         * x20@[fp-0x10] (stp x20,x19,[sp,0x40], fp=sp+0x50). */
+        if ((offE == 0x1a101e4ULL || offE == 0x1a10174ULL)) {
+          uint64_t lrOff283 = hStrip(lr) ? (hStrip(lr) - appE->base) : 0;
+          uint64_t x1s283 = hStrip(xrE[1]);
+          uint64_t fp283 = uc->uc_mcontext->__ss.__fp;
+          if (lrOff283 == offE - 4 && fp283 && pageMapped((void *)fp283) &&
+              pageMapped((void *)(fp283 - 0x10)) &&
+              (!imgLookup(x1s283) || !pageMapped((const void *)x1s283))) {
+            uint64_t call283 = hStrip(*(const uint64_t *)(fp283 + 8));
+            if (call283 && pageMapped((const void *)call283)) {
+              xrE[19] = *(const uint64_t *)(fp283 - 8);
+              xrE[20] = *(const uint64_t *)(fp283 - 0x10);
+              uc->uc_mcontext->__ss.__sp = fp283 + 16;
+              uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fp283;
+              uc->uc_mcontext->__ss.__pc = call283;
+              uc->uc_mcontext->__ss.__lr = call283;
+              xrE[0] = 0;
+              {
+                static volatile sig_atomic_t ffcLeft = 16;
+                if (ffcLeft > 0) {
+                  ffcLeft--;
+                  int _fdF = decLogFd();
+                  if (_fdF >= 0) {
+                    const char *_mF = "FFC4POP\n";
+                    (void)write(_fdF, _mF, strlen(_mF));
+                  }
+                }
+              }
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
         /* touchlog274/276/279: insert-slot bitmap store / insert
          * store with codeptr storage. Slot is TAIL-called from grow
          * fn (saved-lr inherited = insert return 0x19bb78c), so
