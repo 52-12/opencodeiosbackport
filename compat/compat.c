@@ -6328,6 +6328,12 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       break;
     }
   }
+  /* touchlog307: heap root-class pattern copies (super==NULL, not in
+   * any image) manual-init even when not in completeCache -- real
+   * initClassMetadata2 spins awaiting on these (seg312/313). */
+  if (!ours && self && pageMapped((const char *)self + 16) &&
+      *(void **)((const char *)self + 8) == NULL && !imgLookup((uint64_t)self))
+    ours = 2; /* heap root: proceed to manual layout below */
   if (!ours) {
     static volatile sig_atomic_t mbLeft = 10;
     if (mbLeft > 0) {
