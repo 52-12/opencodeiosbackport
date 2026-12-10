@@ -1205,3 +1205,28 @@ Device currently: touchlog104 installed.
   ActivityKit/WidgetKit/ForEach.create; PlugIns stripped) +
   env-map.md (SpringBoard-attach watchdog, touch ladder ships
   ungated, 4096 alloc floor jetsam risk, touches.log unbounded).
+
+## touchlog242-254 (pad validation/stack saga)
+- 242: pre-longjmp pad validation (decode via tpidrro key).
+  platform+0x1930 = _longjmp+0x48 ldr xzr,[x12] on dead pads.
+- 243: decline reset + saved-depth abandon (call_accessor/
+  guarded_generic_meta inverted sites).
+- 244: generation pad-stack all 27 sites + handler truncation
+  walk (validate decode, land compat lr).
+- 245: BADPAD2 diagnostics (write() spliced out by fix245c,
+  restored 253). Fresh pads: spd decode OK, lrd garbage.
+- 246: decline -> die (deep launches died at BADPAD early
+  stage instead). 247: ABANDON diag. 248: released-ptr
+  tracking (RELSKIP fires x16/launch early) + KP (rootM,valM)
+  memo. 249: cap only invalid-pad declines (valid landings
+  unlimited; BOX-retain accumulations were false-capped).
+- 250: same-pc>8 FP-pop break in intra pc+=4 branch
+  (conforms retry loop). 251: decline fallthrough restored
+  (die-at-decline killed deep launches seg219-223).
+- 252: ABANDON diag + utf8 normalize (CRLF accident fixed).
+- 253: BADPAD2 write restored. 254: multi-mask lr trial
+  (PAC residue bits 36-47). seg227 deep: PATMETA36 KP ok
+  x18, death sled pc=stack 0x16b397bfd. Tail subagent.
+- Early RCA (248-250 segs): RELSKIP clusters = many distinct
+  ptrs each double-released after tier resumes; BADPAD lines
+  are declines at compat+0xde34 (retainGuarded) faults.
