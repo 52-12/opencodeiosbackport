@@ -1401,3 +1401,25 @@ Device currently: touchlog104 installed.
   INITB follows, then core spins). Subagent analyzing
   0x3e7644 identity + alternatives (req=1 pattern return,
   dependency pre-completion). winctx still 0.
+
+## touchlog297-311 (GM guard -> manual init chain)
+- 297: guard returns req=0x101 pattern. 298: exits ok
+  (fresh buffers). 299/300: desc memo + depth cap 3.
+  301: pattern+Complete. 302: req=0->0x101 first.
+  303: hybridized pattern. 304: manual-complete in guard.
+  All still spin core+0x3e7644 (doInitialization loop).
+- 305: INITREENTER (id,self) guard -- never fires
+  (fresh canon per retry). 306: MANUALBAIL diag:
+  all not-ours root classes super=NULL.
+- 307: manual-init heap root classes (super NULL, heap).
+  308: manual-init heap structs. MANUALINIT x14-39.
+- 309/310: desc-keyed INITREENTER-DESC guard (desc from
+  self+0x40/-0x30): fires for LockIsolated; manual
+  layout declines (garbage align) -> skip-real.
+- 311: align clamp -> LockIsolated MANUALINIT size=88,
+  COMPLETE ok, ALLOC size=88 -- then SILENT death
+  (no FATAL/DIELOG/NESTEDDIE; seg317/319 deterministic;
+  seg318 early park bgbeat-only; seg320 BADPAD+fetch
+  HOOKSEC death). Post-COMPLETE silent death is next.
+  Suspects: nested-handler _exit(42) with log write
+  faulting, or watchdog. winctx still 0.
