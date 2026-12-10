@@ -4474,7 +4474,7 @@ void *fp1ProbeMain446(void *unused) {
   /* touchlog448/449: instance-level delegate inspection via msgSend
    * (delayed: sharedApplication is nil at thread spawn). */
   {
-    struct timespec ts449 = {2, 0};
+    struct timespec ts449 = {0, 300000000L}; /* touchlog450: app dies <2s in init chaos */
     nanosleep(&ts449, NULL);
     typedef void *(*msgSendFn)(void *, void *, ...);
     msgSendFn msgSend = (msgSendFn)dlsym(RTLD_DEFAULT, "objc_msgSend");
