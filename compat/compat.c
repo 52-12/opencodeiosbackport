@@ -342,6 +342,13 @@ uint64_t g_stateMeta425; /* touchlog425: last State meta from 190e608 probe */
 uint64_t g_174Dest427, g_174Scr427, g_174Copy427; /* touchlog427 */
 uint64_t g_c2Dest439, g_c2Scr439, g_c2Copy439; /* touchlog439 */
 static void restoreManLay(const void *canon); /* touchlog402 fwd */
+/* touchlog481: delayed main-thread resumer for Frida capture */
+void *agResumeMain480(void *arg) {
+  extern kern_return_t thread_resume(unsigned int);
+  sleep(5);
+  thread_resume((unsigned int)(uintptr_t)arg);
+  return NULL;
+}
 /* touchlog478: runtime-patched AG precondition_failure entry */
 static uint64_t gPfAddr478;
 static uint32_t gPfOrig478;
@@ -3001,14 +3008,26 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   }
                 }
               }
-              /* touchlog480: freeze for Frida attach (pf#2 capture) */
+              /* touchlog480/481: freeze main thread for Frida attach
+               * (SIGSTOP broke Gum injection; thread_suspend is the
+               * normal attach state). Resumer pthread SIGCONTs us
+               * after 5s so hooks are live by then. */
               {
                 int _fd480 = decLogFd();
                 if (_fd480 >= 0) {
                   const char *_m480 = "AGSTOP480\n";
                   (void)write(_fd480, _m480, strlen(_m480));
                 }
-                kill(getpid(), SIGSTOP);
+                extern kern_return_t thread_suspend(unsigned int);
+                extern kern_return_t thread_resume(unsigned int);
+                static unsigned int agThr480;
+                agThr480 = mach_thread_self();
+                extern void *agResumeMain480(void *);
+                pthread_t th480;
+                if (pthread_create(&th480, NULL, agResumeMain480,
+                                   (void *)(uintptr_t)agThr480) == 0)
+                  pthread_detach(th480);
+                thread_suspend(agThr480);
               }
               decInHandler = 0;
               decNest = 0;
