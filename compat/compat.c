@@ -5492,8 +5492,11 @@ static const void *compat_getKeyPathCommon(const void *pattern,
           return fab;
         /* fall through with recovered pattern as impl input */
         pattern = rec;
-      } else if (gkpTemplate) {
-        return compat_retainGuarded((void *)gkpTemplate);
+      } else {
+        /* touchlog329: unrecovered bogus (block-capture) pattern:
+         * NULL kp (walker -2s; AG identity-only) beats wrong-template
+         * clone (null-call wild death seg357-360). */
+        return NULL;
       }
     }
   }
