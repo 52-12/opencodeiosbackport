@@ -7319,6 +7319,22 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     if (!manualFieldLayout341(tl, self, 0, (unsigned)i, &lay341))
       return 0; /* touchlog341: never invent sizes */
     uint64_t fsz = lay341.size;
+    { /* touchlog344 discriminator */
+      static volatile sig_atomic_t frLeft = 24;
+      if (frLeft > 0) {
+        frLeft--;
+        int _fdFR = decLogFd();
+        if (_fdFR >= 0) {
+          char _bFR[224];
+          int _nFR = snprintf(_bFR, sizeof(_bFR),
+                              "FIELDRESOLVE-S i=%lu tl=%p src=%d size=%llu align=%u\n",
+                              (unsigned long)i, tl, lay341.src,
+                              (unsigned long long)fsz, lay341.alignMask);
+          if (_nFR > 0)
+            (void)write(_fdFR, _bFR, (size_t)_nFR);
+        }
+      }
+    }
     uint32_t fl = lay341.flags;
     uint32_t fextra = lay341.extra;
     uint64_t fm = (uint64_t)lay341.alignMask;
