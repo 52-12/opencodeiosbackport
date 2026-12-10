@@ -537,6 +537,75 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
     }
   }
+  /* touchlog551: MC size-read brk sites (app 0x2fb7c0/0x2fb808).
+   * Emulate ldr x9,[VWT,#0x40]; if size==0 recompute from generic
+   * args [meta+0x10]/[meta+0x18] (MODCONTENT layout: content@0,
+   * modifier@align_up(size0,align1)). Site1: meta=x23,vwt=x24.
+   * Site2: meta=x0,vwt=x8. */
+  if (sig == SIGTRAP && uctx) {
+    ucontext_t *_ucZ = (ucontext_t *)uctx;
+    uint64_t pcZ = hStrip(_ucZ->uc_mcontext->__ss.__pc);
+    const struct imgRange *appZ = imgLookup(pcZ);
+    if (appZ && strstr(appZ->name, "OpenCode.app/OpenCode")) {
+      uint64_t offZ = pcZ - appZ->base;
+      if (offZ == 0x2fb7c0ULL || offZ == 0x2fb808ULL) {
+        uint64_t *xrZ = _ucZ->uc_mcontext->__ss.__x;
+        const void *metaZ = (offZ == 0x2fb7c0ULL) ? (const void *)xrZ[23]
+                                                  : (const void *)xrZ[0];
+        const void *vwtZ = (offZ == 0x2fb7c0ULL) ? (const void *)xrZ[24]
+                                                : (const void *)xrZ[8];
+        uint64_t szZ = ~0ULL;
+        if (vwtZ && pageMapped((const char *)vwtZ + 0x40))
+          szZ = *(const uint64_t *)((const char *)vwtZ + 0x40);
+        if (szZ == 0 && metaZ && pageMapped(metaZ) &&
+            pageMapped((const char *)metaZ + 0x18)) {
+          const void *a0Z = strip_pac(*(void *const *)((const char *)metaZ + 0x10));
+          const void *a1Z = strip_pac(*(void *const *)((const char *)metaZ + 0x18));
+          uint64_t s0Z = ~0ULL, s1Z = ~0ULL, al1Z = 1;
+          if (a0Z && pageMapped(a0Z) && pageMapped((const char *)a0Z - 8)) {
+            uint64_t v0Z = (uint64_t)(uintptr_t)strip_pac(*(void *const *)((const char *)a0Z - 8));
+            if (v0Z && pageMapped((const void *)(v0Z + 0x40))) s0Z = *(const uint64_t *)(v0Z + 0x40);
+          }
+          if (a1Z && pageMapped(a1Z) && pageMapped((const char *)a1Z - 8)) {
+            uint64_t v1Z = (uint64_t)(uintptr_t)strip_pac(*(void *const *)((const char *)a1Z - 8));
+            if (v1Z && pageMapped((const void *)(v1Z + 0x54))) {
+              s1Z = *(const uint64_t *)(v1Z + 0x40);
+              al1Z = (uint64_t)(*(const uint32_t *)((const char *)v1Z + 0x50) & 0xFFu) + 1;
+              if (al1Z & (al1Z - 1)) al1Z = 1;
+            }
+          }
+          if (s0Z != ~0ULL && s1Z != ~0ULL && s0Z <= 0x100000ULL &&
+              s1Z <= 0x100000ULL) {
+            uint64_t totZ = ((s0Z + al1Z - 1) & ~(al1Z - 1)) + s1Z;
+            xrZ[9] = totZ;
+            static volatile sig_atomic_t mcSz551Left = 24;
+            if (mcSz551Left > 0) {
+              mcSz551Left--;
+              int _fdZ = decLogFd();
+              if (_fdZ >= 0) {
+                char _bZ[320];
+                int _nZ = snprintf(_bZ, sizeof(_bZ),
+                    "MCSZ551 site=%llx meta=%p a0sz=%llx a1sz=%llx al1=%llx tot=%llx\n",
+                    (unsigned long long)offZ, metaZ,
+                    (unsigned long long)s0Z, (unsigned long long)s1Z,
+                    (unsigned long long)al1Z, (unsigned long long)totZ);
+                if (_nZ > 0)
+                  (void)write(_fdZ, _bZ, (size_t)_nZ);
+              }
+            }
+          } else {
+            xrZ[9] = 0;
+          }
+        } else {
+          xrZ[9] = (szZ == ~0ULL) ? 0 : szZ;
+        }
+        _ucZ->uc_mcontext->__ss.__pc = pcZ + 4;
+        decInHandler = 0;
+        decNest = 0;
+        return;
+      }
+    }
+  }
   /* touchlog478: AG pf-entry brk trap -- log pf#2 caller/thread, skip
    * pacibsp (pf is noreturn; abort handles the rest). */
   if (sig == SIGTRAP && uctx && gPfAddr478) {
