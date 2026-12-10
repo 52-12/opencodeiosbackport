@@ -3482,14 +3482,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             decInHandler = 0;
             siglongjmp(*decJmpPtr, sig);
           }
-          /* touchlog431/463: restore x19/x20 ONLY from callee saved
-           * slots (x21-x28 slots are locals garbage when callee is
-           * leaf asm like objc_msgSend -- seg462 x25 garbage). */
-          if (fbPf431 && pageMapped((const void *)(fbPf431 - 0x10))) {
-            uc->uc_mcontext->__ss.__x[19] =
-                *(const uint64_t *)(fbPf431 - 8);
-            uc->uc_mcontext->__ss.__x[20] =
-                *(const uint64_t *)(fbPf431 - 0x10);
+          /* touchlog431/463/514: restore x19-x26 from callee saved
+           * slots with CANONICAL map (x19@fp-0x10 x20@fp-8 x21@fp-0x20
+           * x22@fp-0x18 x23@fp-0x30 x24@fp-0x28 x25@fp-0x40 x26@fp-0x38;
+           * seg462 garbage came from pair-swapped generic map).
+           * x27/x28 untouched (often unsaved locals). */
+          if (fbPf431 && pageMapped((const void *)(fbPf431 - 0x40))) {
+            uint64_t *xr514 = uc->uc_mcontext->__ss.__x;
+            xr514[19] = *(const uint64_t *)(fbPf431 - 0x10);
+            xr514[20] = *(const uint64_t *)(fbPf431 - 0x08);
+            xr514[21] = *(const uint64_t *)(fbPf431 - 0x20);
+            xr514[22] = *(const uint64_t *)(fbPf431 - 0x18);
+            xr514[23] = *(const uint64_t *)(fbPf431 - 0x30);
+            xr514[24] = *(const uint64_t *)(fbPf431 - 0x28);
+            xr514[25] = *(const uint64_t *)(fbPf431 - 0x40);
+            xr514[26] = *(const uint64_t *)(fbPf431 - 0x38);
           }
           /* touchlog462: resume diagnostics (seg461 silent death after pop) */
           {
