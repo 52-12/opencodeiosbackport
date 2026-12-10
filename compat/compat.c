@@ -7951,6 +7951,7 @@ static const void *compat_completeGenericInner(const void *desc,
     *(uint64_t *)(canon + 0) = 0; /* completer sets class isa/Data */
     *(void **)(canon + 8) = NULL; /* superclass: completer fills */
     *(uint32_t *)(canon + 40) = *(const uint32_t *)(pat + 0x14);
+    *(uint32_t *)(canon + 0x14) = *(const uint32_t *)(pat + 0x14); /* touchlog380: 6.2 flags offset dual-write */
     *(uint32_t *)(canon + 56) = (negW + posW) * 8;
     *(uint32_t *)(canon + 60) = negW * 8;
     *(void **)(canon + 64) = (void *)(uintptr_t)((uint64_t)desc &
