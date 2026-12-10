@@ -45,6 +45,10 @@ func compat_probeQword(_ base: UnsafeRawPointer, _ off: Int64,
                        _ d0: UnsafeMutablePointer<UInt64>,
                        _ vs: UnsafeMutablePointer<UInt64>) -> UInt64
 
+@_silgen_name("compat_isStorageObj")
+func compat_isStorageObj(_ cand: UnsafeRawPointer,
+                         _ base: UnsafeRawPointer) -> Int32
+
 private func _lazyLog(_ s: String) {
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("lazy.log")
     let data = Data((s + "\n").utf8)
@@ -111,13 +115,21 @@ public struct DebugReplaceableView: View {
             let top = syms.prefix(6).joined(separator: " | ")
             // touchlog554: neighbour words around &self (AG buffer layout)
             var neigh = ""
+            let baseMeta556 = unsafeBitCast(
+                DebugReplaceableViewStorageBase.self, to: UInt.self)
             withUnsafePointer(to: self) { base in
                 let rawPtr = UnsafeRawPointer(base)
                 for off in stride(from: -64, through: 56, by: 8) {
                     var d0: UInt64 = 0
                     var vs: UInt64 = 0
                     let w = compat_probeQword(rawPtr, Int64(off), &d0, &vs)
-                    neigh += String(w, radix: 16) + "/" + String(d0, radix: 16) + "/" + String(vs, radix: 16) + " "
+                    var isSto = 0
+                    if w >= 0x1_0000 && w & 7 == 0 {
+                        isSto = Int(compat_isStorageObj(
+                            UnsafeRawPointer(bitPattern: w)!,
+                            UnsafeRawPointer(bitPattern: baseMeta556)!))
+                    }
+                    neigh += String(w, radix: 16) + "/" + String(d0, radix: 16) + "/" + String(vs, radix: 16) + "/" + String(isSto) + " "
                 }
             }
             _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16)) neigh=\(neigh) stack=\(top)")

@@ -11857,6 +11857,26 @@ uint64_t compat_probeQword(const void *base, int64_t off, uint64_t *deref0,
   return w;
 }
 
+/* touchlog556: is_storage_obj -- walk isa superclass chain looking
+ * for storageBaseMeta (stripped compares). */
+int compat_isStorageObj(const void *cand, const void *storageBaseMeta) {
+  if (!cand || !storageBaseMeta || !pageMapped(cand))
+    return 0;
+  uint64_t want = (uint64_t)(uintptr_t)strip_pac(storageBaseMeta);
+  uint64_t isa = (uint64_t)(uintptr_t)strip_pac(
+      *(const void *const *)cand);
+  for (int step = 0; step < 16; step++) {
+    if (!isa || isa < 0x10000ULL || !pageMapped((const void *)(uintptr_t)isa) ||
+        !pageMapped((const void *)(uintptr_t)(isa + 8)))
+      return 0;
+    if (isa == want)
+      return 1;
+    isa = (uint64_t)(uintptr_t)strip_pac(
+        *(const void *const *)(uintptr_t)(isa + 8));
+  }
+  return 0;
+}
+
 /* touchlog540: ModifiedContent VMa wrapper (GOT-rebound in patch.py).
  * Real DSC accessor may return size-0 template meta when supplied
  * parent args are pattern copies; complete it here with caller args
