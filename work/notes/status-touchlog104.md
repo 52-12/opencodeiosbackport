@@ -2233,3 +2233,20 @@ Device currently: touchlog104 installed.
 - Segs 452-457: 1300-1700 lines variance. winctx 0.
 - Next: LazyState tick-box; C2 when reached; FP-1 done.
 
+
+## touchlog453-458 addendum
+- 453 KPJUMP453 SwiftUI KP-read epilogue jump (offset
+  wrong; 454 fix 0xFC85D4/0xFC8600). Never fired:
+  imgRanges cap 160 excluded DSC SwiftUI.
+- 455 KPMIX diagnostics (never fired, same reason).
+- 456 imgRanges cap 1200 + KPJUMP target nil-path
+  0xFC8528. DSC SwiftUI now mapped.
+- 457 getWitnessTable args-sanitize + v==conf check
+  (never fired). 458 COMBINEFIX458 CompactMap destroy
+  skip (Combine+0x1582c blraa / lr+0x15830 -> epilogue
+  +0x15844): never fired in sample (variance).
+- Segs 453-458: 1300-2756 lines. Deaths rotate:
+  sig6 ABSCAN abort-pop chains, Combine garbage blr,
+  DSC dispatch samepc loop. winctx still 0.
+- Next: LazyState tick-box overlay; keep grinding
+  Combine/dispatch garbage-fault rescues.
