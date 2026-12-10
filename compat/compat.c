@@ -6930,31 +6930,111 @@ struct completeCacheEntry {
 };
 static struct completeCacheEntry completeCache[64];
 static volatile int completeCacheNext;
-/* touchlog340: field size from VWT (meta entry: [tl-8]+0x40;
- * VWT entry: [tl+0x40]); sane-bounded, else word0 clamp. */
-static uint64_t manualFieldSize(const void *tl) {
-  if (!tl || !pageMapped(tl))
-    return 64;
-  if (pageMapped((const char *)tl - 8)) {
-    const void *vwt =
-        (const void *)strip_pac(*(void *const *)((const char *)tl - 8));
-    if (vwt && pageMapped(vwt) && pageMapped((const char *)vwt + 0x48)) {
-      uint64_t s1 = *(const uint64_t *)((const char *)vwt + 0x40);
-      if (s1 > 0 && s1 <= 0x10000)
-        return s1;
+/* touchlog340/341: fieldTypes[i] is TypeLayout* (&VWT.size).
+ * tlSanity validates; placeholder entries recovered via arg
+ * reverse-match + compat_completeGeneric (subagent RCA). */
+static const void *compat_completeGeneric(const void *desc,
+                                          const void *const *args,
+                                          const void *builderBuf);
+struct FieldLayout341 { uint64_t size; uint32_t alignMask; uint32_t extra; uint32_t flags; int src; };
+static int tlSanity341(const void *tl, struct FieldLayout341 *o) {
+  if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x18))
+    return 0;
+  uint64_t sz = *(const uint64_t *)tl;
+  uint64_t st = *(const uint64_t *)((const char *)tl + 8);
+  uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
+  uint32_t am = fl & 0xFFu;
+  if (fl & 0x400000u)
+    return 0; /* Incomplete template VWT */
+  if (am & (am + 1u))
+    return 0; /* alignMask must be 2^k-1 */
+  if (sz > 0x100000 || st > 0x100000 || (st && st < sz))
+    return 0;
+  o->size = sz;
+  o->alignMask = am;
+  o->extra = *(const uint32_t *)((const char *)tl + 0x14);
+  o->flags = fl;
+  o->src = 0;
+  return 1;
+}
+static int layoutFromMeta341(const void *m, int isClass,
+                             struct FieldLayout341 *o) {
+  if (!m || !pageMapped(m) || !pageMapped((const char *)m + 0x58))
+    return 0;
+  const void *desc = NULL;
+  if (isClass) {
+    desc = (const void *)strip_pac(*(void *const *)((const char *)m + 0x40));
+    if (!desc || !pageMapped(desc))
+      desc = (const void *)strip_pac(
+          *(void *const *)((const char *)m - 0x30));
+  } else {
+    desc = (const void *)strip_pac(*(void *const *)((const char *)m + 8));
+  }
+  if (!desc || !pageMapped(desc) || !pageMapped((const char *)desc + 40))
+    return 0;
+  const void *argsArr = (const void *)((const char *)m + (isClass ? 0x50 : 0x10));
+  sigjmp_buf _jbL;
+  decPadPush(&_jbL);
+  const void *canon = NULL;
+  if (sigsetjmp(_jbL, 1) == 0) {
+    canon = compat_completeGeneric(desc, (const void *const *)argsArr, m);
+    decPadPop();
+  } else {
+    decPadPop();
+  }
+  if (!canon || !metaUsable(canon) || canon == m)
+    return 0;
+  if (!pageMapped((const char *)canon - 8))
+    return 0;
+  const void *tl2 = (const void *)((const char *)strip_pac(
+                                       *(void *const *)((const char *)canon - 8)) +
+                                   0x40);
+  if (!tlSanity341(tl2, o))
+    return 0;
+  o->src = 1;
+  return 1;
+}
+static int manualFieldLayout341(const void *tl, void *self, int isClass,
+                                struct FieldLayout341 *o) {
+  if (tlSanity341(tl, o))
+    return 1;
+  if (!self || !pageMapped(self))
+    return 0;
+  uint64_t want = (uint64_t)strip_pac(tl);
+  /* scan arg regions for meta m with strip(*[m-8])+0x40 == want */
+  const uint64_t *regions[3];
+  int nreg = 0;
+  if (isClass) {
+    regions[nreg++] = (const uint64_t *)((const char *)self + 0x50);
+    const void *descC =
+        (const void *)strip_pac(*(void *const *)((const char *)self + 64));
+    if (descC && pageMapped(descC) && pageMapped((const char *)descC + 36)) {
+      int32_t immOffW = (int32_t)*(const uint32_t *)((const char *)descC + 28) -
+                        (int32_t)*(const uint32_t *)((const char *)descC + 32);
+      if (immOffW >= 0 && immOffW < 64)
+        regions[nreg++] =
+            (const uint64_t *)((const char *)self + (size_t)immOffW * 8);
+    }
+  } else {
+    regions[nreg++] = (const uint64_t *)((const char *)self + 16);
+  }
+  for (int r = 0; r < nreg; r++) {
+    const uint64_t *rp = regions[r];
+    if (!pageMapped(rp) || !pageMapped((const char *)rp + 56))
+      continue;
+    for (int wi = 0; wi < 8; wi++) {
+      const void *m = (const void *)strip_pac(rp[wi]);
+      if (!m || m == (const void *)strip_pac(tl) || !pageMapped(m) ||
+          !pageMapped((const char *)m - 8))
+        continue;
+      uint64_t tlOfM = (uint64_t)strip_pac(
+                           *(void *const *)((const char *)m - 8)) +
+                       0x40;
+      if (tlOfM == want && layoutFromMeta341(m, isClass ? 1 : 0, o))
+        return 1;
     }
   }
-  if (pageMapped((const char *)tl + 0x48)) {
-    uint64_t s2 = *(const uint64_t *)((const char *)tl + 0x40);
-    if (s2 > 0 && s2 <= 0x10000)
-      return s2;
-  }
-  {
-    uint64_t w0 = *(const uint64_t *)tl;
-    if (w0 > 0 && w0 <= 0x100000)
-      return w0;
-  }
-  return 64;
+  return 0;
 }
 /* Manual class layout (ppc performBasicLayout) replacing the faulting
  * 5.7 swift_initClassMetadata2 for OUR completion canons (root classes
@@ -7064,11 +7144,15 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       }
       return 0;
     }
-    uint64_t sz = manualFieldSize(tl); /* touchlog340 (was word0) */
-    uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
-    uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
-    if (align > 4096 || (align & (align - 1)) != 0) /* touchlog311: clamp garbage align */
-      align = 8;
+    struct FieldLayout341 lay341;
+    if (!manualFieldLayout341(tl, self, 1, &lay341))
+      return 0; /* touchlog341: never invent sizes */
+    uint64_t sz = lay341.size;
+    uint64_t align = (uint64_t)lay341.alignMask + 1;
+    if (sz == 0) { /* touchlog341: 5.9 empty-field skip */
+      foffs[i] = 0;
+      continue;
+    }
     offset = (offset + align - 1) & ~(align - 1);
     foffs[i] = offset;
     offset += sz;
@@ -7135,13 +7219,13 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     const void *tl = fts[i];
     if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x18))
       return 0;
-    uint64_t fsz = manualFieldSize(tl); /* touchlog340 (was word0) */
-    uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
-    uint32_t fextra = *(const uint32_t *)((const char *)tl + 0x14);
-    uint64_t fm = (uint64_t)(fl & 0xFFu);
-    /* touchlog340: size resolved by manualFieldSize above */
-    if (fm > 4095)
-      fm = 7; /* touchlog321: clamp garbage align mask */
+    struct FieldLayout341 lay341;
+    if (!manualFieldLayout341(tl, self, 0, &lay341))
+      return 0; /* touchlog341: never invent sizes */
+    uint64_t fsz = lay341.size;
+    uint32_t fl = lay341.flags;
+    uint32_t fextra = lay341.extra;
+    uint64_t fm = (uint64_t)lay341.alignMask;
     size = (size + fm) & ~fm;
     foffs[i] = (uint32_t)size;
     size += fsz;
