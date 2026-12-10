@@ -2508,6 +2508,40 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * (return into UpdateStack::update after fatal bl). Resume
            * update at AG+0x4AD8 (SetOutputValue zero-init path) with
            * its frame (fp=[F]), x19/x20 from F's saved slots. */
+          /* touchlog466: AG tier B has-no-value fatal (bl @+0x51a4,
+           * saved LR +0x51a8 in pf frame): resume at +0x513c (value-slot
+           * ptr computation), sp=update_fp-0x90 (input_value_ref_slow
+           * prologue sub 0xa0/fp+0x90), regs untouched (abort-time live). */
+          if (riA && strstr(riA->name, "AttributeGraph") &&
+              (rA - riA->base) == 0x51A8ULL) {
+            uint64_t ufp466 = nextA;
+            if (ufp466 && pageMapped((void *)ufp466) &&
+                pageMapped((void *)(ufp466 + 8))) {
+              static volatile sig_atomic_t ag466Left = 16;
+              if (ag466Left > 0) {
+                ag466Left--;
+                int _fd466 = decLogFd();
+                if (_fd466 >= 0) {
+                  char _b466[224];
+                  int _n466 = snprintf(_b466, sizeof(_b466),
+                      "AGTIERB466 F=%llx U=%llx x19=%llx x28=%llx\n",
+                      (unsigned long long)fA, (unsigned long long)ufp466,
+                      (unsigned long long)uc->uc_mcontext->__ss.__x[19],
+                      (unsigned long long)uc->uc_mcontext->__ss.__x[28]);
+                  if (_n466 > 0)
+                    (void)write(_fd466, _b466, (size_t)_n466);
+                }
+              }
+              uc->uc_mcontext->__ss.__pc = riA->base + 0x513CULL;
+              uc->uc_mcontext->__ss.__sp = ufp466 - 0x90;
+              uc->uc_mcontext->__ss.__fp = ufp466;
+              uc->uc_mcontext->__ss.__lr =
+                  hStrip(*(const uint64_t *)(ufp466 + 8));
+              decInHandler = 0;
+              decNest = 0;
+              return;
+            }
+          }
           if (riA && strstr(riA->name, "AttributeGraph") &&
               (rA - riA->base) == 0x4CCCULL) {
             uint64_t ufp464 = nextA;
