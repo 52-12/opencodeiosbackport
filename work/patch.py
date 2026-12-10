@@ -378,6 +378,9 @@ BIN_PATCHES = [
     (0x1018F57D0, bytes.fromhex("002427d4")),  # touchlog424: C2 completer entry probe
     (0x1000B7BB4, bytes.fromhex("002427d4")),  # touchlog425: State-copy witness ldur rescue
     (0x10190B57C, bytes.fromhex("002427d4")),  # touchlog426: populate entry probe
+    (0x1018F1770, bytes.fromhex("002427d4")),  # touchlog427: 174c disp guard
+    (0x1018F17A8, bytes.fromhex("002427d4")),  # touchlog427: 174c blr redirect
+    (0x1018F17AC, bytes.fromhex("002427d4")),  # touchlog427: 174c copyback
 ]
 
 def patch_macho(path, force_weak, overlays):

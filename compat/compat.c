@@ -329,6 +329,7 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
 uint64_t g_takeDest401, g_takeScr401, g_takeCopy401; /* touchlog401 */
 uint64_t g_scrDest403, g_scrBuf403, g_scrCopy403; /* touchlog403 */
 uint64_t g_stateMeta425; /* touchlog425: last State meta from 190e608 probe */
+uint64_t g_174Dest427, g_174Scr427, g_174Copy427; /* touchlog427 */
 static void restoreManLay(const void *canon); /* touchlog402 fwd */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
@@ -1107,7 +1108,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isMov5140 = (off9 == 0x18e5140ULL); /* ldr x8,[x28,#0x10] after buf27 copy */
       int isMov620 = (off9 == 0x190e620ULL); /* mov x0,x25 after bufA copy */
       int isB7 = (off9 == 0xb7bb4ULL); /* touchlog425: ldur x8,[x19,-8] */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7) {
+      int is174Disp = (off9 == 0x18f1770ULL); /* touchlog427: ldr x22,[x8,#0x58] */
+      int is174Blr = (off9 == 0x18f17a8ULL);  /* touchlog427: blr x8 in 174c */
+      int is174Ret = (off9 == 0x18f17acULL);  /* touchlog427: ldp x29,x30 copyback */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7 || is174Disp || is174Blr || is174Ret) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1441,6 +1445,59 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             x19v = g_stateMeta425;
           }
           xr9[8] = *(const uint64_t *)(x19v - 8); /* emulate ldur */
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (is174Disp) {
+          /* touchlog427: disp guard: x8=isa from [x0]; bad isa -> disp 0 */
+          uint64_t isa427 = xr9[8];
+          if (!isa427 || isa427 < 0x10000ULL ||
+              !pageMapped((const void *)(isa427 + 0x58))) {
+            xr9[22] = 0;
+            int fdD427 = decLogFd();
+            if (fdD427 >= 0) {
+              static volatile sig_atomic_t d427Left = 16;
+              if (d427Left > 0) {
+                d427Left--;
+                char bufD[192];
+                int nD = snprintf(bufD, sizeof(bufD), "D174DISP isa=%llx x0=%p\n",
+                    (unsigned long long)isa427, (void *)xr9[0]);
+                if (nD > 0)
+                  (void)write(fdD427, bufD, (size_t)nD);
+              }
+            }
+          } else {
+            xr9[22] = *(const uint64_t *)(isa427 + 0x58);
+          }
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (is174Blr) {
+          /* touchlog427: redirect dest to scratch (witness extent may
+           * exceed caller alloca from placeholder VWT sizes) */
+          uint64_t mC427 = xr9[2];
+          const void *vwt427 = (mC427 && pageMapped((const void *)(mC427 - 8)))
+              ? (const void *)strip_pac(*(void *const *)(mC427 - 8)) : NULL;
+          uint64_t sz427 = (vwt427 && pageMapped((const char *)vwt427 + 0x48))
+              ? *(const uint64_t *)((const char *)vwt427 + 0x40) : 0;
+          g_174Dest427 = xr9[0]; g_174Scr427 = 0; g_174Copy427 = 0;
+          if (sz427 && sz427 <= 0x10000) {
+            g_174Scr427 = (uint64_t)malloc(16384);
+            if (g_174Scr427) {
+              g_174Copy427 = sz427 < 16384 ? sz427 : 16384;
+              xr9[0] = g_174Scr427;
+            }
+          }
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = (uint64_t)strip_pac((void *)xr9[8]);
+        } else if (is174Ret) {
+          if (g_174Scr427 && g_174Dest427) {
+            memcpy((void *)g_174Dest427, (const void *)g_174Scr427, (size_t)g_174Copy427);
+            free((void *)g_174Scr427);
+            g_174Dest427 = 0; g_174Scr427 = 0; g_174Copy427 = 0;
+          }
+          /* emulate ldp x29,x30,[sp,#0x40] */
+          {
+            uint64_t sp427 = uc9->uc_mcontext->__ss.__sp;
+            uc9->uc_mcontext->__ss.__fp = *(const uint64_t *)(sp427 + 0x40);
+            uc9->uc_mcontext->__ss.__lr = *(const uint64_t *)(sp427 + 0x48);
+          }
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else if (off9 == 0x190e608ULL) {
           g_stateMeta425 = xr9[2]; /* touchlog425: remember State meta */
