@@ -1802,6 +1802,78 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+        /* touchlog367: F3 epilogue SEGV (garbage saved regs from
+         * substituted frames): pop F3 frame to caller. */
+        if (sig == SIGSEGV) {
+          uint64_t woffE = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woffE >= 0x3ecea4ULL && woffE < 0x3ed000ULL) {
+            uint64_t fp367 = uc->uc_mcontext->__ss.__fp;
+            if (fp367 && pageMapped((void *)fp367) &&
+                pageMapped((void *)(fp367 + 8))) {
+              uint64_t nxt367 = *(const uint64_t *)fp367;
+              uint64_t r367 = hStrip(*(const uint64_t *)(fp367 + 8));
+              if (r367 && pageMapped((const void *)r367)) {
+                uc->uc_mcontext->__ss.__pc = r367;
+                uc->uc_mcontext->__ss.__sp = fp367 + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
+                uc->uc_mcontext->__ss.__fp = nxt367;
+                uc->uc_mcontext->__ss.__lr = r367;
+                uc->uc_mcontext->__ss.__x[0] = 0;
+                uc->uc_mcontext->__ss.__x[1] = 0;
+                {
+                  static volatile sig_atomic_t f3Left = 16;
+                  if (f3Left > 0) {
+                    f3Left--;
+                    int _fdF3 = decLogFd();
+                    if (_fdF3 >= 0) {
+                      const char *_mF3 = "F3POP\n";
+                      (void)write(_fdF3, _mF3, strlen(_mF3));
+                    }
+                  }
+                }
+                decInHandler = 0;
+                decNest = 0;
+                return;
+              }
+            }
+          }
+        }
+        /* touchlog367: helper autda SEGV sites (brk+4): same rescue
+         * as BRKHELP2 (resume at F3 lr with x0=1). */
+        if (sig == SIGSEGV) {
+          uint64_t woffH = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t slrH = hStrip(lr);
+          uint64_t baseH = (uint64_t)dpc.dli_fbase;
+          if ((woffH == 0x3e0f5cULL || woffH == 0x3e0ff8ULL ||
+               woffH == 0x3e0ffcULL) &&
+              slrH == baseH + 0x3ecea0ULL) {
+            /* touchlog368: pop F3 frame directly (its epilogue
+             * restores garbage saved regs -> pc=0 wild, seg382).
+             * Return {meta, Complete} to F3's caller. */
+            uint64_t fp368 = uc->uc_mcontext->__ss.__fp;
+            if (fp368 && pageMapped((void *)fp368) &&
+                pageMapped((void *)(fp368 + 8))) {
+              uint64_t nxt368 = *(const uint64_t *)fp368;
+              uint64_t r368 = hStrip(*(const uint64_t *)(fp368 + 8));
+              if (r368 && pageMapped((const void *)r368)) {
+                uc->uc_mcontext->__ss.__pc = r368;
+                uc->uc_mcontext->__ss.__sp = fp368 + 16;
+                uc->uc_mcontext->__ss.__fp = nxt368;
+                uc->uc_mcontext->__ss.__lr = r368;
+                uc->uc_mcontext->__ss.__x[1] = 0; /* Complete */
+                decInHandler = 0;
+                decNest = 0;
+                return;
+              }
+            }
+            uc->uc_mcontext->__ss.__x[0] = 1;
+            uc->uc_mcontext->__ss.__pc = slrH;
+            uc->uc_mcontext->__ss.__lr = slrH;
+            decInHandler = 0;
+            decNest = 0;
+            return;
+          }
+        }
     /* FP-unwind for KP walker traps/faults inside libswiftCore: return
      * from the whole walker to its external caller (x0=0) instead of
      * recursing on every trap (brk skip recurses; pc=lr loops). Outer
@@ -2323,42 +2395,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
          * {meta,Complete} via its own epilogue, stack untouched.
          * F3 brks (+0x3ecef4/+0x3ed0c0): jump epilogue
          * +0x3ecea4 with x1=0 (Complete). */
-        /* touchlog367: F3 epilogue SEGV (garbage saved regs from
-         * substituted frames): pop F3 frame to caller. */
-        if (sig == SIGSEGV) {
-          uint64_t woffE = spc0 - (uint64_t)dpc.dli_fbase;
-          if (woffE >= 0x3ecea4ULL && woffE < 0x3ed000ULL) {
-            uint64_t fp367 = uc->uc_mcontext->__ss.__fp;
-            if (fp367 && pageMapped((void *)fp367) &&
-                pageMapped((void *)(fp367 + 8))) {
-              uint64_t nxt367 = *(const uint64_t *)fp367;
-              uint64_t r367 = hStrip(*(const uint64_t *)(fp367 + 8));
-              if (r367 && pageMapped((const void *)r367)) {
-                uc->uc_mcontext->__ss.__pc = r367;
-                uc->uc_mcontext->__ss.__sp = fp367 + 16;
-              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
-                uc->uc_mcontext->__ss.__fp = nxt367;
-                uc->uc_mcontext->__ss.__lr = r367;
-                uc->uc_mcontext->__ss.__x[0] = 0;
-                uc->uc_mcontext->__ss.__x[1] = 0;
-                {
-                  static volatile sig_atomic_t f3Left = 16;
-                  if (f3Left > 0) {
-                    f3Left--;
-                    int _fdF3 = decLogFd();
-                    if (_fdF3 >= 0) {
-                      const char *_mF3 = "F3POP\n";
-                      (void)write(_fdF3, _mF3, strlen(_mF3));
-                    }
-                  }
-                }
-                decInHandler = 0;
-                decNest = 0;
-                return;
-              }
-            }
-          }
-        }
         if (sig == SIGTRAP) {
           uint64_t woffB = spc0 - (uint64_t)dpc.dli_fbase;
           uint64_t slrB = hStrip(lr);
@@ -2406,42 +2442,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             uc->uc_mcontext->__ss.__x[1] = 0;
             uc->uc_mcontext->__ss.__pc = baseB + 0x3ecea4ULL;
             decInHandler = 0;
-            return;
-          }
-        }
-        /* touchlog367: helper autda SEGV sites (brk+4): same rescue
-         * as BRKHELP2 (resume at F3 lr with x0=1). */
-        if (sig == SIGSEGV) {
-          uint64_t woffH = spc0 - (uint64_t)dpc.dli_fbase;
-          uint64_t slrH = hStrip(lr);
-          uint64_t baseH = (uint64_t)dpc.dli_fbase;
-          if ((woffH == 0x3e0f5cULL || woffH == 0x3e0ff8ULL ||
-               woffH == 0x3e0ffcULL) &&
-              slrH == baseH + 0x3ecea0ULL) {
-            /* touchlog368: pop F3 frame directly (its epilogue
-             * restores garbage saved regs -> pc=0 wild, seg382).
-             * Return {meta, Complete} to F3's caller. */
-            uint64_t fp368 = uc->uc_mcontext->__ss.__fp;
-            if (fp368 && pageMapped((void *)fp368) &&
-                pageMapped((void *)(fp368 + 8))) {
-              uint64_t nxt368 = *(const uint64_t *)fp368;
-              uint64_t r368 = hStrip(*(const uint64_t *)(fp368 + 8));
-              if (r368 && pageMapped((const void *)r368)) {
-                uc->uc_mcontext->__ss.__pc = r368;
-                uc->uc_mcontext->__ss.__sp = fp368 + 16;
-                uc->uc_mcontext->__ss.__fp = nxt368;
-                uc->uc_mcontext->__ss.__lr = r368;
-                uc->uc_mcontext->__ss.__x[1] = 0; /* Complete */
-                decInHandler = 0;
-                decNest = 0;
-                return;
-              }
-            }
-            uc->uc_mcontext->__ss.__x[0] = 1;
-            uc->uc_mcontext->__ss.__pc = slrH;
-            uc->uc_mcontext->__ss.__lr = slrH;
-            decInHandler = 0;
-            decNest = 0;
             return;
           }
         }
