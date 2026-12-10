@@ -1342,3 +1342,19 @@ Device currently: touchlog104 installed.
   top=1 landing. KPABANDON/SceneWindow still unreached
   in 285 samples (deaths upstream). winctx still 0.
 - Next: walkbudget/abandon-landing analysis (subagent).
+
+## touchlog286 (PLATSLED + pad sites)
+- Platform diag-brk sled (ulock_diag stubs plat+0x6068-6314,
+  0x8c8/8cc udf pad) and _longjmp region faults now
+  DIELOG-die immediately (PLATSLED) instead of 301-cycle
+  pc+4 fallthrough loops (seg285 walkbudget RCA).
+  Verified seg290: instant clean death at plat+0x608c.
+- DecPad.site (push return addr) logged in ABANDON:
+  seg289 depth-1 abandon site = _resolve_record_direct
+  (compat+0x125b0, after bl call_accessor) -> silent
+  wedge post-landing. Seg290 sites diverse (compat
+  0x102af8xxx/0x102b07xxx, app 0x101b97xxx).
+- Underlying: metadata-cache os_unfair_lock held by
+  abandoned completer frames -> ulock_diag recursive-lock
+  sled. Token reset doesn't unlock it. Open problem.
+- winctx still 0; KPABANDON/SceneWindow unreached.
