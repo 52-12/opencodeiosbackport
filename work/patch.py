@@ -342,6 +342,14 @@ BIN_PATCHES = [
     # logs swiftself x20 + *x20 (storage ptr), emulates overwritten
     # `stp x28,x27,[sp,#-0x60]!`, resumes.
     (0x1019BEDAC, bytes.fromhex("c07b21d4")),
+    # touchlog275: Dictionary insert temp-destroy tails skip.
+    # 0x19bb7a8 `b 0x19bb82c` (destroy wrapper) -> `b 0x19bb830`
+    # (insert epilogue); 0x19bb81c `bl wrapper` -> nop. Wrapper
+    # 0x1884180 canonical-meta resolution on pattern meta-global
+    # fetches DSC garbage (seg258/269 final fault). Temp inline
+    # copies leak (retain-safe) instead of corrupting.
+    (0x1019BB7A8, bytes.fromhex("22000014")),
+    (0x1019BB81C, bytes.fromhex("1f2003d5")),
 ]
 
 def patch_macho(path, force_weak, overlays):

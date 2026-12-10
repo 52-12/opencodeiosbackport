@@ -348,6 +348,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
                     offT == 0x3f2258ULL || offT == 0x3d89c0ULL);
     }
+    /* touchlog278: clone/insert exact sites exempt from GUARDLJ
+     * abandon (else longjmp preempts exact-tier resumes). */
+    if (imgT && imgNameContains(pcT, "OpenCode.app")) {
+      uint64_t offA = pcT - imgT->base;
+      if (offA == 0x19bebfcULL || offA == 0x19bec00ULL ||
+          offA == 0x19bec04ULL || offA == 0x19bec24ULL ||
+          offA == 0x1767e64ULL || offA == 0x19bb790ULL)
+        guardExact = 1;
+    }
   }
   /* touchlog232: faults while a KP computed getter is in flight must
    * NOT longjmp-abandon: abandoning inside swift-sharing Shared
@@ -2802,9 +2811,26 @@ notWalker:
          * the ucontext makes a following plain `ret` fetch-fault and
          * sled (425C->4360 walk deaths). Callee epilogues reload x30
          * from their own frame, so stripping is safe there. */
-        /* touchlog277: generic-tail x19/x20 restore reverted --
-         * wrong-slot corruption on multi-pair prologues (Shared
-         * getter deaths seg271/272). Exact sites only. */
+        /* touchlog272/278: restore caller x19/x20 from callee frame
+         * when saved-lr matches and candidates are not app-TEXT.
+         * Gated off during KP getter/hook (wrong-slot corruption on
+         * multi-pair prologues there, seg271/272 Shared deaths);
+         * insert/clone cluster (non-getter) needs it (seg271 deep). */
+        if (!kpGetterPhase && !inKeyPathHook) {
+          uint64_t fpG = uc->uc_mcontext->__ss.__fp;
+          if (fpG && pageMapped((void *)fpG) && pageMapped((void *)(fpG + 8)) &&
+              hStrip(*(const uint64_t *)(fpG + 8)) == slr &&
+              pageMapped((void *)(fpG - 0x10))) {
+            uint64_t c19G = *(const uint64_t *)(fpG - 8);
+            uint64_t c20G = *(const uint64_t *)(fpG - 0x10);
+            const struct imgRange *rG = c19G ? imgLookup(c19G) : NULL;
+            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
+              uc->uc_mcontext->__ss.__x[19] = c19G;
+            rG = c20G ? imgLookup(c20G) : NULL;
+            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
+              uc->uc_mcontext->__ss.__x[20] = c20G;
+          }
+        }
         uc->uc_mcontext->__ss.__pc = slr;
         uc->uc_mcontext->__ss.__lr = slr;
         uc->uc_mcontext->__ss.__x[0] = 0;
