@@ -6930,6 +6930,32 @@ struct completeCacheEntry {
 };
 static struct completeCacheEntry completeCache[64];
 static volatile int completeCacheNext;
+/* touchlog340: field size from VWT (meta entry: [tl-8]+0x40;
+ * VWT entry: [tl+0x40]); sane-bounded, else word0 clamp. */
+static uint64_t manualFieldSize(const void *tl) {
+  if (!tl || !pageMapped(tl))
+    return 64;
+  if (pageMapped((const char *)tl - 8)) {
+    const void *vwt =
+        (const void *)strip_pac(*(void *const *)((const char *)tl - 8));
+    if (vwt && pageMapped(vwt) && pageMapped((const char *)vwt + 0x48)) {
+      uint64_t s1 = *(const uint64_t *)((const char *)vwt + 0x40);
+      if (s1 > 0 && s1 <= 0x10000)
+        return s1;
+    }
+  }
+  if (pageMapped((const char *)tl + 0x48)) {
+    uint64_t s2 = *(const uint64_t *)((const char *)tl + 0x40);
+    if (s2 > 0 && s2 <= 0x10000)
+      return s2;
+  }
+  {
+    uint64_t w0 = *(const uint64_t *)tl;
+    if (w0 > 0 && w0 <= 0x100000)
+      return w0;
+  }
+  return 64;
+}
 /* Manual class layout (ppc performBasicLayout) replacing the faulting
  * 5.7 swift_initClassMetadata2 for OUR completion canons (root classes
  * only: superclass slot must be NULL). TLS flag consumed by INIT_TRAMP. */
@@ -7038,11 +7064,9 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       }
       return 0;
     }
-    uint64_t sz = *(const uint64_t *)tl;
+    uint64_t sz = manualFieldSize(tl); /* touchlog340 (was word0) */
     uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
     uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
-    if (sz > 0x100000) /* touchlog309: clamp garbage field sizes (LockIsolated T pattern) */
-      sz = 64;
     if (align > 4096 || (align & (align - 1)) != 0) /* touchlog311: clamp garbage align */
       align = 8;
     offset = (offset + align - 1) & ~(align - 1);
@@ -7111,20 +7135,11 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     const void *tl = fts[i];
     if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x18))
       return 0;
-    uint64_t fsz = *(const uint64_t *)tl;
+    uint64_t fsz = manualFieldSize(tl); /* touchlog340 (was word0) */
     uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
     uint32_t fextra = *(const uint32_t *)((const char *)tl + 0x14);
     uint64_t fm = (uint64_t)(fl & 0xFFu);
-    if (fsz > 0x100000) { /* touchlog321: pattern VWT size fallback */
-      const void *pv321 =
-          pageMapped((const char *)tl - 8)
-              ? *(void *const *)((const char *)tl - 8)
-              : NULL;
-      uint64_t psz321 = 0;
-      if (pv321 && pageMapped(pv321) && pageMapped((const char *)pv321 + 0x48))
-        psz321 = *(const uint64_t *)((const char *)pv321 + 0x40);
-      fsz = (psz321 > 0 && psz321 <= 0x10000) ? psz321 : 64;
-    }
+    /* touchlog340: size resolved by manualFieldSize above */
     if (fm > 4095)
       fm = 7; /* touchlog321: clamp garbage align mask */
     size = (size + fm) & ~fm;
