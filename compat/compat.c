@@ -2654,6 +2654,27 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* touchlog490/491 RETSKIP REMOVED in 492: resuming
      * bridgeObjectRetain mid-function goes wild (seg490/491 shorter
      * than 489). Generic tiers + DRV body guard (489) reach further. */
+    /* touchlog513: SharedKey cluster null-x25 block skip. Fault
+     * ldr x0,[x25,#0x10] @app+0x1a101bc with x25=0 (seg511/512
+     * SELFLOOPDIE terminus pre-window). Block exits at app+0x1a10220
+     * (both b.eq/b targets converge there). */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcK = hStrip(pc);
+      const struct imgRange *appK = imgLookup(spcK);
+      if (appK && strstr(appK->name, "OpenCode.app/OpenCode") &&
+          (spcK - appK->base) == 0x1a101bcULL &&
+          uc->uc_mcontext->__ss.__x[25] == 0) {
+        static volatile sig_atomic_t skLeft = 64;
+        if (skLeft > 0) {
+          skLeft--;
+          uc->uc_mcontext->__ss.__x[0] = 0;
+          uc->uc_mcontext->__ss.__pc = appK->base + 0x1a10220ULL;
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+      }
+    }
     /* touchlog498: SwiftUI fo 0x467e0 guard (swiftuifaults.md A):
      * ldrb w8,[x19,#0x1a8] with x19=0 after weakload NULL cbz.
      * Skip insn with w8=0. */
