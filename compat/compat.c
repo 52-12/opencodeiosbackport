@@ -14,8 +14,7 @@
 #include <pthread.h>
 #include <sys/time.h>
 #include <mach-o/loader.h>
-#include <mach-o/getsect.h>
-#include <mach-o/dyld.h> /* touchlog547: GOT verify */
+#include <mach-o/getsect.h> /* touchlog547: dyld decls already at ~165 */
 #include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/thread_status.h>
