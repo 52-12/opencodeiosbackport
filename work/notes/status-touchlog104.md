@@ -2046,3 +2046,22 @@ Device currently: touchlog104 installed.
   substituted State value. winctx still 0.
 - C2 completer (18f57d0) mapping subagent running.
 - Next: C2 redirect sites, FP-1 probe, LazyState.
+
+## touchlog341-425 addendum
+- 415 CONFHIT bit33 desc fix; 416 field substitution
+  via self generic args (sizes grew); 417/418 loop
+  budgets (total-entry, SELFLOOPPOP per-target).
+- 419-421 GM guard: decoder-complete-first, memo
+  (desc,a0,a1), SELFLOOPPOP G-range exclusion
+  (876b0c AgentImageGallery.body MainActor assert).
+- 422 SCR422 bufA redirect; 423 caller-frame snapshot/
+  restore at copy-helper entry/ret.
+- 424 C2 completer (18f57d0) entry probe + struct-init
+  field-meta restore (SKD A_VWT). C2probe never fired
+  in sampled launches (death earlier at witness).
+- 425 B7FIX: State-copy witness embedded-meta garbage
+  (0x52) substituted with State meta from 190e608 probe.
+  Death moves into populate (190b6d4) rescue churn.
+- Seg423-425: 1300-1500 lines. winctx still 0.
+- Next: populate 190b57c reads, C2 R2 (174c redirect),
+  FP-1 delegate probe, LazyState tick-box.
