@@ -1096,7 +1096,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     if (pcImg9 && strstr(pcImg9->name, "OpenCode.app/OpenCode")) {
       uint64_t off9 = pc9 - pcImg9->base;
       int isEntry9 = (off9 == 0x190e558ULL || off9 == 0x18e508cULL ||
-                      off9 == 0x18f57d0ULL); /* touchlog424: C2 entry */
+                      off9 == 0x18f57d0ULL || off9 == 0x190b57cULL); /* touchlog424/426 */
       int isBlr9 = (off9 == 0x190e608ULL || off9 == 0x190e61cULL ||
                     off9 == 0x18e513cULL || off9 == 0x18e5150ULL);
       int isLdrsw9 = (off9 == 0x18e51c0ULL); /* ldrsw x8,[x0,#0x24] */
@@ -1151,6 +1151,16 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * size -> undersized buffers -> smash) */
           restoreManLay((const void *)xr9[2]);
           restoreManLay((const void *)xr9[20]);
+          /* touchlog426: populate args x5/x6/x7 + x3/x4 pair */
+          if (off9 == 0x190b57cULL) {
+            restoreManLay((const void *)xr9[5]);
+            restoreManLay((const void *)xr9[6]);
+            restoreManLay((const void *)xr9[3]);
+            restoreManLay((const void *)xr9[4]);
+            restoreManLay((const void *)xr9[2]);
+            restoreManLay((const void *)xr9[1]);
+            restoreManLay((const void *)xr9[0]);
+          }
           /* touchlog424: C2 generic-ctx metas + pair metas */
           if (off9 == 0x18f57d0ULL) {
             restoreManLay((const void *)xr9[0]);
