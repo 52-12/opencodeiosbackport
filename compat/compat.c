@@ -10720,6 +10720,48 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         struct MetaResp rr = {dm, 0};
         return rr;
       }
+      /* touchlog495: tuple-record fallback (downstream2.md lever 1):
+       * binary decoder has no '_'/'t' ops -> dm NULL for all tuple-
+       * containing records; previously fell to real 5.7 GM with
+       * pattern+caller args -> PAC-garbage tuple elements. Try
+       * ASCII canonical (lookup_ascii) then real InContext2 with
+       * binary record + desc ctx (v1-interposer pattern). */
+      {
+        size_t anA = 0;
+        const char *asA = typeref_lookup(cand, &anA);
+        const void *am = NULL;
+        if (asA && anA) {
+          sigjmp_buf _jbA;
+          sigjmp_buf *_prevA = decJmpPtr;
+          decPadPush(&_jbA);
+          if (sigsetjmp(_jbA, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            am = lookup_ascii(asA, anA, strip_pac(desc), args);
+            decPadPop();
+          } else {
+            decPadPop();
+          }
+        }
+        if (!am || !metaUsable(am)) {
+          sigjmp_buf _jbB;
+          sigjmp_buf *_prevB = decJmpPtr;
+          decPadPush(&_jbB);
+          if (sigsetjmp(_jbB, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            am = callRealInContext(cand, rl, strip_pac(desc), args);
+            decPadPop();
+          } else {
+            decPadPop();
+          }
+        }
+        if (am && metaLoose(am)) {
+          am = patchTupleVWT(cand, am);
+          struct MetaResp rr = {hybridize(am, decKindWord), 0};
+          return rr;
+        }
+      }
       break; /* record found but unresolved: don't probe further */
     }
   }
