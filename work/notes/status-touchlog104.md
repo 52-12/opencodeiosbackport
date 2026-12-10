@@ -665,3 +665,34 @@ Device currently: touchlog104 installed.
   runtime entry points (layout-string allocators/CVW) absent in 5.7.
   Needs completer call-site auditing (which symbols it references)
   before retrying; hybrid PR remains the working narrow path.
+
+## Official source discovered: anomalyco/opencode-mobile (2026-12-09)
+- Public repo `anomalyco/opencode-mobile`; default branch `dev`
+  at 246428c (also tag `ios/v0.528.1`); inspected branch
+  `feat/ios-client-core-rs` at a8f4a00 is only 2 commits ahead
+  (optional Rust client-core integration, off unless
+  USE_CLIENT_CORE_RS=1) + guarded parity tests.
+- Source matches installed app shape: SwiftUI + TCA 1.26.2,
+  `OpenCodeApp.store` static with WindowAppFeature(AppFeature),
+  `@UIApplicationDelegateAdaptor`, `WindowGroup(for:
+  SessionWindowTarget.self)`, TranscriptCachePersistence
+  prefetch, DrawerKeyboardMonitor.shared touch in init — same
+  registration/init region as binary deaths. Project.swift:
+  iOS 26.0 minimum, Swift 6 (defaultIsolation .mainActor,
+  opaqueTypeErasure), team 5NZ4Q7NXJ4, bundle
+  ai.opencode.mobilecode; installed binary is 1.0.2 build 769
+  (DTXcode 27.2), source versioning is generated/TestFlight.
+- Pairing exact: OpenCodePairingLink decode (JSON {code,urls,
+  name?}, opencode/opencode-ios deep links, opencode.ai/pair
+  fragment), redeem races all origins concurrently via
+  withTaskGroup GET /auth/connect/<code> (.once, 15s, no
+  redirects), token -> Basic password, then /api/info URLs
+  merged as alternates. NetworkRetry.$policy.withValue is the
+  single retry layer (our isolation forwarder targets it).
+- Implication: source is now primary reference for launch/
+  pairing/network behavior and tests; a from-source iOS16
+  rebuild is NOT trivial (208k lines Swift, iOS26 APIs:
+  glassEffect/TextRenderer/ContentUnavailableView/.task(id:)/
+  @Observable/@Shared/isolation args; deps pinned new).
+  Binary-patch path remains primary; source de-risks mapping
+  downstream walls (first frame, pairing, SSE, HID).
