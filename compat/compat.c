@@ -7512,7 +7512,15 @@ static int manualFieldLayout341(const void *tl, void *self, int isClass,
         return 1;
     }
   }
-  return 0;
+  /* touchlog376: never bail to real init (garbage offsets on
+   * patterns -> downstream null calls). Clamped fallback layout:
+   * completer writes fields at OUR offsets consistently. */
+  o->size = 64;
+  o->alignMask = 7;
+  o->extra = 0;
+  o->flags = 7;
+  o->src = 3;
+  return 1;
 }
 /* Manual class layout (ppc performBasicLayout) replacing the faulting
  * 5.7 swift_initClassMetadata2 for OUR completion canons (root classes
