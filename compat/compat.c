@@ -2225,6 +2225,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         uint64_t fA = uc->uc_mcontext->__ss.__fp;
         int triesA = 0;
         uint64_t fbPcA = 0, fbNextA = 0, fbFA = 0;
+        uint64_t pfA431 = 0, fbPf431 = 0; /* touchlog431: callee frame for saved-reg restore */
         while (fA && triesA++ < 48 && pageMapped((void *)fA) &&
                pageMapped((void *)(fA + 8))) {
           uint64_t nextA = *(const uint64_t *)fA;
@@ -2236,6 +2237,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             fbPcA = rA;
             fbNextA = nextA;
             fbFA = fA;
+            fbPf431 = pfA431;
           }
           if (riA && strstr(riA->name, "libswiftCore") &&
               (rA - riA->base) == 0x3da134ULL) {
@@ -2258,6 +2260,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           if (!nextA || nextA <= fA)
             break;
+          pfA431 = fA;
           fA = nextA;
         }
         /* touchlog239: fallback -- pop to first APP frame found
@@ -2293,6 +2296,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (decJmpPtr && decGuardDepth > 0) {
             decInHandler = 0;
             siglongjmp(*decJmpPtr, sig);
+          }
+          /* touchlog431: restore callee-saved regs from callee frame
+           * saved slots (live values of resume frame's function). */
+          if (fbPf431 && pageMapped((const void *)(fbPf431 - 0x50))) {
+            for (int ri431 = 0; ri431 < 10; ri431++)
+              uc->uc_mcontext->__ss.__x[19 + ri431] =
+                  *(const uint64_t *)(fbPf431 - 8 - ri431 * 8);
           }
           uc->uc_mcontext->__ss.__pc = fbPcA;
           uc->uc_mcontext->__ss.__sp = fbFA + 16;
