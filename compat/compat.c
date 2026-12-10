@@ -1904,6 +1904,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     }
                     (void)write(_fdD, _bD, (size_t)_nD);
                     (void)write(_fdD, "\n", 1);
+                    /* touchlog387: pacda/autda roundtrip self-test */
+                    {
+                      uint64_t fake387 = 0x103d60f00ULL;
+                      uint64_t slot387 = uc->uc_mcontext->__ss.__x[0] + 8;
+                      uint64_t signed387 = (uint64_t)compat_signVWd((void *)fake387, (void *)slot387, 0xae86ULL);
+                      uint64_t back387 = signed387;
+                      register uint64_t bv387 asm("x8") = signed387;
+                      register uint64_t bm387 asm("x9") = slot387 | (0xae86ULL << 48);
+                      asm volatile(".inst 0xDAC11928" : "+r"(bv387) : "r"(bm387) : "memory");
+                      back387 = bv387;
+                      char _bT[192];
+                      int _nT = snprintf(_bT, sizeof(_bT), "PACCHK signed=%llx back=%llx expect=%llx\n",
+                          (unsigned long long)signed387, (unsigned long long)back387,
+                          (unsigned long long)fake387);
+                      (void)write(_fdD, _bT, (size_t)_nT);
+                    }
                   }
                 }
               }
