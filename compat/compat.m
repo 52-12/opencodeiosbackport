@@ -5,6 +5,13 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <mach-o/dyld.h> /* touchlog529: S-meta dump */
+extern int mincore(const void *, size_t, unsigned char *);
+static int sd529_mapped(const void *p) {
+  if (!p || ((uintptr_t)p & 7)) return 0;
+  unsigned char v = 0;
+  return mincore(p, 4096, &v) == 0 && v;
+}
 
 // ---- raw touch logging (diagnostic): swizzle UIApplication.sendEvent: and
 // UIWindow.hitTest:withEvent: to record delivery + hit results to
@@ -95,6 +102,45 @@ static id sw_windowWithContextId(id self, SEL _cmd, uint32_t ctxId) {
         fprintf(f, " win %s ctx=%u key=%d hidden=%d %.0fx%.0f\n",
                 object_getClassName(w), c, [w isKeyWindow], [w isHidden],
                 w.frame.size.width, w.frame.size.height);
+      }
+      /* touchlog529: dump AppFeature singleton meta/VWT/FOV (slayout) */
+      {
+        uintptr_t hdr = 0;
+        for (uint32_t ii = 0; ii < _dyld_image_count() && !hdr; ii++) {
+          const char *nm = _dyld_get_image_name(ii);
+          if (nm && strstr(nm, "OpenCode.app/OpenCode") &&
+              !strstr(nm, ".dylib"))
+            hdr = (uintptr_t)_dyld_get_image_header(ii);
+        }
+        if (hdr) {
+          const char *sm = (const char *)hdr + 0x1ee9f20;
+          if (sd529_mapped(sm)) {
+            uint64_t kindW = *(const uint64_t *)sm;
+            uint64_t vwtRaw = *(const uint64_t *)(sm - 8);
+            uint64_t vwt = vwtRaw & 0x0000ffffffffffffULL;
+            if (vwt > 0x7fffffffffULL) vwt &= 0x7fffffffffULL;
+            fprintf(f, " Sdump hdr=%llx kind=%llx vwtRaw=%llx vwt=%llx\n",
+                    (unsigned long long)hdr, (unsigned long long)kindW,
+                    (unsigned long long)vwtRaw, (unsigned long long)vwt);
+            if (sd529_mapped((const void *)(vwt + 0x40)) &&
+                sd529_mapped((const void *)(vwt + 0x58))) {
+              fprintf(f, " Svwt size=%llu stride=%llu flags=%x\n",
+                      (unsigned long long)*(const uint64_t *)(vwt + 0x40),
+                      (unsigned long long)*(const uint64_t *)(vwt + 0x48),
+                      *(const uint32_t *)(vwt + 0x50));
+            }
+            const char *fov = (const char *)hdr + 0x1ee9f30;
+            if (sd529_mapped(fov)) {
+              fprintf(f, " Sfov %llx %llx %llx %llx %llx %llx\n",
+                      (unsigned long long)*(const uint64_t *)(fov),
+                      (unsigned long long)*(const uint64_t *)(fov + 8),
+                      (unsigned long long)*(const uint64_t *)(fov + 16),
+                      (unsigned long long)*(const uint64_t *)(fov + 24),
+                      (unsigned long long)*(const uint64_t *)(fov + 32),
+                      (unsigned long long)*(const uint64_t *)(fov + 40));
+            }
+          }
+        }
       }
     }
     fflush(f);
