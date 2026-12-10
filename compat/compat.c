@@ -7536,7 +7536,7 @@ static int gmDescInFlight(const void *desc) {
   }
   return 0;
 }
-struct FieldLayout341; /* touchlog505 fwd (def ~9459) */
+struct FieldLayout341 { uint64_t size; uint32_t alignMask; uint32_t extra; uint32_t flags; int src; }; /* touchlog505: moved up (def was ~9459) */
 static int manualFieldLayout341(const void *tl, void *self, int isClass,
                                 unsigned idx, struct FieldLayout341 *o);
 void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
@@ -9504,7 +9504,7 @@ static volatile int completeCacheNext;
 static const void *compat_completeGeneric(const void *desc,
                                           const void *const *args,
                                           const void *builderBuf);
-struct FieldLayout341 { uint64_t size; uint32_t alignMask; uint32_t extra; uint32_t flags; int src; };
+/* touchlog505: FieldLayout341 def moved before compat_logInitBefore */
 static int tlSanity341(const void *tl, struct FieldLayout341 *o) {
   if (!tl || !pageMapped(tl) || !pageMapped((const char *)tl + 0x18))
     return 0;
