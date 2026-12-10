@@ -1670,3 +1670,28 @@ Device currently: touchlog104 installed.
 - Remaining: systematic 6.2<->5.9 layout translation
   for substituted metas (field offsets), FP-1 window,
   LazyState/first frame, pairing.
+
+## touchlog341-361 summary
+- Layout: field sizes via field-record (C) + arg-match
+  (B) + sanity: MANUALINIT-S sizes sane, LockIsolated
+  completes (size=88), RELEASE-ALLOC fires.
+- Pops: LOCKBOGUS (plat lock skip+pop), SCANBAIL
+  (Dictionary scan), SELFLOOPPOP (pc==lr DSC),
+  SUBSCBAIL (scan helper) -- all verified firing.
+- Silent deaths root-caused: chkstk garbage frame
+  (clamped), stale decInHandler (cleared), release
+  destroy-fn guard. Exit/kill interposers: never fired,
+  removed (dyld regression).
+- KPABANDON survivable; bogus heap patterns detected
+  pre-impl (weak boxes via slot58); recovery via
+  FP-walk adrp scan inconsistent; fabrication still
+  0 successes (KPABANDON pats are metas/code).
+- Current deterministic deaths: _DKWR builder abort
+  (sig6) -> Any meta -> pc=0 wild; KPWALK-2 wrapper
+  release silent death; DSC samepc sled.
+- Deep segs 900-3210 lines, PATMETA up to 68.
+  winctx probes still 0 (syslog once: scene+key).
+- Next: _DKWR pattern source (builder pattern copy
+  via req=0x101 returns abort -- need pattern from
+  typeref record in desc+offsets beyond probe list),
+  FP-1 window, LazyState.
