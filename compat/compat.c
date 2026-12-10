@@ -5267,8 +5267,25 @@ static const void *compat_fabricateKeyPath(const void *pattern) {
     return NULL;
   const void *rootM = kpResolveRef322((const char *)pattern + 8);
   const void *leafM = kpResolveRef322((const char *)pattern + 12);
-  if (!rootM || !leafM)
+  if (!rootM || !leafM) { /* touchlog323 discriminator */
+    static volatile sig_atomic_t fabFailLeft = 8;
+    if (fabFailLeft > 0) {
+      fabFailLeft--;
+      int _fdFF = decLogFd();
+      if (_fdFF >= 0) {
+        char _bFF[256];
+        int _nFF = snprintf(_bFF, sizeof(_bFF),
+                            "FABFAIL pat=%p root=%p leaf=%p w0=%llx w8=%llx w12=%llx\n",
+                            pattern, rootM, leafM,
+                            (unsigned long long)*(const uint64_t *)pattern,
+                            (unsigned long long)*(const uint32_t *)((const char *)pattern + 8),
+                            (unsigned long long)*(const uint32_t *)((const char *)pattern + 12));
+        if (_nFF > 0)
+          (void)write(_fdFF, _bFF, (size_t)_nFF);
+      }
+    }
     return NULL;
+  }
   const void *tmplObj = gkpTemplate;
   if (!pageMapped(tmplObj))
     return NULL;
