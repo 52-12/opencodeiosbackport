@@ -11050,12 +11050,37 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
             onceGuardDepth = savedOGDcm;
           }
         }
-        if (done && metaUsable(done)) {
-          struct MetaResp rr = {done, 0};
+        /* touchlog533 (modcontent.md Q5-2): never return Any for
+         * ModifiedContent<...DRV...> records (size 16 corrupts AG
+         * buffers; real builder must produce 8+size(X)). */
+        int isAnyMC533 = 0;
+        if (dm == anyMetadata()) {
+          size_t anMC = 0;
+          const char *asMC = typeref_lookup(cand, &anMC);
+          if (asMC && anMC > 32 &&
+              memmem(asMC, anMC, "ModifiedContent", 15) &&
+              memmem(asMC, anMC, "DebugReplaceableView", 20))
+            isAnyMC533 = 1;
+        }
+        if (!isAnyMC533) {
+          if (done && metaUsable(done)) {
+            struct MetaResp rr = {done, 0};
+            return rr;
+          }
+          struct MetaResp rr = {dm, 0};
           return rr;
         }
-        struct MetaResp rr = {dm, 0};
-        return rr;
+        {
+          static volatile sig_atomic_t mcAnyLeft = 16;
+          if (mcAnyLeft > 0) {
+            mcAnyLeft--;
+            int _fdMC = decLogFd();
+            if (_fdMC >= 0) {
+              const char *_mMC = "MCANY533 reject Any for MC<DRV>\n";
+              (void)write(_fdMC, _mMC, strlen(_mMC));
+            }
+          }
+        }
       }
       /* touchlog495: tuple-record fallback (downstream2.md lever 1):
        * binary decoder has no '_'/'t' ops -> dm NULL for all tuple-
@@ -11094,9 +11119,17 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           }
         }
         if (am && metaLoose(am)) {
-          am = patchTupleVWT(cand, am);
-          struct MetaResp rr = {am, 0};
-          return rr;
+          /* touchlog533: reject Any for ModifiedContent<DRV> (as above) */
+          int rejAny533 = 0;
+          if (am == anyMetadata() && asA && anA > 32 &&
+              memmem(asA, anA, "ModifiedContent", 15) &&
+              memmem(asA, anA, "DebugReplaceableView", 20))
+            rejAny533 = 1;
+          if (!rejAny533) {
+            am = patchTupleVWT(cand, am);
+            struct MetaResp rr = {am, 0};
+            return rr;
+          }
         }
         {
           static volatile sig_atomic_t tupFbLeft = 16;
@@ -11665,8 +11698,17 @@ static const void *call_accessor(const void *desc, const void *const *args,
   {
     Dl_info di;
     if (dladdr(desc, &di) && di.dli_fname &&
-        !strncmp(di.dli_fname, "/System/", 8))
-      return NULL;
+        !strncmp(di.dli_fname, "/System/", 8)) {
+      /* touchlog533 (modcontent.md Q4/Q5-1): ModifiedContent DSC
+       * accessors must run (guarded below) so DSC completer
+       * publishes correct size from DRV singleton; bail -> Any
+       * substitution (size 16) corrupts AG attribute buffers. */
+      char nm533[64];
+      nm533[0] = 0;
+      gmDescName(desc, nm533, sizeof(nm533));
+      if (!strstr(nm533, "ModifiedContent"))
+        return NULL;
+    }
   }
   uint32_t flags = *(const uint32_t *)desc;
   uint32_t kind = flags & 0x1F;
