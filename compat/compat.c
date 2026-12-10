@@ -4240,6 +4240,18 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
    * Clone the Any meta (heap, memoized) with +0x50 := Any so generic-
    * arg loads yield a valid mapped meta. Working contrast record
    * 0x1CF6C54 has mapped +0x50 and is untouched. */
+  /* touchlog214: also clonepatch the 1cf6c54 pattern case
+   * (decoder pattern usable=0 reaching allocObject as PATMETA
+   * every launch). Clone source is Any template there. */
+  {
+    Dl_info diCP0;
+    uintptr_t roffCP0 = 0;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diCP0) &&
+        diCP0.dli_fbase)
+      roffCP0 = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diCP0.dli_fbase;
+    if (roffCP0 == 0x1cf6c54ULL && res && !metaUsable(res))
+      res = anyMetadata(); /* route into clonepatch below */
+  }
   if (res == anyMetadata()) {
     Dl_info diCP;
     uintptr_t roffCP = 0;
@@ -4263,7 +4275,13 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         *(void **)(buf + 8) =
             compat_signVW(strip_pac(*(void **)(buf + 8)), buf + 8);
         unsigned char *cm = buf + 16;
-        *(void **)(cm + 0x50) = (void *)anyMetadata();
+        /* touchlog214: stamp real generic arg when stashed (decoder
+         * resolved DependencyValues meta before failing). */
+        *(void **)(cm + 0x50) =
+            (roffCP == 0x1cf6c54ULL && decStashN >= 1 && decStashArgs[0] &&
+             pageMapped(decStashArgs[0]))
+                ? (void *)decStashArgs[0]
+                : (void *)anyMetadata();
         /* touchlog168 (research-getsite-fault fix 1): init computes
          * dest = self + [meta+0x58]; clone had +0x58=0 (vs working
          * 0x10) so the Any-witness copy zeroed [self+0] isa. Also
