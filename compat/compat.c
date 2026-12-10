@@ -11050,17 +11050,33 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
             onceGuardDepth = savedOGDcm;
           }
         }
-        /* touchlog533 (modcontent.md Q5-2): never return Any for
-         * ModifiedContent<...DRV...> records (size 16 corrupts AG
-         * buffers; real builder must produce 8+size(X)). */
+        /* touchlog533/534 (modcontent.md Q5-2): never return Any or
+         * size-0 template meta for ModifiedContent<...DRV...> records
+         * (AG buffers corrupt; real builder must produce 8+size(X)). */
         int isAnyMC533 = 0;
-        if (dm == anyMetadata()) {
+        {
           size_t anMC = 0;
           const char *asMC = typeref_lookup(cand, &anMC);
-          if (asMC && anMC > 32 &&
-              memmem(asMC, anMC, "ModifiedContent", 15) &&
-              memmem(asMC, anMC, "DebugReplaceableView", 20))
-            isAnyMC533 = 1;
+          int isMC533 = asMC && anMC > 32 &&
+                        memmem(asMC, anMC, "ModifiedContent", 15) &&
+                        memmem(asMC, anMC, "DebugReplaceableView", 20);
+          if (isMC533) {
+            /* touchlog534: also reject if dm/done VWT size == 0 */
+            const void *chk534[2] = {done, dm};
+            for (int ci534 = 0; ci534 < 2; ci534++) {
+              const void *mm534 = chk534[ci534];
+              if (mm534 && pageMapped(mm534) &&
+                  pageMapped((const char *)mm534 - 8)) {
+                uint64_t v534 = strip_pac(
+                    *(const void *const *)((const char *)mm534 - 8));
+                if (v534 && pageMapped((const void *)(v534 + 0x40)) &&
+                    *(const uint64_t *)(v534 + 0x40) == 0)
+                  isAnyMC533 = 1;
+              }
+            }
+            if (dm == anyMetadata())
+              isAnyMC533 = 1;
+          }
         }
         if (!isAnyMC533) {
           if (done && metaUsable(done)) {
@@ -11119,12 +11135,21 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           }
         }
         if (am && metaLoose(am)) {
-          /* touchlog533: reject Any for ModifiedContent<DRV> (as above) */
+          /* touchlog533/534: reject Any or size-0 for MC<DRV> (as above) */
           int rejAny533 = 0;
-          if (am == anyMetadata() && asA && anA > 32 &&
+          if (asA && anA > 32 &&
               memmem(asA, anA, "ModifiedContent", 15) &&
-              memmem(asA, anA, "DebugReplaceableView", 20))
-            rejAny533 = 1;
+              memmem(asA, anA, "DebugReplaceableView", 20)) {
+            if (am == anyMetadata())
+              rejAny533 = 1;
+            if (pageMapped(am) && pageMapped((const char *)am - 8)) {
+              uint64_t v534b = strip_pac(
+                  *(const void *const *)((const char *)am - 8));
+              if (v534b && pageMapped((const void *)(v534b + 0x40)) &&
+                  *(const uint64_t *)(v534b + 0x40) == 0)
+                rejAny533 = 1;
+            }
+          }
           if (!rejAny533) {
             am = patchTupleVWT(cand, am);
             struct MetaResp rr = {am, 0};
