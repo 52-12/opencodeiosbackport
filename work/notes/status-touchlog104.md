@@ -2146,3 +2146,9 @@ Device currently: touchlog104 installed.
 - Next levers: R3 C2 dest-redirect (18f618c),
   Combine subscriber-box layout, FP-1 probe,
   LazyState tick-box, pairing verification.
+
+## touchlog439 addendum
+- 439 R3 C2REDIR: never fired (C2 not reached in samples;
+  C2-entry probe also 0). Death remains Combine garbage
+  blr post-populate (pc==lr heap ptr, FP chain broken).
+- Next: stack-scan rescue for broken-FP garbage calls.
