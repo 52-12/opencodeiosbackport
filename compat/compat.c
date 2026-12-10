@@ -210,8 +210,18 @@ static uint64_t hStrip(uint64_t v) {
     v &= 0x7fffffffffULL;
   return v;
 }
-static const struct imgRange *imgLookup(uintptr_t addr) {
-  for (int i = 0; i < imgRangesN; i++) {
+/* touchlog231: noinline — compiler merged inlined loops across
+ * handler blocks and wedged (strstr on garbage name, seg182/183
+ * main-thread spin in own handler). Keep one bounded out-of-line
+ * loop; clamp count; validate name ptr before any strstr use. */
+__attribute__((noinline)) static const struct imgRange *imgLookup(
+    uintptr_t addr) {
+  int n = imgRangesN;
+  if (n < 0)
+    n = 0;
+  if (n > 160)
+    n = 160;
+  for (int i = 0; i < n; i++) {
     if (addr >= imgRanges[i].base && addr < imgRanges[i].end)
       return &imgRanges[i];
   }
@@ -219,7 +229,8 @@ static const struct imgRange *imgLookup(uintptr_t addr) {
 }
 static int imgNameContains(uintptr_t addr, const char *sub) {
   const struct imgRange *r = imgLookup(addr);
-  return r && r->name && strstr(r->name, sub) != NULL;
+  return r && r->name && pageMapped(r->name) &&
+         strstr(r->name, sub) != NULL;
 }
 static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
                                      uintptr_t numFields, void *fieldTypes,
