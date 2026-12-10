@@ -7070,6 +7070,22 @@ static struct MetaResp gmGuardReturn(const void *desc,
         const void *hy = hybridize(rp.meta, 0);
         if (hy && metaUsable(hy))
           rp.meta = hy;
+        /* touchlog304: manual-complete the dependency so completer
+         * receives a finished meta (no dependency return -> no
+         * core await loop). Depth-bounded via gmGuardDepth. */
+        {
+          sigjmp_buf _jbC;
+          decPadPush(&_jbC);
+          const void *doneC = NULL;
+          if (sigsetjmp(_jbC, 1) == 0) {
+            doneC = compat_completeGeneric(desc, args, rp.meta);
+            decPadPop();
+          } else {
+            decPadPop();
+          }
+          if (doneC && metaUsable(doneC))
+            rp.meta = doneC;
+        }
         int slot = gmMemoNext++ & 15;
         gmMemo[slot].desc = desc; gmMemo[slot].a0 = ma0;
         gmMemo[slot].a1 = ma1; gmMemo[slot].meta = rp.meta;
