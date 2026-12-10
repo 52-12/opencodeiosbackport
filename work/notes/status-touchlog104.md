@@ -1051,6 +1051,24 @@ Device currently: touchlog104 installed.
 - 233: clear kpGetterPhase on tryWalk abandon path + gate
   exemption to SIGSEGV/SIGTRAP. seg187: PATMETA27, KP ok=-2 x9
   still (getter faults analyzed by subagent), no spin.
+
+## touchlog234 (KP computed SOLVED; seg191 deepest)
+- seg187 analysis: all 7 KP abandons = SIGBUS at core+0x3d89c0
+  (swift_release+0x14, lr Concurrency+0x4d284) during getter;
+  exemptions gated SEGV/TRAP only -> abandon. Seg186 same fault
+  resumed generically -> ok=1.
+- 234: SIGBUS added to guardExact gate + kpGetterPhase
+  exemption + exact-list 0x3d89c0; dealloc tier leaks (pc:=lr)
+  instead of epilogue-free (double-free abort chain); GUARDLJ
+  now logs ph= (kpGetterPhase). DEALLOCLEAK fires.
+- seg191 (234): **KPWALK ok=1 x16, ok=-2 x0** — computed KP
+  SOLVED. PATMETA 37, singletons through Delegate. Death:
+  sig10 ret-to-task_alloc sled (pc=0x102908920) after x32
+  sig10 core+0x3d89c0 faults + pc=0 blr-null in
+  compat_releaseGuarded (GOT x22 corruption from rescue pops;
+  PC0-safe). Tail analysis subagent running.
+- Handler wedge (seg182/183): fixed by 230/231 (noinline
+  imgLookup). Lock spin: mitigated by 232/233 + SIGBUS resume.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
