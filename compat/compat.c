@@ -10244,35 +10244,37 @@ static const void *compat_completeGenericInner(const void *desc,
       return NULL;
     }
     *(void **)(canon - 8) = (void *)(uintptr_t)tmplVWT;
-    /* touchlog531: WindowAppFeature completion probe (slayout:
-     * template VWT size 0; arg0 should be AppFeature singleton) */
+    /* touchlog531/532: completion probe -- any value-case desc whose
+     * template VWT size==0 (placeholder templates made concrete by
+     * compat; consumers read size 0). Name via gmDescName if avail. */
     {
-      const struct imgRange *app531 = imgLookup((uint64_t)desc);
-      if (app531 && strstr(app531->name, "OpenCode.app/OpenCode") &&
-          ((uint64_t)desc - app531->base) == 0x1bcc780ULL) {
+      uint64_t sz531 = ~0ULL, st531 = ~0ULL;
+      uint32_t fl531 = 0;
+      if (pageMapped((const void *)(tmplVWT + 0x58))) {
+        sz531 = *(const uint64_t *)(tmplVWT + 0x40);
+        st531 = *(const uint64_t *)(tmplVWT + 0x48);
+        fl531 = *(const uint32_t *)(tmplVWT + 0x50);
+      }
+      if (sz531 == 0) {
         static volatile sig_atomic_t wafLeft = 24;
         if (wafLeft > 0) {
           wafLeft--;
-          uint64_t sz531 = ~0ULL, st531 = ~0ULL;
-          uint32_t fl531 = 0;
-          if (pageMapped((const void *)(tmplVWT + 0x58))) {
-            sz531 = *(const uint64_t *)(tmplVWT + 0x40);
-            st531 = *(const uint64_t *)(tmplVWT + 0x48);
-            fl531 = *(const uint32_t *)(tmplVWT + 0x50);
-          }
-          const void *sing531 = (const void *)(app531->base + 0x1ee9f20ULL);
           const void *a0531 = numKeyArgs > 0 ? args[0] : NULL;
+          char nm531[64];
+          nm531[0] = 0;
+          gmDescName(desc, nm531, sizeof(nm531));
           int _fd531 = decLogFd();
           if (_fd531 >= 0) {
-            char _b531[384];
+            char _b531[512];
             int _n531 = snprintf(_b531, sizeof(_b531),
-                "WAF531 canon=%p tmplVWT=%llx sz=%llx st=%llx fl=%x a0=%p sing=%p a0isSing=%d a0kind=%llx\n",
-                canon, (unsigned long long)tmplVWT,
+                "WAF532 desc=%p name=%.48s canon=%p tmplVWT=%llx sz=%llx st=%llx fl=%x a0=%p a0kind=%llx nk=%d\n",
+                desc, nm531, canon, (unsigned long long)tmplVWT,
                 (unsigned long long)sz531, (unsigned long long)st531, fl531,
-                a0531, sing531, a0531 == sing531,
+                a0531,
                 (a0531 && pageMapped(a0531))
                     ? (unsigned long long)*(const uint64_t *)a0531
-                    : 0xffffULL);
+                    : 0xffffULL,
+                numKeyArgs);
             if (_n531 > 0)
               (void)write(_fd531, _b531, (size_t)_n531);
           }
