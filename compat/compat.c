@@ -2475,6 +2475,39 @@ notWalker:
             }
           }
         }
+        /* touchlog257: fetch fault (fault==pc) at generic tail:
+         * raw resume would re-execute data sled (seg230). Pop or die. */
+        if (info && hStrip((uint64_t)(uintptr_t)info->si_addr) == spc &&
+            spc == slr) {
+          uint64_t fQ3 = uc->uc_mcontext->__ss.__fp;
+          uint64_t pfQ3 = 0;
+          int triesQ3 = 0;
+          while (fQ3 && triesQ3++ < 48 && pageMapped((void *)fQ3) &&
+                 pageMapped((void *)(fQ3 + 8))) {
+            uint64_t nextQ3 = *(const uint64_t *)fQ3;
+            uint64_t rQ3 = hStrip(*(const uint64_t *)(fQ3 + 8));
+            const struct imgRange *riQ3 = rQ3 ? imgLookup(rQ3) : NULL;
+            if (riQ3 && strstr(riQ3->name, "OpenCode.app/OpenCode")) {
+              uc->uc_mcontext->__ss.__pc = rQ3;
+              uc->uc_mcontext->__ss.__sp = fQ3 + 16;
+              uc->uc_mcontext->__ss.__fp = nextQ3;
+              uc->uc_mcontext->__ss.__lr = rQ3;
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              uc->uc_mcontext->__ss.__x[1] = 0xFF;
+              if (pfQ3 && pageMapped((void *)(pfQ3 - 0x10))) {
+                uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(pfQ3 - 8);
+                uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)(pfQ3 - 0x10);
+              }
+              decInHandler = 0;
+              return;
+            }
+            if (!nextQ3 || nextQ3 <= fQ3)
+              break;
+            pfQ3 = fQ3;
+            fQ3 = nextQ3;
+          }
+          goto die;
+        }
         /* Fault inside a callee (different image or wild pc): resume
          * at return address with null result. Use stripped lr (raw lr
          * is frequently PAC-signed garbage in faulting frames).
