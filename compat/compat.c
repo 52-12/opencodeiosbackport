@@ -5709,8 +5709,8 @@ static const void *call_accessor(const void *desc, const void *const *args,
       }
     }
   }
-  const void *a[8] = {0};
-  for (int i = 0; i < nargs && i < 8; i++)
+  const void *a[34] = {0};
+  for (int i = 0; i < nargs && i < 34; i++)
     a[i] = args[i];
   struct MetaResp r;
   int savedOGDca = onceGuardDepth;
@@ -6045,15 +6045,26 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       const void *rargs[16];
       for (int k = 0; k < na; k++)
         rargs[k] = args[na - 1 - k];
+      /* touchlog209: builder/accessor generic args are
+       * (meta,witness) PAIRS. Flat form misreads param2 as the
+       * witness slot (and NULL witness as param2 meta), producing
+       * wrong instantiations for multi-param types (Dictionary
+       * strides -> heap corruption). Interleave NULL witnesses;
+       * builder completes constrained conformances itself. */
+      const void *pargs[32];
+      for (int k = 0; k < na; k++) {
+        pargs[2 * k] = rargs[k];
+        pargs[2 * k + 1] = NULL;
+      }
       uint32_t flags = *(const uint32_t *)stack[sp].p;
       (void)flags;
       const void *meta;
       if (stack[sp].tag == IT_DESC) {
         /* Direct accessor-with-args (pattern-via-NULL-args crashes inside
          * some system accessors; see notes). */
-        meta = call_accessor(stack[sp].p, rargs, na);
+        meta = call_accessor(stack[sp].p, pargs, na * 2);
       } else if (stack[sp].tag == IT_META) {
-        meta = guarded_generic_meta(stack[sp].p, rargs);
+        meta = guarded_generic_meta(stack[sp].p, pargs);
       } else {
         return NULL;
       }
