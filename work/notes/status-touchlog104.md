@@ -1268,3 +1268,14 @@ Device currently: touchlog104 installed.
   f1c/fd8/ffc/1060 -> x0=1 canonical lie, pc:=lr); GEN278
   substitute-Any-retry at +0x39f278; BRKHELP2 gates +3e1030/
   +3ed354. seg233 deep died wild pc=0x3 (witness fn=3).
+
+## touchlog259 (RELLEAK; view-model inits reached)
+- seg235 root: DebugReplaceableView._erasing fault on cloned
+  meta [meta-8] VWT garbage -> body half-init -> PC0 fabricates
+  -> DEALLOCLEAK -> final release fault unrescued. Real view
+  construction (AppView/WindowRoot INITB) on main thread.
+- 259: RELLEAK at swift_release sites 3d89ac/3d89c0 (x0
+  unmapped -> pc:=lr x0=0 leak-return, bounded 24).
+- seg236: PATMETA10, INITB ComposerAutocompleteState (27f) +
+  SharedLocation — view-model layer reached; died after.
+  winctx still 0. Resampling.
