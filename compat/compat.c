@@ -397,6 +397,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         ljCounts[slotA] = 0;
       }
       cntA = ++ljCounts[slotA];
+      if (decPadTop == 0 && decGuardDepth > 0) {
+        static volatile sig_atomic_t bp0Left = 8;
+        if (bp0Left > 0) {
+          bp0Left--;
+          int _fd0 = decLogFd();
+          if (_fd0 >= 0) {
+            char _b0[192];
+            int _n0 = snprintf(_b0, sizeof(_b0),
+                               "BADPAD0 depth=%d jmp=%p cnt=%d\n",
+                               decGuardDepth, (void *)decJmpPtr, cntA);
+            if (_n0 > 0)
+              (void)write(_fd0, _b0, (size_t)_n0);
+          }
+        }
+      }
       /* touchlog244: pad-stack walk — truncate to first valid
        * ancestor pad (dead/younger pads discarded), then longjmp. */
       if (decPadTop > 0 && cntA <= 3) {
