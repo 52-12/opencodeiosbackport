@@ -503,10 +503,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       if (padOk && cntA <= 3)
         siglongjmp(*decJmpPtr, sig);
       /* touchlog243: decline reset — stale pad/depth must not be
-       * re-entered by later faults (dangling-pad audit). */
+       * re-entered by later faults (dangling-pad audit).
+       * touchlog246: decline -> die (tiers resume parks on completer
+       * lock held by abandoned frames, seg215 wedge). */
       decJmpPtr = NULL;
       decGuardDepth = 0;
       decPadTop = 0;
+      goto die;
     }
   }
   /* touchlog237: nested fault while handling — minimal resume
