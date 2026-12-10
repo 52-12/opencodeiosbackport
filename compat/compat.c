@@ -3051,6 +3051,34 @@ notWalker:
           }
         }
 
+        { /* touchlog358: FP chain dump at wild death */
+          static volatile sig_atomic_t wildDumpLeft = 6;
+          if (wildDumpLeft > 0) {
+            wildDumpLeft--;
+            int _fdD2 = decLogFd();
+            if (_fdD2 >= 0) {
+              char _bD2[1024];
+              int _pD2 = snprintf(_bD2, sizeof(_bD2), "WILDFP");
+              uint64_t fD2 = uc->uc_mcontext->__ss.__fp;
+              for (int hD2 = 0; hD2 < 8 && fD2 && pageMapped((void *)fD2) &&
+                                  pageMapped((void *)(fD2 + 8)) &&
+                                  _pD2 < 950;
+                   hD2++) {
+                uint64_t rD2 = hStrip(*(const uint64_t *)(fD2 + 8));
+                const struct imgRange *riD2 = rD2 ? imgLookup(rD2) : NULL;
+                _pD2 += snprintf(_bD2 + _pD2, sizeof(_bD2) - _pD2, " %s+%llx",
+                                 riD2 ? riD2->name : "?",
+                                 (unsigned long long)(riD2 ? rD2 - riD2->base : rD2));
+                uint64_t nD2 = *(const uint64_t *)fD2;
+                if (!nD2 || nD2 <= fD2)
+                  break;
+                fD2 = nD2;
+              }
+              (void)write(_fdD2, _bD2, (size_t)_pD2);
+              (void)write(_fdD2, "\n", 1);
+            }
+          }
+        }
         if (!lrMapped) {
           int _fd = decLogFd();
           if (_fd >= 0) {
