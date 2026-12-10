@@ -752,6 +752,35 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+  /* touchlog453: SwiftUI keypath-read second branch (DSC off
+   * 0xCA85D4: ldr x16,[x23] autda 0x6ae1): x23 is tagged-null/
+   * garbage keypath (truncated substituted KP buffers). Jump to
+   * merge epilogue at off 0xCA8600 with x0=0 (read fails nil). */
+  if (uctx && sig == SIGSEGV) {
+    uint64_t pc453 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    const struct imgRange *im453 = pc453 ? imgLookup(pc453) : NULL;
+    if (im453 && strstr(im453->name, "SwiftUI") &&
+        (pc453 - im453->base) == 0xCA85D4ULL) {
+      static volatile sig_atomic_t kp453Left = 24;
+      if (kp453Left > 0) {
+        kp453Left--;
+        int _fd453 = decLogFd();
+        if (_fd453 >= 0) {
+          char _b453[192];
+          int _n453 = snprintf(_b453, sizeof(_b453),
+              "KPJUMP453 pc=%llx x23=%llx\n", (unsigned long long)pc453,
+              (unsigned long long)(((ucontext_t *)uctx)->uc_mcontext->__ss.__x[23]));
+          if (_n453 > 0)
+            (void)write(_fd453, _b453, (size_t)_n453);
+        }
+      }
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = im453->base + 0xCA8600ULL;
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[0] = 0;
+      decInHandler = 0;
+      decNest = 0;
+      return;
+    }
+  }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
    * handler pc+4 skips turned abort-traps into fallthrough). */
