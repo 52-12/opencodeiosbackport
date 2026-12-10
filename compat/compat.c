@@ -5251,22 +5251,61 @@ static const void *kpResolveRef322(const void *fieldAddr) {
     return NULL;
   }
   const char *rec = cand - 1;
+  if (!pageMapped(rec))
+    return NULL;
+  /* touchlog334: symbolic = mangled name (C string) or typeref
+   * record. Try record first (static patterns), then mangled-name
+   * interposer (decoder-first). FF 09 accessor case: bail NULL. */
+  if (pageMapped(rec + 1) &&
+      *(const unsigned char *)rec == 0xFF &&
+      *(const unsigned char *)(rec + 1) == 0x09)
+    return NULL;
   size_t an = 0;
-  if (!pageMapped(rec) || !typeref_lookup(rec, &an))
-    return NULL;
-  size_t rl = typeref_record_len(rec);
-  if (!rl)
-    return NULL;
-  sigjmp_buf _jbF;
-  decPadPush(&_jbF);
-  const void *dm = NULL;
-  if (sigsetjmp(_jbF, 1) == 0) {
-    dm = resolve_record_direct(rec, rl);
-    decPadPop();
-  } else {
-    decPadPop();
+  if (typeref_lookup(rec, &an)) {
+    size_t rl = typeref_record_len(rec);
+    if (rl) {
+      sigjmp_buf _jbF;
+      decPadPush(&_jbF);
+      const void *dm = NULL;
+      if (sigsetjmp(_jbF, 1) == 0) {
+        dm = resolve_record_direct(rec, rl);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+      if (dm)
+        return dm;
+    }
   }
-  return dm;
+  {
+    size_t nlen = 0;
+    while (nlen < 512 && pageMapped(rec + nlen) && rec[nlen])
+      nlen++;
+    if (!nlen || nlen >= 512)
+      return NULL;
+    /* mangled names in patterns are $-prefixed or _s-prefixed */
+    if (rec[0] != '$' && rec[0] != '_' &&
+        !(rec[0] >= 'A' && rec[0] <= 'Z') && !(rec[0] >= 'a' && rec[0] <= 'z'))
+      return NULL;
+    {
+      extern const void *swift_getTypeByMangledNameInContext2(const char *,
+                                                              size_t,
+                                                              const void *,
+                                                              const void *const *);
+      sigjmp_buf _jbF2;
+      decPadPush(&_jbF2);
+      const void *dm = NULL;
+      if (sigsetjmp(_jbF2, 1) == 0) {
+        dm = swift_getTypeByMangledNameInContext2(rec, nlen, NULL, NULL);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+      if (dm && dm != anyMetadata())
+        return dm;
+    }
+  }
+  return NULL;
 }
 static const void *compat_fabricateKeyPath(const void *pattern) {
   if (!gkpTemplate || !pattern || !pageMapped(pattern))
