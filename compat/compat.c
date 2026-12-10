@@ -11749,6 +11749,134 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   return r;
 }
 
+/* touchlog540: ModifiedContent VMa wrapper (GOT-rebound in patch.py).
+ * Real DSC accessor may return size-0 template meta when supplied
+ * parent args are pattern copies; complete it here with caller args
+ * so DSC completer publishes correct layout. */
+typedef struct MetaResp (*mcAccFn540)(uintptr_t, const void *const *);
+static mcAccFn540 realMC540(void) {
+  static mcAccFn540 f540;
+  static int tried540;
+  if (!tried540) {
+    tried540 = 1;
+    void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
+                        "SwiftUI",
+                        RTLD_LAZY);
+    if (h540)
+      f540 = (mcAccFn540)dlsym(h540, "_$s7SwiftUI15ModifiedContentVMa");
+  }
+  return f540;
+}
+static uint64_t mcVwtSize540(const void *meta) {
+  if (!meta || !pageMapped(meta) || !pageMapped((const char *)meta - 8))
+    return ~0ULL;
+  uint64_t v = (uint64_t)(uintptr_t)strip_pac(
+      *(const void *const *)((const char *)meta - 8));
+  if (!v || !pageMapped((const void *)(v + 0x40)))
+    return ~0ULL;
+  return *(const uint64_t *)(v + 0x40);
+}
+__attribute__((used)) static struct MetaResp compat_mcVMa540(
+    uintptr_t req, const void *const *args)
+    __asm__("_$s7SwiftUI15ModifiedContentVMa");
+static struct MetaResp compat_mcVMa540(uintptr_t req,
+                                       const void *const *args) {
+  static __thread int inMC540;
+  struct MetaResp rr540 = {NULL, 1};
+  mcAccFn540 real540 = realMC540();
+  if (!real540) {
+    rr540.meta = anyMetadata();
+    return rr540;
+  }
+  if (inMC540 > 0)
+    return real540(req, args);
+  inMC540++;
+  {
+    sigjmp_buf _jb540;
+    sigjmp_buf *_prev540 = decJmpPtr;
+    decPadPush(&_jb540);
+    if (sigsetjmp(_jb540, 1) == 0) {
+      onceGuardDepth = onceTokDepth;
+      decGuardDepth++;
+      rr540 = real540(req, args);
+      decPadPop();
+    } else {
+      decPadPop();
+    }
+  }
+  uint64_t sz540 = mcVwtSize540(rr540.meta);
+  if (rr540.meta && metaUsable(rr540.meta) && sz540 > 0 &&
+      sz540 <= 0x100000ULL) {
+    inMC540--;
+    return rr540;
+  }
+  /* size-0 / unusable: complete with caller args (DSC completer) */
+  const void *done540 = NULL;
+  {
+    void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
+                        "SwiftUI",
+                        RTLD_LAZY);
+    const void *desc540 = NULL;
+    if (h540) {
+      typedef const void *(*mcDescFn540)(void);
+      mcDescFn540 df540 = (mcDescFn540)dlsym(
+          h540, "_$s7SwiftUI15ModifiedContentVMn");
+      if (df540) {
+        sigjmp_buf _jbD540;
+        sigjmp_buf *_prevD540 = decJmpPtr;
+        decPadPush(&_jbD540);
+        if (sigsetjmp(_jbD540, 1) == 0) {
+          decGuardDepth++;
+          desc540 = df540();
+          decPadPop();
+        } else {
+          decPadPop();
+        }
+      }
+    }
+    if (desc540 && pageMapped(desc540)) {
+      sigjmp_buf _jbC540;
+      sigjmp_buf *_prevC540 = decJmpPtr;
+      decPadPush(&_jbC540);
+      if (sigsetjmp(_jbC540, 1) == 0) {
+        onceGuardDepth = onceTokDepth;
+        decGuardDepth++;
+        done540 = compat_completeGeneric(desc540, args, rr540.meta);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+    }
+  }
+  uint64_t szDone540 = mcVwtSize540(done540);
+  {
+    static volatile sig_atomic_t mc540Left = 24;
+    if (mc540Left > 0) {
+      mc540Left--;
+      int _fd540 = decLogFd();
+      if (_fd540 >= 0) {
+        char _b540[320];
+        int _n540 = snprintf(_b540, sizeof(_b540),
+            "MCFIX540 req=%llx meta=%p sz=%llx done=%p szDone=%llx state=%lu\n",
+            (unsigned long long)req, rr540.meta,
+            (unsigned long long)sz540, done540,
+            (unsigned long long)szDone540, (unsigned long)rr540.state);
+        if (_n540 > 0)
+          (void)write(_fd540, _b540, (size_t)_n540);
+      }
+    }
+  }
+  inMC540--;
+  if (done540 && metaUsable(done540) && szDone540 > 0 &&
+      szDone540 <= 0x100000ULL) {
+    struct MetaResp rd540 = {done540, 0};
+    return rd540;
+  }
+  if (!rr540.meta)
+    rr540.meta = anyMetadata();
+  return rr540;
+}
+
 /* ---- direct typeref-record decoder (fallback) -----------------------------
  * ~2694 records reference nominal types nested in anonymous (closure)
  * contexts; those have no mangled name even in principle (6.2 runtime
