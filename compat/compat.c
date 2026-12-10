@@ -3216,6 +3216,26 @@ static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0,
   }
   return meta;
 }
+/* touchlog248: released-pointer tracking (double-release guard).
+ * Direct-mapped hash set; collisions overwrite (best-effort). */
+static uintptr_t relSet[1024];
+static inline unsigned relSlot(const void *p) {
+  return (unsigned)(((uintptr_t)p >> 4) & 1023ULL);
+}
+static inline int relSeen(const void *p) {
+  return __atomic_load_n(&relSet[relSlot(p)], __ATOMIC_RELAXED) ==
+         (uintptr_t)p;
+}
+static inline void relMark(const void *p) {
+  __atomic_store_n(&relSet[relSlot(p)], (uintptr_t)p, __ATOMIC_RELAXED);
+}
+static inline void relUntrack(const void *p) {
+  if (!p)
+    return;
+  unsigned s = relSlot(p);
+  if (__atomic_load_n(&relSet[s], __ATOMIC_RELAXED) == (uintptr_t)p)
+    __atomic_store_n(&relSet[s], 0, __ATOMIC_RELAXED);
+}
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
   /* Pattern-buffer meta detector (touchlog158 abort forensics): a
    * canonical meta's word0 is a small Kind enum (<0x1000); a pattern
@@ -3305,6 +3325,7 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
     boxEvent("alloc", r);
   }
   allocLogLine("allocObject", meta, size, alignMask, r);
+  relUntrack(r); /* touchlog248: address reuse clears released mark */
   return r;
 }
 /* KeyPath getAt logging (diagnostic): 5.7 swift_getAtKeyPath PAC-
@@ -3870,6 +3891,38 @@ static void kpMarkBad(const void *kp) {
   int slot = __atomic_fetch_add(&kpBadNext, 1, __ATOMIC_RELAXED) & 127;
   __atomic_store_n(&kpBadSet[slot], key, __ATOMIC_RELAXED);
 }
+/* touchlog248: KP memo by (rootMeta,valueMeta) — fresh kp objects
+ * per AG retry evade the kp-ptr memo; same pair = same getter. */
+static volatile uintptr_t kpBadSet2[128];
+static volatile int kpBadNext2;
+static uintptr_t kpKey2(const void *kp) {
+  if (!kp || !pageMapped(kp) || !pageMapped((const char *)kp + 8))
+    return 0;
+  const void *isa = (const void *)kpStrip(*(void *const *)kp);
+  if (!isa || !pageMapped((const char *)isa + 0x90))
+    return 0;
+  uintptr_t rm = kpStrip(*(void *const *)((const char *)isa + 0x80));
+  uintptr_t vm = kpStrip(*(void *const *)((const char *)isa + 0x88));
+  if (!rm || !vm)
+    return 0;
+  return rm ^ (vm * 0x9e3779b97f4a7c15ULL);
+}
+static int kpIsBad2(const void *kp) {
+  uintptr_t key = kpKey2(kp);
+  if (!key)
+    return 0;
+  for (int i = 0; i < 128; i++)
+    if (__atomic_load_n(&kpBadSet2[i], __ATOMIC_RELAXED) == key)
+      return 1;
+  return 0;
+}
+static void kpMarkBad2(const void *kp) {
+  uintptr_t key = kpKey2(kp);
+  if (!key)
+    return;
+  int slot = __atomic_fetch_add(&kpBadNext2, 1, __ATOMIC_RELAXED) & 127;
+  __atomic_store_n(&kpBadSet2[slot], key, __ATOMIC_RELAXED);
+}
 /* Full-buffer zero on KP -2 (touchlog164, research-dealloc-chain
  * fix iii): trampoline zeroes only word 0; stale stack residue in the
  * remaining words is later bridge-released as if it were a heap
@@ -3898,6 +3951,22 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
       if (fd >= 0) {
         char buf[192];
         int n = snprintf(buf, sizeof(buf), "KPWALK ok=-2 cached-bad kp=%p\n",
+                         kp);
+        if (n > 0)
+          (void)write(fd, buf, (size_t)n);
+      }
+    }
+    return -2;
+  }
+  if (kpIsBad2(kp)) {
+    kpZeroOut(out, kp);
+    kpStage = "cached-bad2";
+    if (kpWalkLogLeft > 0) {
+      kpWalkLogLeft--;
+      int fd = decLogFd();
+      if (fd >= 0) {
+        char buf[192];
+        int n = snprintf(buf, sizeof(buf), "KPWALK ok=-2 cached-bad2 kp=%p\n",
                          kp);
         if (n > 0)
           (void)write(fd, buf, (size_t)n);
@@ -3937,6 +4006,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
     if (kpGetterPhase >= 1) {
       ok = -2;
       kpMarkBad(kp);
+      kpMarkBad2(kp); /* touchlog248 */
       kpZeroOut(out, kp); /* touchlog164: full-buffer zero (fix iii) */
     }
     kpGetterPhase = 0; /* touchlog233: clear stale phase on abandon */
@@ -4359,8 +4429,22 @@ void compat_releaseGuarded(void *p) {
     decGuardDepth++;
     if (compat_releaseValid(p)) {
       releaseFn fn = real_releaseFn;
-      if (fn)
-        fn(p);
+      if (fn) {
+        if (relSeen(p)) {
+          static volatile sig_atomic_t relLeft = 16;
+          if (relLeft > 0) {
+            relLeft--;
+            int _fdR = decLogFd();
+            if (_fdR >= 0) {
+              const char *_mR = "RELSKIP\n";
+              (void)write(_fdR, _mR, strlen(_mR));
+            }
+          }
+        } else {
+          relMark(p);
+          fn(p);
+        }
+      }
     }
     decPadPop(); /* touchlog244 */
   } else {
