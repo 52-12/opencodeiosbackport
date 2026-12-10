@@ -9768,6 +9768,26 @@ static int manualFieldLayout341(const void *tl, void *self, int isClass,
         return 1;
     }
   }
+  /* touchlog519: before clamped-64 fallback, trust tl's own size
+   * when plausible (Dependency<tau> pattern VWT size 0x80 in file;
+   * sanity rejects only on flags bits -- slayout.md S4.3: 64-instead-
+   * of-128 producer -> neighbour-word faults in 0x80-stride witnesses). */
+  if (tl && pageMapped(tl) && pageMapped((const char *)tl + 0x18)) {
+    uint64_t sz519 = *(const uint64_t *)tl;
+    uint64_t st519 = *(const uint64_t *)((const char *)tl + 8);
+    if (sz519 > 0 && sz519 <= 0x10000 && st519 >= sz519 &&
+        st519 <= 0x100000) {
+      uint32_t fl519 = *(const uint32_t *)((const char *)tl + 0x10);
+      o->size = sz519;
+      o->alignMask = fl519 & 0xFFu;
+      if (o->alignMask & (o->alignMask + 1u))
+        o->alignMask = 7;
+      o->extra = *(const uint32_t *)((const char *)tl + 0x14);
+      o->flags = fl519;
+      o->src = 3;
+      return 1;
+    }
+  }
   /* touchlog376: never bail to real init (garbage offsets on
    * patterns -> downstream null calls). Clamped fallback layout:
    * completer writes fields at OUR offsets consistently. */
