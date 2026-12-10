@@ -674,13 +674,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
        * Combine box frames): resume at first app-TEXT word in stack. */
       {
         uint64_t sp440 = uc->uc_mcontext->__ss.__sp;
-        for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x600ULL; a440 += 8) {
+        for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x4000ULL; a440 += 8) { /* touchlog443: wider, any TEXT */
           if (!pageMapped((void *)a440))
             continue;
           uint64_t w440 = hStrip(*(const uint64_t *)a440);
           const struct imgRange *ri440 = w440 ? imgLookup(w440) : NULL;
-          if (ri440 && strstr(ri440->name, "OpenCode.app/OpenCode") &&
-              !strstr(ri440->name, ".dylib") &&
+          if (ri440 &&
               (w440 - ri440->base) < 0x4000000ULL &&
               pageMapped((const void *)w440)) {
             static uint64_t ssKeys440[16];
