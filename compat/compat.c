@@ -1462,6 +1462,54 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         return;
       }
     }
+    /* touchlog350: Dictionary-scan inline copy at app+0x19bf180..400
+     * faults on garbage storage ptr; pc+4 sleds corrupted regs
+     * (seg376). FP-pop past the containing fn (saved-lr outside
+     * region), x0=0. */
+    if (sig == SIGSEGV && offE >= 0x19bf180ULL && offE < 0x19bf400ULL) {
+      uint64_t fp350 = uc->uc_mcontext->__ss.__fp;
+      uint64_t pf350 = 0;
+      int hops350 = 0;
+      while (fp350 && hops350++ < 10 && pageMapped((void *)fp350) &&
+             pageMapped((void *)(fp350 + 8))) {
+        uint64_t nxt350 = *(const uint64_t *)fp350;
+        uint64_t r350 = hStrip(*(const uint64_t *)(fp350 + 8));
+        const struct imgRange *ri350 = r350 ? imgLookup(r350) : NULL;
+        int inRegion350 =
+            ri350 && strstr(ri350->name, "OpenCode.app/OpenCode") &&
+            (r350 - ri350->base) >= 0x19bf100ULL &&
+            (r350 - ri350->base) < 0x19bf400ULL;
+        if (ri350 && !inRegion350 && pageMapped((const void *)r350)) {
+          if (pf350 && pageMapped((void *)(pf350 - 0x10))) {
+            xrE[19] = *(const uint64_t *)(pf350 - 8);
+            xrE[20] = *(const uint64_t *)(pf350 - 0x10);
+          }
+          uc->uc_mcontext->__ss.__pc = r350;
+          uc->uc_mcontext->__ss.__sp = fp350 + 16;
+          uc->uc_mcontext->__ss.__fp = nxt350;
+          uc->uc_mcontext->__ss.__lr = r350;
+          xrE[0] = 0;
+          {
+            static volatile sig_atomic_t scanLeft = 16;
+            if (scanLeft > 0) {
+              scanLeft--;
+              int _fdSB2 = decLogFd();
+              if (_fdSB2 >= 0) {
+                const char *_mSB2 = "SCANBAIL\n";
+                (void)write(_fdSB2, _mSB2, strlen(_mSB2));
+              }
+            }
+          }
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+        if (!nxt350 || nxt350 <= fp350)
+          break;
+        pf350 = fp350;
+        fp350 = nxt350;
+      }
+    }
     /* touchlog283: Shared getter (FFC4) witness-copy load
          * `ldr x9,[x1,#0x38]` with x1 = packed-counts word (not a
          * VWT*): intra pc+4 skip leaves stale x9 -> blr wild fetch
