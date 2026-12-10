@@ -1463,3 +1463,16 @@ Device currently: touchlog104 installed.
   with patched root/leaf from pattern decode.
 - Syslog seg331: UIWindowScene created + key window
   (scene lifecycle advanced; winctx probes still 0).
+
+## touchlog312-324 summary
+- Silent post-COMPLETE death root-caused: chkstk probe
+  fault (garbage 1MB frame from State pattern size
+  word) + handler flag staleness. Fixed: decPadPop
+  clears flags (312), struct VWT size clamp (321).
+- LockIsolated (desc ...ab88) now completes via
+  manual init (size=88); KPABANDON survivable x2.
+- 322 fabrication-lite fails on heap patterns:
+  FABFAIL w0=app desc ptr w1=3 w2=heap ptr w3+=0.
+  Template-clone kp -> pc=0 wild death at app+0x490e80.
+  Heap pattern decode subagent running.
+- winctx probes still 0 (syslog showed scene+key window).
