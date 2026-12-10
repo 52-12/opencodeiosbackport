@@ -2405,3 +2405,21 @@ Device currently: touchlog104 installed.
   swift_copyPOD core+0x3dc724). DRV storage
   garbage in struct instance. Subagent mapping
   app-side DRV metadata size/offset + ABI.
+
+## touchlog488-492 addendum
+- 488 DRV body guard (overlay raw-word check ->
+  EmptyView) + DRV488 handler probe. Overlay built
+  w/ dynamic_lookup (new stdlib ref).
+- 489: lazy.log proves [DRV] bogus x1 AND
+  [LazyState] update materialize (tick-box FIRST
+  reached; _lazyLog writes lazy.log not touches!).
+  Death: copy-helper garbage-word retains ->
+  swift_getTupleTypeMetadata storm -> DIELOG.
+- 490/491 RETSKIP (retain resume at lr / singleton
+  subst): bridgeObjectRetain resume goes wild,
+  shorter segs. REVERTED in 492.
+- 492 = 489 config: DRV bogus x2 total, AGSOT487
+  prevents pf1, death at TupleMeta garbage-args
+  storm (core+0x3e4e4c marching pc-step) -> DIELOG.
+- Next: TupleMeta fault pop tier (493); watch
+  lazy.log for LazyState setter activity + winctx.
