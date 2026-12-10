@@ -10713,6 +10713,20 @@ static const void *confScan(const void *type, const void *proto,
             (type && pageMapped((const void *)(uintptr_t)(r64 & 0x0000ffffffffffffULL))) ? 1 : 0);
         if (nE > 0)
           (void)write(fdE, bufE, (size_t)nE);
+        /* touchlog413: meta word dump to locate descriptor slot */
+        {
+          char bufW[512];
+          int nW = snprintf(bufW, sizeof(bufW), "CONFMETA413 type=%p candC=%p words:",
+              type, candC);
+          for (int wi = -6; wi < 10 && nW < 490; wi++) {
+            const char *wp = (const char *)type + wi * 8;
+            if (pageMapped(wp))
+              nW += snprintf(bufW + nW, sizeof(bufW) - nW, " %+d:%llx", wi * 8,
+                  (unsigned long long)*(const uint64_t *)wp);
+          }
+          if (nW > 0)
+            (void)write(fdE, bufW, (size_t)nW), (void)write(fdE, "\n", 1);
+        }
       }
     }
   }
