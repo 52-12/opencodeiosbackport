@@ -3076,6 +3076,48 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               return;
             }
           }
+          /* touchlog517: post-window sendEvent abort resume at
+           * SwiftUI+0x1d1014 (return into funcB fo 0x1d0f6c after
+           * island bl). B frame = nextA; slots: x19@fp-8 x20@fp-0x10
+           * x22@fp-0x18 x23@fp-0x20 x24@fp-0x28 x25@fp-0x30 (subset
+           * prologue, x21/x26-x28 untouched by B). */
+          if (riA && strstr(riA->name, "SwiftUI") &&
+              (rA - riA->base) == 0x1d1014ULL) {
+            uint64_t bfp517 = nextA;
+            if (bfp517 && pageMapped((const void *)bfp517) &&
+                pageMapped((const void *)(bfp517 + 8)) &&
+                pageMapped((const void *)(bfp517 - 0x30))) {
+              static volatile sig_atomic_t seLeft517 = 16;
+              if (seLeft517 > 0) {
+                seLeft517--;
+                uint64_t *xr517 = uc->uc_mcontext->__ss.__x;
+                xr517[19] = *(const uint64_t *)(bfp517 - 0x08);
+                xr517[20] = *(const uint64_t *)(bfp517 - 0x10);
+                xr517[22] = *(const uint64_t *)(bfp517 - 0x18);
+                xr517[23] = *(const uint64_t *)(bfp517 - 0x20);
+                xr517[24] = *(const uint64_t *)(bfp517 - 0x28);
+                xr517[25] = *(const uint64_t *)(bfp517 - 0x30);
+                xr517[0] = 0;
+                int _fd517 = decLogFd();
+                if (_fd517 >= 0) {
+                  char _b517[200];
+                  int _n517 = snprintf(_b517, sizeof(_b517),
+                      "SEPOST517 left=%d Bfp=%llx\n", (int)seLeft517,
+                      (unsigned long long)bfp517);
+                  if (_n517 > 0)
+                    (void)write(_fd517, _b517, (size_t)_n517);
+                }
+                uc->uc_mcontext->__ss.__pc = riA->base + 0x1d1014ULL;
+                uc->uc_mcontext->__ss.__fp = *(const uint64_t *)bfp517;
+                uc->uc_mcontext->__ss.__sp = bfp517 + 0x10;
+                uc->uc_mcontext->__ss.__lr =
+                    hStrip(*(const uint64_t *)(bfp517 + 8));
+                decInHandler = 0;
+                decNest = 0;
+                return;
+              }
+            }
+          }
           if (riA && strstr(riA->name, "AttributeGraph") &&
               ((rA - riA->base) == 0x4CCCULL ||
                (rA - riA->base) == 0x6010ULL)) {
