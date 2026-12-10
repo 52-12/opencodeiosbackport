@@ -1859,6 +1859,32 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 pageMapped((void *)(fp368 + 8))) {
               uint64_t nxt368 = *(const uint64_t *)fp368;
               uint64_t r368 = hStrip(*(const uint64_t *)(fp368 + 8));
+              /* touchlog381: diagnose F3 frame link validity */
+              {
+                static volatile sig_atomic_t f3dLeft = 24;
+                if (f3dLeft > 0) {
+                  f3dLeft--;
+                  int _fdD = decLogFd();
+                  if (_fdD >= 0) {
+                    char _bD[1024];
+                    int _nD = snprintf(_bD, sizeof(_bD),
+                        "F3DIAG pc=%llx sp=%llx fp=%llx nxt=%llx r=%llx x0=%llx x19=%llx x20=%llx x21=%llx stk:",
+                        (unsigned long long)woffH, (unsigned long long)uc->uc_mcontext->__ss.__sp,
+                        (unsigned long long)fp368, (unsigned long long)nxt368,
+                        (unsigned long long)r368, (unsigned long long)uc->uc_mcontext->__ss.__x[0],
+                        (unsigned long long)uc->uc_mcontext->__ss.__x[19],
+                        (unsigned long long)uc->uc_mcontext->__ss.__x[20],
+                        (unsigned long long)uc->uc_mcontext->__ss.__x[21]);
+                    for (int wiD = -8; wiD < 4 && _nD < 980; wiD++) {
+                      uint64_t _aD = fp368 + wiD * 8;
+                      if (pageMapped((const void *)_aD))
+                        _nD += snprintf(_bD + _nD, sizeof(_bD) - _nD, " %llx", (unsigned long long)hStrip(*(const uint64_t *)_aD));
+                    }
+                    (void)write(_fdD, _bD, (size_t)_nD);
+                    (void)write(_fdD, "\n", 1);
+                  }
+                }
+              }
               if (r368 && pageMapped((const void *)r368)) {
                 uc->uc_mcontext->__ss.__pc = r368;
                 uc->uc_mcontext->__ss.__sp = fp368 + 16;
