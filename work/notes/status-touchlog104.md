@@ -1174,3 +1174,20 @@ Device currently: touchlog104 installed.
   no pairbudget loop; tail = repeated GUARDLJ platform+0x1930
   ph=0 with sp decreasing (retry recursion) then silent end.
   Tail subagent running.
+
+## touchlog241 (GUARDLJ cap + pop validation)
+- seg206 tail root: DEALLOCLEAK pop lands mid-destroy (x20
+  restored garbage) -> State/_SharedKeyDefault completer
+  recursion x64 (sp -0x1610/level) -> silent cap death.
+- 241: per-pc GUARDLJ cap (3 abandons/pc -> fall through to
+  FATAL/DIELOG, no silent stack exhaustion); DEALLOCLEAK +
+  generic-tail pops validate restored x19/x20 (large-unmapped
+  rejected, keep walking).
+- seg207 (deep): PATMETA30, KP ok=1 x9; platform+0x1930
+  GUARDLJ x3 -> FATAL same pc -> DIELOG fallthrough (visible).
+  Platform-fault ID subagent running (spawn-gate dump).
+- Maps landed: work/notes/subsystem-map.md (FP-1 delegateClass
+  top unknown; DI limping; missing shims Speech/CLLocation/
+  ActivityKit/WidgetKit/ForEach.create; PlugIns stripped) +
+  env-map.md (SpringBoard-attach watchdog, touch ladder ships
+  ungated, 4096 alloc floor jetsam risk, touches.log unbounded).
