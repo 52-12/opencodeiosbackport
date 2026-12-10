@@ -4901,12 +4901,85 @@ static volatile sig_atomic_t initLogLeft = 3000;
 static __thread int initSkipFlag;
 static __thread struct { unsigned id; void *self; } initFly[32];
 static __thread int initFlyN;
+/* touchlog309: GM in-flight table hoisted (was block-static in
+ * swift_getGenericMetadata) so init guards can key by desc. */
+static __thread struct { const void *desc; void *fp; } gmFlyE[32];
+static __thread int gmFlyENext;
+static int gmDescInFlight(const void *desc) {
+  if (!desc)
+    return 0;
+  void *fp0 = __builtin_frame_address(0);
+  if (!fp0)
+    return 0;
+  for (int i = 0; i < 32; i++) {
+    if (gmFlyE[i].desc != desc || !gmFlyE[i].fp)
+      continue;
+    uint64_t f = (uint64_t)fp0;
+    for (int hop = 0; hop < 32 && f && pageMapped((void *)f) &&
+                        pageMapped((void *)(f + 8));
+         hop++) {
+      uint64_t nxt = *(const uint64_t *)f;
+      if (nxt == (uint64_t)gmFlyE[i].fp)
+        return 1;
+      if (nxt <= f)
+        break;
+      f = nxt;
+    }
+  }
+  return 0;
+}
 void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
                           uintptr_t a2, void *a3, void *a4) {
   if (compat_tryManualClassInit(id, self, a1, a2, a3, a4))
     return;
   if (id == 2 && compat_tryManualStructInit(self, a1, a2, a3, a4))
     return;
+  /* touchlog309: desc-keyed class-init guard. LockIsolated spins
+   * in real initClassMetadata2 awaiting in-flight generic deps;
+   * fresh canon per retry defeats (id,self) key (seg312 RCA). */
+  if (id == 1 && self && pageMapped(self) &&
+      pageMapped((const char *)self + 0x40) && *(const uint64_t *)self == 0) {
+    const void *dsp309 =
+        (const void *)kpStrip(*(void *const *)((const char *)self + 0x40));
+    if (dsp309 && pageMapped(dsp309) && descIsAppImage(dsp309)) {
+      static volatile sig_atomic_t initDescLeft = 8;
+      if (initDescLeft > 0) {
+        initDescLeft--;
+        int _fdID = decLogFd();
+        if (_fdID >= 0) {
+          char _bID[224];
+          int _nID = snprintf(_bID, sizeof(_bID),
+                              "INITDESC self=%p dsp=%p super=%p inflight=%d\n",
+                              self, dsp309,
+                              *(void **)((const char *)self + 8),
+                              gmDescInFlight(dsp309));
+          if (_nID > 0)
+            (void)write(_fdID, _bID, (size_t)_nID);
+        }
+      }
+      if (gmDescInFlight(dsp309)) {
+        /* try manual layout first (garbage-clamped, touchlog309b);
+         * if that declines, skip real init entirely. */
+        if (!compat_tryManualClassInit(id, self, a1, a2, a3, a4)) {
+          initSkipFlag = 1;
+          static volatile sig_atomic_t initReDLeft = 16;
+          if (initReDLeft > 0) {
+            initReDLeft--;
+            int _fdRD = decLogFd();
+            if (_fdRD >= 0) {
+              char _bRD[224];
+              int _nRD = snprintf(_bRD, sizeof(_bRD),
+                                  "INITREENTER-DESC self=%p desc=%p\n", self,
+                                  dsp309);
+              if (_nRD > 0)
+                (void)write(_fdRD, _bRD, (size_t)_nRD);
+            }
+          }
+        }
+        return;
+      }
+    }
+  }
   /* touchlog305: same (id,self) already initializing on this thread
    * -> skip real init (trampoline returns 0) instead of spinning
    * in core await loop. */
@@ -6401,7 +6474,9 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
     uint64_t sz = *(const uint64_t *)tl;
     uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
     uint64_t align = (uint64_t)(fl & 0xFFu) + 1;
-    if (sz > 0x100000 || align > 4096 || (align & (align - 1)) != 0)
+    if (sz > 0x100000) /* touchlog309: clamp garbage field sizes (LockIsolated T pattern) */
+      sz = 64;
+    if (align > 4096 || (align & (align - 1)) != 0)
       return 0;
     offset = (offset + align - 1) & ~(align - 1);
     foffs[i] = offset;
@@ -7229,8 +7304,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   {
     void *fp295 = __builtin_frame_address(0);
     if (desc && fp295) {
-      static __thread struct { const void *desc; void *fp; } gmFlyE[32];
-      static __thread int gmFlyENext;
+      /* gmFlyE/gmFlyENext: file-scope (touchlog309) */
       int hit295 = 0;
       for (int i = 0; i < 32; i++) {
         if (gmFlyE[i].desc != desc || !gmFlyE[i].fp)
