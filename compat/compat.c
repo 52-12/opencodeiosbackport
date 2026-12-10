@@ -11067,7 +11067,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
               const void *mm534 = chk534[ci534];
               if (mm534 && pageMapped(mm534) &&
                   pageMapped((const char *)mm534 - 8)) {
-                uint64_t v534 = strip_pac(
+                uint64_t v534 = (uint64_t)(uintptr_t)strip_pac(
                     *(const void *const *)((const char *)mm534 - 8));
                 if (v534 && pageMapped((const void *)(v534 + 0x40)) &&
                     *(const uint64_t *)(v534 + 0x40) == 0)
@@ -11143,7 +11143,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
             if (am == anyMetadata())
               rejAny533 = 1;
             if (pageMapped(am) && pageMapped((const char *)am - 8)) {
-              uint64_t v534b = strip_pac(
+              uint64_t v534b = (uint64_t)(uintptr_t)strip_pac(
                   *(const void *const *)((const char *)am - 8));
               if (v534b && pageMapped((const void *)(v534b + 0x40)) &&
                   *(const uint64_t *)(v534b + 0x40) == 0)
