@@ -3310,6 +3310,137 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
       src162 = "decoder";
     }
   }
+  /* touchlog188: _DictionaryStorage<CacheKey,CachedValue> proper
+   * instantiation with supplied generic args. All other paths fail
+   * (canon=core archetype pattern, real=pattern, decoder accessor
+   * CRASH in runtime instantiation) -> Any meta reaches allocate()
+   * with zero generic args and wrong strides. Supply args directly
+   * to the real generic builder: CacheKey static meta (app
+   * +0x1fad198), CachedValue singleton meta (descriptor app
+   * +0x1bf7ba8, via real singleton fn + our size correction is
+   * applied by the interposer when app calls it; here call the
+   * interposer through dlsym RTLD_NEXT? No: call real fn then fix
+   * size/stride to 64 in a cloned VWT exactly as the singleton
+   * interposer does, signed via compat_signVW). DS descriptor at
+   * libswiftCore+0x39EE48 (dec-acc desc log). Guarded; any failure
+   * falls through to Any (previous behavior). */
+  if (!res) {
+    Dl_info diDSI;
+    uintptr_t roffDSI = 0;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diDSI) &&
+        diDSI.dli_fbase)
+      roffDSI = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diDSI.dli_fbase;
+    if (roffDSI == 0x1cf6c0aULL) {
+      struct DSResp {
+        const void *meta;
+        uintptr_t state;
+      };
+      typedef struct DSResp (*dsGenFn)(uintptr_t, const void *const *, const void *);
+      typedef struct DSResp (*dsSingleFn)(uintptr_t, const void *);
+      static dsGenFn dsGen;
+      static dsSingleFn dsSingle;
+      static uintptr_t dsAppBase, dsCoreBase;
+      if (!dsGen) {
+        dsGen = (dsGenFn)dlsym(RTLD_NEXT, "swift_getGenericMetadata");
+        if (!dsGen)
+          dsGen = (dsGenFn)dlsym(RTLD_NEXT, "_swift_getGenericMetadata");
+        dsSingle = (dsSingleFn)dlsym(RTLD_NEXT, "swift_getSingletonMetadata");
+        if (!dsSingle)
+          dsSingle = (dsSingleFn)dlsym(RTLD_NEXT, "_swift_getSingletonMetadata");
+        for (uint32_t ii = 0; ii < _dyld_image_count(); ii++) {
+          const char *nm = _dyld_get_image_name(ii);
+          if (nm && strstr(nm, "OpenCode.app/OpenCode") && !strstr(nm, ".dylib")) {
+            dsAppBase = (uintptr_t)_dyld_get_image_header(ii);
+            break;
+          }
+        }
+        Dl_info diCore;
+        if (dsSingle && dladdr((void *)dsSingle, &diCore) && diCore.dli_fbase)
+          dsCoreBase = (uintptr_t)diCore.dli_fbase;
+      }
+      const void *dsInst = NULL;
+      if (dsGen && dsSingle && dsAppBase && dsCoreBase) {
+        const void *ckMeta = (const void *)(dsAppBase + 0x1fad198ULL);
+        const void *cvDesc = (const void *)(dsAppBase + 0x1bf7ba8ULL);
+        const void *dsDesc = (const void *)(dsCoreBase + 0x39ee48ULL);
+        if (pageMapped(ckMeta) && pageMapped(cvDesc) && pageMapped(dsDesc)) {
+          sigjmp_buf _jbDS;
+          sigjmp_buf *_prevDS = decJmpPtr;
+          decJmpPtr = &_jbDS;
+          if (sigsetjmp(_jbDS, 1) == 0) {
+            onceGuardDepth = onceTokDepth;
+            decGuardDepth++;
+            struct DSResp cvr = dsSingle(0, cvDesc);
+            const void *cvMeta = cvr.meta;
+            /* apply singleton size correction (64) with signing,
+             * mirroring swift_getSingletonMetadata interposer */
+            if (cvMeta && pageMapped(cvMeta) &&
+                pageMapped((const char *)cvMeta - 8)) {
+              const void *cvVwt = *(void *const *)((const char *)cvMeta - 8);
+              cvVwt = strip_pac(cvVwt);
+              if (cvVwt && pageMapped(cvVwt) &&
+                  pageMapped((const char *)cvVwt + 0x58)) {
+                uint64_t csz = *(const uint64_t *)((const char *)cvVwt + 0x40);
+                uint64_t cst = *(const uint64_t *)((const char *)cvVwt + 0x48);
+                if (csz != 64 || cst != 64) {
+                  unsigned char *cl2 = (unsigned char *)malloc(0x60);
+                  if (cl2) {
+                    memcpy(cl2, cvVwt, 0x60);
+                    *(uint64_t *)(cl2 + 0x40) = 64;
+                    *(uint64_t *)(cl2 + 0x48) = 64;
+                    *(void **)((char *)cvMeta - 8) =
+                        compat_signVW(cl2, (char *)cvMeta - 8);
+                  }
+                } else {
+                  /* already correct size: ensure signed slot */
+                  *(void **)((char *)cvMeta - 8) =
+                      compat_signVW((void *)cvVwt, (char *)cvMeta - 8);
+                }
+              }
+            }
+            const void *dargs[4] = {ckMeta, NULL, cvMeta, NULL};
+            struct DSResp dr = dsGen(0, dargs, dsDesc);
+            decGuardDepth--;
+            decJmpPtr = _prevDS;
+            if (dr.meta && dr.state == 0 && metaUsable(dr.meta))
+              dsInst = dr.meta;
+            {
+              static volatile sig_atomic_t dsLogLeft = 8;
+              if (dsLogLeft > 0) {
+                dsLogLeft--;
+                int fdDS2 = decLogFd();
+                if (fdDS2 >= 0) {
+                  char bufDS2[320];
+                  int nDS2 = snprintf(bufDS2, sizeof(bufDS2),
+                                      "DSINST meta=%p state=%lu ck=%p cv=%p\n",
+                                      dr.meta, (unsigned long)dr.state, ckMeta,
+                                      cvMeta);
+                  if (nDS2 > 0)
+                    (void)write(fdDS2, bufDS2, (size_t)nDS2);
+                }
+              }
+            }
+          } else {
+            decGuardDepth--;
+            decJmpPtr = _prevDS;
+            static volatile sig_atomic_t dsLogLeft2 = 8;
+            if (dsLogLeft2 > 0) {
+              dsLogLeft2--;
+              int fdDS3 = decLogFd();
+              if (fdDS3 >= 0) {
+                const char *m3 = "DSINST-FAULT\n";
+                (void)write(fdDS3, m3, strlen(m3));
+              }
+            }
+          }
+        }
+      }
+      if (dsInst) {
+        res = dsInst;
+        src162 = "dsinst";
+      }
+    }
+  }
   if (!res)
     res = anyMetadata();
   /* touchlog167 (research-tasklocal-fault §4.1b): for the faulting
