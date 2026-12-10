@@ -3601,8 +3601,15 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 }
               }
             }
-            const void *dargs[4] = {ckMeta, hashWit, cvMeta, NULL};
-            struct DSResp dr = dsGen(0, dargs, dsDesc);
+            /* touchlog197: call DS Ma accessor (core+0x378d74,
+             * dec-acc log) directly with pairs in registers --
+             * raw dsGen traps dispatch_once recursion; accessor
+             * precedent (decoder call_accessor) handles caching. */
+            typedef struct DSResp (*dsAccFn)(uintptr_t, const void *,
+                                             const void *, const void *,
+                                             const void *);
+            dsAccFn dsAcc = (dsAccFn)(dsCoreBase + 0x378d74ULL);
+            struct DSResp dr = dsAcc(0, ckMeta, hashWit, cvMeta, NULL);
             decGuardDepth--;
             decJmpPtr = _prevDS;
             onceGuardDepth = savedOGDds;
