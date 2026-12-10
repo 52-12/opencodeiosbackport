@@ -2490,7 +2490,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         int triesA = 0;
         uint64_t fbPcA = 0, fbNextA = 0, fbFA = 0;
         uint64_t pfA431 = 0, fbPf431 = 0; /* touchlog431: callee frame for saved-reg restore */
-        while (fA && triesA++ < 48 && pageMapped((void *)fA) &&
+        while (fA && triesA++ < 256 && pageMapped((void *)fA) && /* touchlog461: 48->256 (deep AG chains) */
                pageMapped((void *)(fA + 8))) {
           uint64_t nextA = *(const uint64_t *)fA;
           uint64_t rA = hStrip(*(const uint64_t *)(fA + 8));
