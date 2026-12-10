@@ -7763,6 +7763,12 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
   if (pageMapped((const char *)canon + 80) &&
       *(void **)(canon + 72) == NULL)
     *(void **)(canon + 72) = (void *)kvNoopDestroy;
+  /* touchlog385: re-sign Description@+0x40 for this slot */
+  {
+    const void *d385c = (const void *)strip_pac(*(void *const *)(canon + 64));
+    if (d385c && pageMapped(d385c))
+      *(void **)(canon + 64) = compat_signVWd((void *)d385c, canon + 64, 0xae86ULL);
+  }
   initSkipFlag = 1;
   return 1;
 }
@@ -7862,6 +7868,12 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
   *(uint32_t *)(vwt + 0x50) = (*(uint32_t *)(vwt + 0x50) & ~0xFFu) | outFlags;
   *(uint32_t *)(vwt + 0x54) = extra;
   *(void **)(canon - 8) = vwt;
+  /* touchlog385: re-sign Description for this slot */
+  {
+    const void *d385 = (const void *)strip_pac(*(void *const *)(canon + 8));
+    if (d385 && pageMapped(d385))
+      *(void **)(canon + 8) = compat_signVWd((void *)d385, canon + 8, 0xae86ULL);
+  }
   {
     int _fd = decLogFd();
     if (_fd >= 0) {
@@ -7985,8 +7997,12 @@ static const void *compat_completeGenericInner(const void *desc,
     }
     *(void **)(canon - 8) = (void *)(uintptr_t)tmplVWT;
     *(uint64_t *)(canon + 0) = (pflags >> 21) & 0x7FFu;
-    *(void **)(canon + 8) = (void *)(uintptr_t)((uint64_t)desc &
-                                                0x0000ffffffffffffULL);
+    /* touchlog385: sign Description (disc 0xae86 @canon+8) so 5.9
+     * helper autda (3e0f44) authenticates instead of garbage */
+    *(void **)(canon + 8) =
+        compat_signVWd((void *)(uintptr_t)((uint64_t)desc &
+                                           0x0000ffffffffffffULL),
+                       canon + 8, 0xae86ULL);
     if (hasExtra) {
       int32_t ppraw = *(const int32_t *)partial;
       const unsigned char *src = partial + ppraw;
@@ -8031,8 +8047,10 @@ static const void *compat_completeGenericInner(const void *desc,
     *(uint32_t *)(canon + 0x14) = *(const uint32_t *)(pat + 0x14); /* touchlog380: 6.2 flags offset dual-write */
     *(uint32_t *)(canon + 56) = (negW + posW) * 8;
     *(uint32_t *)(canon + 60) = negW * 8;
-    *(void **)(canon + 64) = (void *)(uintptr_t)((uint64_t)desc &
-                                                 0x0000ffffffffffffULL);
+    *(void **)(canon + 64) =
+        compat_signVWd((void *)(uintptr_t)((uint64_t)desc &
+                                           0x0000ffffffffffffULL),
+                       canon + 64, 0xae86ULL); /* touchlog385 */
     *(void **)(canon + 72) = (void *)(uintptr_t)ivarDestroyer;
     if (hasExtra) {
       int32_t ppraw = *(const int32_t *)partial;
