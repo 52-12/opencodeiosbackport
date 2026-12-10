@@ -227,7 +227,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t offT = pcT - imgT->base;
       guardExact = (offT == 0x3f22e0ULL || offT == 0x3f22e8ULL ||
                     offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
-                    offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL);
+                    offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
+                    offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
+                    offT == 0x36fb3cULL || offT == 0x36fb8cULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -744,6 +746,86 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 (uint64_t)dpc.dli_fbase + 0x3d76d8ULL;
             decInHandler = 0;
             return;
+          }
+        }
+        /* touchlog187: _DictionaryStorage.allocate auth rescues.
+         * Sites in stdlib allocate (libswiftCore+0x36fxxx):
+         * brk at +0x36fb20/+0x36fb74 = autda fail (disc 0x2e3f) on
+         * [meta-8] for archetype/cloned metas; faults at
+         * +0x36fb3c/+0x36fb8c = ldr stride [authedVWT+0x48] after
+         * second autda of raw word. Substitute stripped candidate
+         * VWT (or signed Any VWT fallback) and continue; stride
+         * loads take candidate stride directly. */
+        {
+          uint64_t woffG = spc0 - (uint64_t)dpc.dli_fbase;
+          int isBrkG = (woffG == 0x36fb20ULL || woffG == 0x36fb74ULL);
+          int isLdrG = (woffG == 0x36fb3cULL || woffG == 0x36fb8cULL);
+          if ((isBrkG && sig == SIGTRAP) || (isLdrG && sig == SIGSEGV)) {
+            uint64_t *xrG = uc->uc_mcontext->__ss.__x;
+            const void *candG = strip_pac((void *)xrG[8]);
+            static volatile sig_atomic_t allocLeft = 24;
+            if (isBrkG) {
+              if (candG && pageMapped(candG) &&
+                  pageMapped((const char *)candG + 0x58)) {
+                xrG[16] = (uint64_t)candG;
+                xrG[8] = (uint64_t)candG;
+              } else if (cachedAnyMeta &&
+                         pageMapped((const char *)cachedAnyMeta - 8)) {
+                void *avwtG =
+                    strip_pac(*(void **)((const char *)cachedAnyMeta - 8));
+                void *slotG = (void *)(woffG == 0x36fb20ULL ? xrG[20] : xrG[19]);
+                void *svG = compat_signVW(avwtG, slotG);
+                xrG[16] = (uint64_t)svG;
+                xrG[8] = (uint64_t)svG;
+                candG = avwtG;
+              } else {
+                candG = NULL;
+              }
+              if (allocLeft > 0) {
+                allocLeft--;
+                int _fdG = decLogFd();
+                if (_fdG >= 0) {
+                  char _bG[224];
+                  int _nG = snprintf(_bG, sizeof(_bG),
+                                     "ALLOC361RESCUE brk off=%llx cand=%llx\n",
+                                     (unsigned long long)woffG,
+                                     (unsigned long long)(uintptr_t)candG);
+                  if (_nG > 0)
+                    (void)write(_fdG, _bG, (size_t)_nG);
+                }
+              }
+              if (candG) {
+                uc->uc_mcontext->__ss.__pc =
+                    (uint64_t)dpc.dli_fbase +
+                    (woffG == 0x36fb20ULL ? 0x36fb24ULL : 0x36fb78ULL);
+                decInHandler = 0;
+                return;
+              }
+            } else {
+              uint64_t strideG = 32;
+              if (candG && pageMapped(candG) &&
+                  pageMapped((const char *)candG + 0x48))
+                strideG = *(const uint64_t *)((const char *)candG + 0x48);
+              xrG[8] = strideG;
+              if (allocLeft > 0) {
+                allocLeft--;
+                int _fdG = decLogFd();
+                if (_fdG >= 0) {
+                  char _bG[224];
+                  int _nG = snprintf(_bG, sizeof(_bG),
+                                     "ALLOC361RESCUE ldr off=%llx stride=%llu\n",
+                                     (unsigned long long)woffG,
+                                     (unsigned long long)strideG);
+                  if (_nG > 0)
+                    (void)write(_fdG, _bG, (size_t)_nG);
+                }
+              }
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase +
+                  (woffG == 0x36fb3cULL ? 0x36fb40ULL : 0x36fb90ULL);
+              decInHandler = 0;
+              return;
+            }
           }
         }
         /* touchlog177: core-brk rescues BEFORE FP-unwind (which
@@ -1542,6 +1624,26 @@ extern const unsigned typeref_table_count;
 static const void *strip_pac(const void *p) {
   /* arm64 user addresses are < 2^48; PAC sits above that. */
   return (const void *)((uintptr_t)p & 0x0000ffffffffffffULL);
+}
+
+/* touchlog187: sign a VWT pointer for its [meta-8] slot (disc
+ * 0x2e3f blended, data key) so arm64e runtime autda consumers
+ * accept compat-cloned VWT pointers. pacda emitted via raw .inst
+ * (0xDAC10928 = pacda x8,x9, verified vs arm64e-assembled ref)
+ * because the arm64 (non-e) target assembler rejects the mnemonic;
+ * the device CPU is arm64e and executes it. IA-key data signing
+ * (pacda) matches autda used by libswiftCore VWT loads. */
+static void *compat_signVW(void *p, void *slot) {
+#if defined(__aarch64__)
+  register uint64_t vv asm("x8") = (uint64_t)p;
+  register uint64_t mm asm("x9") =
+      (uint64_t)slot | (0x2e3fULL << 48);
+  asm volatile(".inst 0xDAC10928" : "+r"(vv) : "r"(mm) : "x8", "x9", "memory");
+  return (void *)vv;
+#else
+  (void)slot;
+  return p;
+#endif
 }
 
 static const char *typeref_lookup(const char *s, size_t *out_len) {
@@ -3233,6 +3335,10 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
           (unsigned char *)malloc(0x120);
       if (buf) {
         memcpy(buf + 8, (const char *)res - 8, 0x108); /* [meta-8..+0x100] */
+        /* touchlog187: re-sign [clone-8] VWT ptr for this heap slot
+         * (verbatim copy was signed for the Any meta slot). */
+        *(void **)(buf + 8) =
+            compat_signVW(strip_pac(*(void **)(buf + 8)), buf + 8);
         unsigned char *cm = buf + 16;
         *(void **)(cm + 0x50) = (void *)anyMetadata();
         /* touchlog168 (research-getsite-fault fix 1): init computes
@@ -3484,7 +3590,7 @@ static const void *hybridFromCanonical(const void *canon, int isClass) {
     return canon;
   }
   memcpy(vwt, cvwt, 0x60);
-  *(void **)(buf + 8) = vwt;
+  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8); /* touchlog187 */
   *(void **)(buf + 0) = NULL;
   char *meta = buf + 16;
   uint64_t csz = *(const uint64_t *)((const char *)cvwt + 0x40);
@@ -4279,7 +4385,8 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
           if (sigsetjmp(_jbCV, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
-            *(void **)((char *)r.meta - 8) = cloned;
+            *(void **)((char *)r.meta - 8) =
+                compat_signVW(cloned, (char *)r.meta - 8); /* touchlog187 */
             decGuardDepth--;
             fixedCV = 1;
           } else {
@@ -5075,7 +5182,7 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
       *flags = (*flags & ~0xFFu) | alignfield;
     }
   }
-  *(void **)(buf + 8) = vwt;  /* [-1] VWT */
+  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8); /* [-1] VWT, touchlog187 */
   *(void **)(buf + 0) = NULL; /* [-2] layoutString */
   *(uint64_t *)(buf + 16) = kindWord;
   return buf + 16;
