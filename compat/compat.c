@@ -671,14 +671,39 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         fp351 = nxt351;
       }
       /* touchlog440: stack-scan fallback (FP chain broken, e.g.
-       * Combine box frames): resume at first app-TEXT word in stack. */
+       * Combine box frames): resume at first app-TEXT word in stack.
+       * touchlog452: require target to be a LIVE return address
+       * (matches some [f+8] in shallow FP walk) — stale stack words
+       * caused chaos resumes (seg440/444). */
       {
         uint64_t sp440 = uc->uc_mcontext->__ss.__sp;
+        uint64_t live440[48];
+        int nLive440 = 0;
+        {
+          uint64_t f440 = uc->uc_mcontext->__ss.__fp;
+          int hops440 = 0;
+          while (f440 && hops440++ < 48 && pageMapped((void *)f440) &&
+                 pageMapped((void *)(f440 + 8))) {
+            uint64_t nxt440 = *(const uint64_t *)f440;
+            uint64_t r440v = hStrip(*(const uint64_t *)(f440 + 8));
+            if (r440v)
+              live440[nLive440++] = r440v;
+            if (!nxt440 || nxt440 <= f440)
+              break;
+            f440 = nxt440;
+          }
+        }
         for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x20000ULL; a440 += 8) { /* touchlog445: 0x4000->0x20000 dispatch chains */
           if (!pageMapped((void *)a440))
             continue;
           uint64_t w440 = hStrip(*(const uint64_t *)a440);
           const struct imgRange *ri440 = w440 ? imgLookup(w440) : NULL;
+          int isLive440 = 0;
+          for (int li440 = 0; li440 < nLive440; li440++)
+            if (live440[li440] == w440)
+              isLive440 = 1;
+          if (!isLive440)
+            continue;
           if (ri440 &&
               (w440 - ri440->base) < 0x4000000ULL &&
               pageMapped((const void *)w440)) {
