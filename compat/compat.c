@@ -4100,6 +4100,23 @@ static void restoreManLay(const void *canon) {
     uint64_t curSz = *(const uint64_t *)((const char *)vwt + 0x40);
     uint64_t curSt = *(const uint64_t *)((const char *)vwt + 0x48);
     uint32_t curFl = *(const uint32_t *)((const char *)vwt + 0x50);
+    /* touchlog395: lookup diagnostics */
+    {
+      static volatile sig_atomic_t lkLeft = 60;
+      if (lkLeft > 0) {
+        lkLeft--;
+        int fdL = decLogFd();
+        if (fdL >= 0) {
+          char bufL[256];
+          int nL = snprintf(bufL, sizeof(bufL),
+              "MANLAYLK canon=%p cur=%llx/%llx/%x stash=%llx/%llx/%x\n", canon,
+              (unsigned long long)curSz, (unsigned long long)curSt, curFl,
+              (unsigned long long)L->size, (unsigned long long)L->stride, L->flags);
+          if (nL > 0)
+            (void)write(fdL, bufL, (size_t)nL);
+        }
+      }
+    }
     if (curSz == L->size && curSt == L->stride && curFl == L->flags)
       return;
     *(uint64_t *)((char *)vwt + 0x40) = L->size;
