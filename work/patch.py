@@ -117,6 +117,7 @@ SHIM_SYMBOLS = {
     "_swift_checkMetadataState",
     "_swift_getSingletonMetadata",
     "_swift_beginAccess",
+    "_swift_endAccess",
     "_swift_initClassMetadata2",
     "_swift_initStructMetadata",
     "_swift_initEnumMetadataSinglePayload",

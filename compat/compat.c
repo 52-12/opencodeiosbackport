@@ -4133,7 +4133,7 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
     int watchCV = 0;
     int32_t relCV = *(const int32_t *)((const char *)desc + 8);
     const char *nmCV = (const char *)desc + 8 + relCV;
-    if (relCV > -0x10000 && relCV < 0x100000 && pageMapped(nmCV)) {
+    if (relCV > -0x1000000 && relCV < 0x1000000 && pageMapped(nmCV)) {
       int seenKey = 0, seenVal = 0, seenVals = 0;
       for (int i = 0; i < 200 && pageMapped(nmCV + i) && nmCV[i]; i++) {
         if (!seenKey && !strncmp(nmCV + i, "CacheKey", 8))
@@ -4254,8 +4254,25 @@ void swift_beginAccess(void *ptr, void *buffer, uintptr_t flags, void *pc) {
         (void)write(fdBA, bufBA, (size_t)nBA);
     }
   }
-  if (real_beginAccessFn)
-    real_beginAccessFn(ptr, buffer, flags, pc);
+  /* touchlog182: do NOT call real beginAccess. Exclusivity
+   * tracking keeps an intrusive list through caller stack buffers;
+   * handler-abandoned accesses (GUARDLJ/FP-pop) never reach
+   * endAccess, leaving dead nodes that poison every later walk
+   * (sled at core+0x3d76b8). Tracking is debug-only; skipping it
+   * (paired with no-op endAccess below) preserves semantics. */
+  (void)real_beginAccessFn;
+}
+typedef void (*endAccessFn)(void *);
+static endAccessFn real_endAccessFn;
+__attribute__((constructor)) static void init_endAccess(void) {
+  real_endAccessFn = (endAccessFn)dlsym(RTLD_NEXT, "swift_endAccess");
+  if (!real_endAccessFn)
+    real_endAccessFn = (endAccessFn)dlsym(RTLD_NEXT, "_swift_endAccess");
+}
+void swift_endAccess(void *buffer) {
+  /* touchlog182: paired no-op (see swift_beginAccess above). */
+  (void)buffer;
+  (void)real_endAccessFn;
 }
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
