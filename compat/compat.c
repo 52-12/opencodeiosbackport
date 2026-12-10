@@ -2529,8 +2529,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fd464, _b464, (size_t)_n464);
                 }
               }
-              uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(fA - 8);
-              uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)(fA - 0x10);
+              /* touchlog465: do NOT restore x19/x20 from F slots
+               * (precondition_failure frame locals there, seg464
+               * x19=0x1930 garbage). Abort-time regs already hold
+               * update's live callee-saved values (ABI-preserved
+               * through vasprintf/free/abort chain). */
               uc->uc_mcontext->__ss.__pc = riA->base + 0x4AD8ULL;
               uc->uc_mcontext->__ss.__sp = ufp464 - 0x70;
               uc->uc_mcontext->__ss.__fp = ufp464;
