@@ -1753,3 +1753,28 @@ Device currently: touchlog104 installed.
 - Deep segs 900-3210 lines. winctx probes still 0.
 - Next: systematic 6.2<->5.9 layout translation for
   substituted metas, FP-1 window, LazyState.
+
+## touchlog341-371 summary
+- Layout fixed (field-record resolution): MANUALINIT-S
+  sizes sane. LockIsolated/State complete reliably.
+- Pops: LOCKBOGUS/SCANBAIL/SUBSCBAIL/SELFLOOPPOP/
+  F3POP all verified. Pad truncation at FP-pop resumes
+  (370, direction fix 371): ABANDON depth leak gone
+  (seg378: zero ABANDONs).
+- Silent deaths: chkstk garbage frame (clamped),
+  stale decInHandler (cleared), release destroy-fn
+  guard, objValid per-pointer (338).
+- Fabrication: bogus heap patterns detected pre-impl;
+  recovery via caller adrp scan inconsistent;
+  KPABANDON pats are metas; template clone -> walker
+  -2 (356) but downstream pc=0 wild deaths continue
+  (null fn-ptr from substituted object fields,
+  fp=heap canon, WILDFP single garbage frame).
+- _DKWR completer aborts even Abstract; pattern via
+  desc+0x20 wired (364) but abort precedes manual path.
+  checkState usable shortcut reverted (365).
+- Deep segs 900-3210 lines, PATMETA to 68. winctx
+  probes still 0 (syslog once: scene+key window).
+- Remaining: substituted-object layout mismatches in
+  Observation/SwiftUI contexts (each fix moves death
+  later), FP-1 window, LazyState, pairing.
