@@ -2453,3 +2453,18 @@ Device currently: touchlog104 installed.
   winctx still 0. Segs 1350-2700 lines.
 - Next: tuple decoder ops + TupleMeta entry sanitize
   (subagent designs), SwiftUI fault-site map.
+
+## touchlog498 addendum
+- tuplefix design implemented: binary decoder '_'/ident/'d'/'t'
+  ops + guarded_tuple_meta498 (real swift_getTupleTypeMetadata,
+  elems plain array, req 0xff/0, patchTupleVWT). dec-tuple unusable x0.
+- SwiftUI tiers: 0x467e0 guard (w8=0 skip), brk#1 redirect to
+  fo 0x102938 x0=0 (787 clean return), aeacec redirect to caller
+  fallback (AEC498 x1). TUPOP still x8 (direct TupleMeta calls
+  bypass decoder/GM interposer). Death: SwiftUI epilogue garbage
+  restore (x20=0xc0000000) -> DIELOG fallthrough.
+- lazy.log: DRV bogus x9 total, LazyState x1. winctx 0.
+- Zombie-diff subagent running (selectively-disableable
+  additions vs typerec18 specimen) -- likely shortcut.
+- TODO probe: mach_vm_protect VM_PROT_COPY for DSC patching
+  (kr=2 failures 478/479; Gum patches DSC fine).
