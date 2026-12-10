@@ -11731,8 +11731,36 @@ static const void *call_accessor(const void *desc, const void *const *args,
       char nm533[64];
       nm533[0] = 0;
       gmDescName(desc, nm533, sizeof(nm533));
-      if (!strstr(nm533, "ModifiedContent"))
+      if (!strstr(nm533, "ModifiedContent")) {
+        static volatile sig_atomic_t bailLeft535 = 32;
+        if (bailLeft535 > 0) {
+          bailLeft535--;
+          int _fd535 = decLogFd();
+          if (_fd535 >= 0) {
+            char _b535[256];
+            int _n535 = snprintf(_b535, sizeof(_b535),
+                "ACCBAIL535 desc=%p name=%.48s file=%s\n", desc, nm533,
+                di.dli_fname);
+            if (_n535 > 0)
+              (void)write(_fd535, _b535, (size_t)_n535);
+          }
+        }
         return NULL;
+      }
+      {
+        static volatile sig_atomic_t bypassLeft535 = 16;
+        if (bypassLeft535 > 0) {
+          bypassLeft535--;
+          int _fd535b = decLogFd();
+          if (_fd535b >= 0) {
+            char _b535b[200];
+            int _n535b = snprintf(_b535b, sizeof(_b535b),
+                "ACCBYPASS535 desc=%p name=%.48s\n", desc, nm533);
+            if (_n535b > 0)
+              (void)write(_fd535b, _b535b, (size_t)_n535b);
+          }
+        }
+      }
     }
   }
   uint32_t flags = *(const uint32_t *)desc;
