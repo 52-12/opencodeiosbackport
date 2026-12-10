@@ -5906,10 +5906,8 @@ int compat_objValid(const void *p) {
   if (!p)
     return 0;
   const void *q = (const void *)((uintptr_t)p & 0x0000ffffffffffffULL);
-  uintptr_t page = (uintptr_t)q & ~(uintptr_t)0xfff;
-  for (int i = 0; i < 32; i++)
-    if (objValidPages[i] == page)
-      return 1;
+  /* touchlog338: per-pointer validation (page cache let interior
+   * garbage pass -> pc=0 wild deaths via release, seg337/368). */
   unsigned char vec = 0;
   if (mincore(q, 0x1000, &vec) != 0 || !(vec & 1))
     return 0;
@@ -5917,8 +5915,20 @@ int compat_objValid(const void *p) {
                                    0x0000ffffffffffffULL);
   if (!isa || mincore(isa, 0x1000, &vec) != 0 || !(vec & 1))
     return 0;
-  objValidPages[objValidNext & 31] = page;
-  objValidNext++;
+  {
+    const void *vwt338 =
+        (const void *)((uintptr_t)(*(const void *const *)((const char *)isa - 8)) &
+                       0x0000ffffffffffffULL);
+    if (!vwt338 || mincore(vwt338, 0x1000, &vec) != 0 || !(vec & 1))
+      return 0;
+    if (pageMapped((const char *)vwt338 + 0x58)) {
+      uint64_t vsz338 = *(const uint64_t *)((const char *)vwt338 + 0x40);
+      if (vsz338 > 0x100000)
+        return 0; /* garbage VWT (code bytes as size) */
+    } else {
+      return 0;
+    }
+  }
   return 1;
 }
 
