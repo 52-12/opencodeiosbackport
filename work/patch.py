@@ -350,6 +350,12 @@ BIN_PATCHES = [
     # copies leak (retain-safe) instead of corrupting.
     (0x1019BB7A8, bytes.fromhex("22000014")),
     (0x1019BB81C, bytes.fromhex("1f2003d5")),
+    # touchlog278: same destroy-tail wrapper bl at sibling insert
+    # variants (0x19bb718/940/950/f60) -> nop (temp copies leak).
+    (0x1019BB718, bytes.fromhex("1f2003d5")),
+    (0x1019BB940, bytes.fromhex("1f2003d5")),
+    (0x1019BB950, bytes.fromhex("1f2003d5")),
+    (0x1019BBF60, bytes.fromhex("1f2003d5")),
 ]
 
 def patch_macho(path, force_weak, overlays):
