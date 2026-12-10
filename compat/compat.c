@@ -1882,13 +1882,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   if (_fdD >= 0) {
                     char _bD[1024];
                     int _nD = snprintf(_bD, sizeof(_bD),
-                        "F3DIAG pc=%llx sp=%llx fp=%llx nxt=%llx r=%llx x0=%llx x19=%llx x20=%llx x21=%llx stk:",
+                        "F3DIAG pc=%llx sp=%llx fp=%llx nxt=%llx r=%llx x0=%llx x19=%llx x20=%llx x21=%llx dw8=%llx dwm8=%llx stk:",
                         (unsigned long long)woffH, (unsigned long long)uc->uc_mcontext->__ss.__sp,
                         (unsigned long long)fp368, (unsigned long long)nxt368,
                         (unsigned long long)r368, (unsigned long long)uc->uc_mcontext->__ss.__x[0],
                         (unsigned long long)uc->uc_mcontext->__ss.__x[19],
                         (unsigned long long)uc->uc_mcontext->__ss.__x[20],
-                        (unsigned long long)uc->uc_mcontext->__ss.__x[21]);
+                        (unsigned long long)uc->uc_mcontext->__ss.__x[21],
+                        (unsigned long long)(uc->uc_mcontext->__ss.__x[0] &&
+                                pageMapped((const void *)(uc->uc_mcontext->__ss.__x[0] + 8))
+                            ? *(const uint64_t *)(uc->uc_mcontext->__ss.__x[0] + 8)
+                            : 0),
+                        (unsigned long long)(uc->uc_mcontext->__ss.__x[0] &&
+                                pageMapped((const void *)(uc->uc_mcontext->__ss.__x[0] - 8))
+                            ? *(const uint64_t *)(uc->uc_mcontext->__ss.__x[0] - 8)
+                            : 0));
                     for (int wiD = -8; wiD < 4 && _nD < 980; wiD++) {
                       uint64_t _aD = fp368 + wiD * 8;
                       if (pageMapped((const void *)_aD))
