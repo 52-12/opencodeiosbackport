@@ -2602,15 +2602,39 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     riA->base + (varB467 ? 0x46FCULL : 0x4ADCULL);
                 (void)this467; (void)nodeSt467; (void)nodeOff467;
                 {
+                  /* touchlog469: dump AG TLS ctx key/slot + graph */
+                  uint64_t key469 = ~0ULL, slot469 = ~0ULL, graph469 = 0;
+                  uint64_t keyAddr469 =
+                      riA->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+                  if (pageMapped((const void *)keyAddr469))
+                    key469 = *(const uint64_t *)keyAddr469;
+                  if (key469 < 0x10000) {
+                    uint64_t tpidr469 = 0;
+                    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tpidr469));
+                    if (tpidr469 &&
+                        pageMapped((const void *)(tpidr469 + key469 * 8)))
+                      slot469 =
+                          *(const uint64_t *)(tpidr469 + key469 * 8);
+                  }
+                  if (this467 && pageMapped((const void *)this467))
+                    graph469 = *(const uint64_t *)this467;
+                  uint64_t meta469 = uc->uc_mcontext->__ss.__x[1];
+                  uint64_t metaW469 = ~0ULL;
+                  if (pageMapped((const void *)meta469))
+                    metaW469 = *(const uint64_t *)meta469;
                   int _fd468 = decLogFd();
                   if (_fd468 >= 0) {
-                    char _b468[320];
+                    char _b468[512];
                     int _n468 = snprintf(_b468, sizeof(_b468),
-                        "AG468 this=%llx x22=%llx x1=%llx nodeSt=%x nodeOff=%llx varB=%d pc=%llx\n",
+                        "AG468 this=%llx graph=%llx x22=%llx x1=%llx metaW=%llx nodeSt=%x nodeOff=%llx varB=%d key=%llx slot=%llx pc=%llx\n",
                         (unsigned long long)this467,
+                        (unsigned long long)graph469,
                         (unsigned long long)x22_467,
-                        (unsigned long long)uc->uc_mcontext->__ss.__x[1],
+                        (unsigned long long)meta469,
+                        (unsigned long long)metaW469,
                         nodeSt467, (unsigned long long)nodeOff467, varB467,
+                        (unsigned long long)key469,
+                        (unsigned long long)slot469,
                         (unsigned long long)uc->uc_mcontext->__ss.__pc);
                     if (_n468 > 0)
                       (void)write(_fd468, _b468, (size_t)_n468);
