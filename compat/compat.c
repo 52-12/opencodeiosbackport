@@ -7555,18 +7555,22 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
         continue;
       uint64_t sz505 = *(const uint64_t *)tl505;
       uint64_t st505 = *(const uint64_t *)((char *)tl505 + 8);
-      if (sz505 <= 0x100000 && st505 <= 0x100000 && sz505 != 0)
-        continue; /* sane: leave DSC/real VWTs alone */
       struct FieldLayout341 o505;
       if (!manualFieldLayout341(tl505, self, id == 1, (unsigned)i505,
                                  &o505))
+        continue;
+      /* touchlog506: patch on TRUSTED sources (2=field-record,
+       * 1=meta-complete, 3=arg-match) whenever size disagrees --
+       * placeholder sizes (2824-style) pass sanity but are wrong.
+       * src==0 (sanity) means o.size==sz by construction: skip. */
+      if (o505.src == 0 || o505.size == sz505)
         continue;
       uint64_t align505 = (uint64_t)o505.alignMask + 1;
       uint64_t stride505 = o505.size;
       if (align505 > 1 && (align505 & (align505 - 1)) == 0)
         stride505 = (o505.size + align505 - 1) & ~(align505 - 1);
       *(uint64_t *)tl505 = o505.size;
-      if (st505 == 0 || st505 > 0x100000)
+      if (st505 == 0 || st505 > 0x100000 || st505 < o505.size)
         *(uint64_t *)((char *)tl505 + 8) = stride505;
       static volatile sig_atomic_t ftLeft505 = 32;
       if (ftLeft505 > 0) {
