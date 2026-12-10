@@ -2108,3 +2108,14 @@ Device currently: touchlog104 installed.
   populate ObservableState machinery. winctx still 0.
 - Next: witness-table method validity (CONFHIT record
   correctness for ObservableState), FP-1, LazyState.
+
+## touchlog429-433 addendum
+- 429 RELSKIP-APPISA (never fired). 430 ABORTPOP prefer
+  pad abandon. 431 ABORTPOP x19-x28 restore from callee
+  slots: populate entered properly (x7=witness).
+- 432 top-level asm sentinel BROKE launch (dyld load fail);
+  433 naked-function ret sentinel fixes. Seg433: 3132
+  lines (deepest), B6FIX didSet thunk executes OK,
+  dies Combine+1584c via garbage witness method ptr
+  (descriptor-array bytes as code). winctx still 0.
+- Next: witness-table slot validation in interposer (R4).
