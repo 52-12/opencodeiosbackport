@@ -1907,3 +1907,28 @@ Device currently: touchlog104 installed.
   (syslog once: UIWindowScene + key window).
 - Next: pc=0 call-site object identification via
   WILDOBJ fields, FP-1 window, LazyState.
+
+## touchlog341-383 summary
+- Layout: field-record resolution (C) primary:
+  MANUALINIT-S sizes sane. LockIsolated/State complete.
+- Pops: LOCKBOGUS/SCanBAIL/SUBSCBAIL/SELFLOOPPOP/
+  F3POP all verified firing; moved before FP-unwind.
+- Silent deaths: chkstk clamped, stale decInHandler
+  cleared (312), pad truncation (370/371), release
+  destroy-fn guard, objValid per-pointer (338).
+- Helper SEGV (3e0f5c): F3DIAG shows valid F3 frame
+  (nxt=stack, r=core return, x0=checked meta,
+  stk contains _DKWR desc 101bf4ed4). Direct F3 pop
+  (368) and lr-resume (382) BOTH die pc=0 immediately
+  after in app generic-copy helper 190e6b8 chain
+  (accessor 18e5380=_DKWR; stack fn-pair 190aad8/0).
+- Fabrication: bogus heap patterns detected; recovery
+  inconsistent; KPABANDON pats are metas; template
+  clone -> walker -2 (356) but downstream pc=0 wild
+  deaths continue (WILDOBJ/WILDSP dumps).
+- _DKWR completer aborts even Abstract; pattern via
+  desc+0x20 wired (364) but abort precedes manual
+  path. checkState usable shortcut reverted (365).
+- Deep segs 900-3210 lines. winctx probes still 0.
+- Next: identify null-call in 190e6b8 subtree
+  (subagent), metaUsable class-word0 issue, FP-1.
