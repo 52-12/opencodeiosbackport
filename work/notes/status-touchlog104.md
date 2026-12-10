@@ -800,3 +800,24 @@ Device currently: touchlog104 installed.
   consider upstream fix at storage-field population site rather
   than more STR skips. Official source (TCA CachedValues in
   swift-dependencies) is the map for this layer.
+
+## CI restored (2026-12-10, macos.yml manual-only)
+- Workflow was disabled in GitHub (439256472) + push-trigger spam
+  + build.sh rotted vs device build (missing hooks.o entirely,
+  no swift libs, no Symbols/UIKit overlays). Fixed: push trigger
+  removed (workflow_dispatch only), build.sh +hooks.o +guarded
+  -lswiftCore/-lswift_Concurrency/-lc++ +Symbols/UIKit overlay
+  attempts (non-fatal), compat.c COMPAT_HAVE_SDK_DECLS guards
+  (mincore/dispatch custom decls conflict with 18.5 SDK headers;
+  device 16.1 SDK lacks those decls so device path unchanged).
+- Run 48486483660 (probe): source-probe PASSED — runner = macOS
+  15.8.2, Xcode 16.4, Swift 6.1.2, iOS SDK 18.5 ONLY, no tuist;
+  official repo HEAD 05e79f7, Project.swift iOS 26.0. Source
+  build on macos-15 impossible (needs Xcode 27/iOS26 SDK);
+  even then output is iOS26 app (won't run on 16.1). Binary
+  patching remains the path; source is reference map.
+- Run 48486762219 (compat): PASSED in 30s, artifact =
+  libiOS16Compat (4,080,608B, hooks+latest strings present) +
+  Observation/SymbolsCompat/UIKitCompat. SwiftUI overlay still
+  device-only (16.1 SDK). Runner = parallel compile check;
+  device build/install/launch remains authoritative.
