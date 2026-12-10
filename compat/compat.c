@@ -575,14 +575,16 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         uint64_t nxt351 = *(const uint64_t *)fp351;
         uint64_t r351 = hStrip(*(const uint64_t *)(fp351 + 8));
         const struct imgRange *ri351 = r351 ? imgLookup(r351) : NULL;
-        if (ri351 && strstr(ri351->name, "OpenCode.app/OpenCode") &&
-            pageMapped((const void *)r351) &&
+        if (ri351 && pageMapped((const void *)r351) &&
             /* touchlog421: G (AgentImageGallery.body MainActor assert
              * sequence 0x876b0c-0x877c00): pop resumes mid-sequence with
              * clobbered executor args -> guaranteed re-fault loop.
              * Exclude: fall through to other tiers. */
             !((r351 - ri351->base) >= 0x876b0cULL &&
-              (r351 - ri351->base) < 0x877c00ULL)) {
+              (r351 - ri351->base) < 0x877c00ULL) &&
+            /* touchlog438: any-image TEXT resume (Combine/dispatch
+             * chains have no app frame within walk budget). */
+            ((r351 - ri351->base) < 0x4000000ULL)) {
           /* touchlog418: per-target pop budget (seg417 GMREENTER loop:
            * pop -> retry GM -> fault -> pop ... evaded pair budget
            * because tiers return before it). */
