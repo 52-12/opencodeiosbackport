@@ -678,11 +678,17 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           (spcA - kernA->base) == 0x7200ULL) {
         uint64_t fA = uc->uc_mcontext->__ss.__fp;
         int triesA = 0;
+        uint64_t fbPcA = 0, fbNextA = 0, fbFA = 0;
         while (fA && triesA++ < 48 && pageMapped((void *)fA) &&
                pageMapped((void *)(fA + 8))) {
           uint64_t nextA = *(const uint64_t *)fA;
           uint64_t rA = hStrip(*(const uint64_t *)(fA + 8));
           const struct imgRange *riA = rA ? imgLookup(rA) : NULL;
+          if (riA && strstr(riA->name, "libswiftCore") && !fbPcA) {
+            fbPcA = rA;
+            fbNextA = nextA;
+            fbFA = fA;
+          }
           if (riA && strstr(riA->name, "libswiftCore") &&
               (rA - riA->base) == 0x3da134ULL) {
             static volatile sig_atomic_t abortLeft = 16;
@@ -705,6 +711,29 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (!nextA || nextA <= fA)
             break;
           fA = nextA;
+        }
+        /* touchlog212: fallback -- pop to first libswiftCore frame
+         * (swift_once/builder caller for dispatch traps). */
+        if (fbPcA) {
+          static volatile sig_atomic_t abortLeft2 = 16;
+          if (abortLeft2 > 0) {
+            abortLeft2--;
+            int _fdA = decLogFd();
+            if (_fdA >= 0) {
+              char _bA[192];
+              int _nA = snprintf(_bA, sizeof(_bA), "ABORTPOPRESCUE pc=%llx\n",
+                                 (unsigned long long)fbPcA);
+              if (_nA > 0)
+                (void)write(_fdA, _bA, (size_t)_nA);
+            }
+          }
+          uc->uc_mcontext->__ss.__pc = fbPcA;
+          uc->uc_mcontext->__ss.__sp = fbFA + 16;
+          uc->uc_mcontext->__ss.__fp = fbNextA;
+          uc->uc_mcontext->__ss.__lr = fbPcA;
+          uc->uc_mcontext->__ss.__x[0] = 0;
+          decInHandler = 0;
+          return;
         }
       }
     }
