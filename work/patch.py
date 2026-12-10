@@ -372,7 +372,7 @@ BIN_PATCHES = [
     # touchlog401: take-into-B1 redirect + copyback mov
     (0x1018E51AC, bytes.fromhex("002427d4")),
     (0x1018E51B0, bytes.fromhex("002427d4")),
-    (0x1018E5140, bytes.fromhex("002427d4")), /* touchlog403 copyback point */
+    (0x1018E5140, bytes.fromhex("002427d4")),  # touchlog403 copyback point
 ]
 
 def patch_macho(path, force_weak, overlays):
