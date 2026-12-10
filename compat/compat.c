@@ -3001,6 +3001,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   }
                 }
               }
+              /* touchlog480: freeze for Frida attach (pf#2 capture) */
+              {
+                int _fd480 = decLogFd();
+                if (_fd480 >= 0) {
+                  const char *_m480 = "AGSTOP480\n";
+                  (void)write(_fd480, _m480, strlen(_m480));
+                }
+                kill(getpid(), SIGSTOP);
+              }
               decInHandler = 0;
               decNest = 0;
               return;
