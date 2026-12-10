@@ -8759,7 +8759,6 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         decPadPop(); /* touchlog244 */
       }
     }
-    } /* touchlog360 close pat360 guard */
     if (done && metaUsable(done)) {
       int fd8 = decLogFd();
       if (fd8 >= 0) {
