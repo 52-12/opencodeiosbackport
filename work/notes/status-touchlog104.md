@@ -888,6 +888,38 @@ Device currently: touchlog104 installed.
   dict/array types (Any-fallback strides 32). Death in 205 at
   String sled core+0x205664 on packed-garbage storage.
 - 206: allocObject/task_alloc pad floor 128 -> 4096.
+
+## touchlog205-213 (downstream sleds; DS solved, corruption persists)
+- 205: UTF-8 decode rescue (index=count exit). Death moves to
+  SipHash loop core+0x205664 on garbage input ptr.
+- 206: alloc padding 4096 (no outcome change; wrong OFFSETS within
+  allocations, not just overflow, are the corruption source).
+- 207: HASHRESCUE (x0=x8 end-of-input at SipHash loop exit).
+- 208: checkState owned-meta short-circuit (no builder re-entry
+  for compat canons). Death: malloc-abort sig6 fallthrough.
+- 209: ROOT systemic fix -- decoder BoundGeneric now passes
+  (meta,witness) pairs (flat form mis-instantiated every
+  multi-param generic: Dictionary/Array metas with wrong args ->
+  wrong strides -> pervasive heap corruption). dec-acc CRASH
+  extinct after; src=any extinct in last 5 segs (subagent audit).
+- 210: MALLOCABORTRESCUE (abort -> deallocObject epilogue pop).
+- 211: manual Dictionary<K,V> meta from decoder-stashed args in
+  v1 fallback (never fired -- decoder pairs fix made it moot;
+  DS path still manual via DSINST).
+- 212: ABORTPOPRESCUE (fallback pop to first libswiftCore frame).
+- 213: hybridize() re-enabled scoped to allocObject PATMETA path
+  (flag-gated; HYB logs firing, szf correction applied). Death
+  still downstream heap-corruption sleds (ret-to-stack sig10
+  samepc in seg167) -- remaining wrong-stride allocations are
+  from completer/pattern paths not yet covered (PATMETA
+  vwtsz=8 allocs now hybridized but template witnesses/sizes
+  still representative-wrong for some concrete types).
+- Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
+  205 run queued >10min (macOS arm64 capacity), others pass.
+- winctx still 0; pairing still downstream. Next: analyze
+  remaining PATMETA types (off=1cf6c54 TaskLocal<DependencyValues>
+  pattern size32 every launch) -- manual meta for that record
+  analogous to DSINST (16B struct, cachedValues+storage fields).
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
