@@ -4895,12 +4895,44 @@ __attribute__((constructor)) static void init_initLog(void) {
 static const char *initNames[] = {"?",    "class", "struct",
                                   "enum1", "enumM", "enumS"};
 static volatile sig_atomic_t initLogLeft = 3000;
+/* touchlog305: init re-entry stack (class/struct init cycles spin
+ * in core doInitialization, seg311 frame01=_swift_initClassMetadata2).
+ * Tentative def merges with 6254. */
+static __thread int initSkipFlag;
+static __thread struct { unsigned id; void *self; } initFly[32];
+static __thread int initFlyN;
 void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
                           uintptr_t a2, void *a3, void *a4) {
   if (compat_tryManualClassInit(id, self, a1, a2, a3, a4))
     return;
   if (id == 2 && compat_tryManualStructInit(self, a1, a2, a3, a4))
     return;
+  /* touchlog305: same (id,self) already initializing on this thread
+   * -> skip real init (trampoline returns 0) instead of spinning
+   * in core await loop. */
+  for (int i = 0; i < initFlyN; i++) {
+    if (initFly[i].id == id && initFly[i].self == self) {
+      initSkipFlag = 1;
+      static volatile sig_atomic_t initReLeft = 16;
+      if (initReLeft > 0) {
+        initReLeft--;
+        int _fdRI = decLogFd();
+        if (_fdRI >= 0) {
+          char _bRI[160];
+          int _nRI = snprintf(_bRI, sizeof(_bRI),
+                              "INITREENTER id=%u self=%p\n", id, self);
+          if (_nRI > 0)
+            (void)write(_fdRI, _bRI, (size_t)_nRI);
+        }
+      }
+      return;
+    }
+  }
+  if (initFlyN < 32) {
+    initFly[initFlyN].id = id;
+    initFly[initFlyN].self = self;
+    initFlyN++;
+  }
   if (initLogLeft <= 0)
     return;
   initLogLeft--;
@@ -4938,6 +4970,16 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
 }
 void compat_logInitAfter(unsigned id, void *self, void *fieldOffsets,
                          uintptr_t numFields) {
+  /* touchlog305: pop initFly entry */
+  for (int i = initFlyN - 1; i >= 0; i--) {
+    if (initFly[i].id == id && initFly[i].self == self) {
+      for (int j = i; j + 1 < initFlyN; j++)
+        initFly[j] = initFly[j + 1];
+      if (initFlyN > 0)
+        initFlyN--;
+      break;
+    }
+  }
   int fd = decLogFd();
   if (fd < 0 || !fieldOffsets)
     return;
