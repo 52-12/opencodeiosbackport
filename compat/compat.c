@@ -1152,35 +1152,32 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
          * by walker; caller gets zero result). Slots: x19@[fp-8],
          * x20@[fp-0x10] (stp x20,x19,[sp,0x40], fp=sp+0x50). */
         if ((offE == 0x1a101e4ULL || offE == 0x1a10174ULL)) {
+          /* touchlog284: resume at FFC4 destroy-buffer tail
+           * (pcOff+0x14 = `add x0,x19,#0x10; bl destroy; b epilogue`)
+           * skipping blr + release(0). Frame intact: epilogue
+           * recomputes sp from x29. (283 frame-pop landed in leaf
+           * trampoline -> silent death, seg280.) */
           uint64_t lrOff283 = hStrip(lr) ? (hStrip(lr) - appE->base) : 0;
           uint64_t x1s283 = hStrip(xrE[1]);
-          uint64_t fp283 = uc->uc_mcontext->__ss.__fp;
-          if (lrOff283 == offE - 4 && fp283 && pageMapped((void *)fp283) &&
-              pageMapped((void *)(fp283 - 0x10)) &&
+          if (lrOff283 == offE - 4 &&
               (!imgLookup(x1s283) || !pageMapped((const void *)x1s283))) {
-            uint64_t call283 = hStrip(*(const uint64_t *)(fp283 + 8));
-            if (call283 && pageMapped((const void *)call283)) {
-              xrE[19] = *(const uint64_t *)(fp283 - 8);
-              xrE[20] = *(const uint64_t *)(fp283 - 0x10);
-              uc->uc_mcontext->__ss.__sp = fp283 + 16;
-              uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fp283;
-              uc->uc_mcontext->__ss.__pc = call283;
-              uc->uc_mcontext->__ss.__lr = call283;
-              xrE[0] = 0;
-              {
-                static volatile sig_atomic_t ffcLeft = 16;
-                if (ffcLeft > 0) {
-                  ffcLeft--;
-                  int _fdF = decLogFd();
-                  if (_fdF >= 0) {
-                    const char *_mF = "FFC4POP\n";
-                    (void)write(_fdF, _mF, strlen(_mF));
-                  }
+            uint64_t dest283 = appE->base + offE + 0x14ULL;
+            xrE[9] = 0;
+            uc->uc_mcontext->__ss.__pc = dest283;
+            uc->uc_mcontext->__ss.__lr = dest283;
+            {
+              static volatile sig_atomic_t ffcLeft = 16;
+              if (ffcLeft > 0) {
+                ffcLeft--;
+                int _fdF = decLogFd();
+                if (_fdF >= 0) {
+                  const char *_mF = "FFC4SKIP\n";
+                  (void)write(_fdF, _mF, strlen(_mF));
                 }
               }
-              decInHandler = 0;
-              return;
             }
+            decInHandler = 0;
+            return;
           }
         }
         /* touchlog274/276/279: insert-slot bitmap store / insert
