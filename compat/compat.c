@@ -8753,7 +8753,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         sigjmp_buf _jb101;
         decPadPush(&_jb101);
         if (sigsetjmp(_jb101, 1) == 0) {
-          struct MetaResp r101 = real_genericMetaFn(0x101, args, desc);
+          struct MetaResp r101 = real_genericMetaFn(0x103, args, desc); /* touchlog363: Abstract|NonBlocking pattern without completer */
           decPadPop();
           if (r101.meta)
             pat360 = r101.meta;
