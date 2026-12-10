@@ -2316,3 +2316,41 @@ Device currently: touchlog104 installed.
   wedged post-resume (AG spin), killed manually.
 - Segs 464-466: 1400-2500 lines. winctx 0, LazyState
   still unreached (0 logs). Next: AG cycle root.
+
+## touchlog467-481 addendum
+- AG subagent agspin: fatal = initial-value invariant;
+  resume AG+0x4ADC with this=fp_ua-0xe0 (ADDRESS),
+  x1=[x22+8], x0=zero page. 464-466 wrong x19.
+- 467 this-fix (dereferenced *(ufp-0xe0) WRONG) ->
+  468 correct fp_ua-0xe0: resume reaches cleanup,197/198
+  faults at AG+0xb668 (reset_update TLS walk).
+- 469/470 dumps: slot sane (stack ctx) but ctx fields
+  [0x60]/[0x10] PAC garbage, [0x68]=0 -- stale ctx from
+  abandoned AG evals (pops skipped by longjmp).
+- agtls subagent: key global=Graph::_current_update_key;
+  slot=raw UpdateStack* bit0-tagged; cleanup calls
+  remove_input AG+0xa484 -> reset_update AG+0xb64c.
+  Tier R recommended at 0xb668 + clear uc_sigmask.
+- 471 ctx sanitize (count=1,arr[0]=attrID,next=0):
+  SetOutputValue proceeds -> SILENT SIGABRT death
+  (syslog-confirmed) right after resume, every launch.
+- 472 size-guard: sz=0x30 sane (jetsam refuted).
+  477: ALL SetOutputValue pf conditions PASS
+  (eval bits, g88=0, expMeta==x1) -- pf2 elsewhere.
+- 473 TierR(0xb668)+sigmask clear: TierR never fires
+  (sanitize path), still silent death. 474 fd-valid+
+  VariantC: also silent. 475 rearm: oldABRT already
+  ours; silent. 476 Primary+rearm: silent.
+- 478 pf-entry brk patch: mach_vm_protect kr=2,
+  mprotect=-1 (DSC text protected).
+- 480 SIGSTOP freeze: breaks Gum injection.
+- 481 thread_suspend freeze + Frida attach WORKS:
+  hooks on AG pf/abort/swift preconditionFailure
+  installed, main resumed -> NO pf/abort fired in
+  10s, process wedged ALIVE (blocked, bgbeat).
+  Frida freeze changed race outcome (deadlock vs
+  abort). Watchdog kills wedged proc ~20s.
+- Segs are auto-relaunch pairs (~1370 lines each).
+- Next: identify attr type (name log), try no-
+  sanitize + TierR path (seg468-style), frida BT
+  on wedged proc via faster sequence.
