@@ -854,6 +854,34 @@ Device currently: touchlog104 installed.
   (audit's f-frame claim wrong); GUARDLJ preempts exact rescues
   (fixed 179 exemption).
 
+## touchlog198-204 (DS meta manual; death moves downstream)
+- 187-188: pacda signing proven (.inst 0xDAC10928); signed all
+  clone-site VWTs. Builder/accessor DS instantiation traps
+  dispatch_once (sig6) even as first touch -> abandoned for
+  manual construction.
+- 198: manual _DictionaryStorage<CacheKey,CachedValue> meta in
+  v1 interposer (kind=0 class, fabricated VWT stride/size 56
+  signed, Data=DS desc signed disc ae86, flags copied from core
+  archetype pattern, InstanceSize 56, args +0x50/+0x58/+0x60):
+  V1TRES src=dsinst, allocate() fb20 auth PASSES. Death moves to
+  completer null-arg checkState (HELPERNULL/F3NULL rescues 199).
+- 199: HELPERNULL (3e0f1c x0=0 -> w0=0 @3e1058) + F3NULL
+  (3eceac x20=0 -> {NULL,Abstract} via epilogue 3ed214) fire;
+  fb3c/fb8c stride overrides 56/64.
+- 200: ALLOCNULLRESCUE fabricated Key(56)/Value(64) metas at
+  allocate entry loads (fafc/fb50) for completer-canon NULL args.
+  DS allocate fully clean in seg150. Death: BridgeStorage copy
+  sled core+0x39a990 (src garbage from undersized allocs of
+  OTHER dict types via Any-fallback strides).
+- 201-204: BridgeStorage epilogue rescues (dest untouched);
+  loop-exit via saved-slot=1 (do-while post-decrement at
+  core+0x3caa08; slot=0 wraps to -1 forever -- 203 lesson).
+  Loop exits cleanly in 204; death moves to UTF-8 decode sled
+  core+0x20f3cc (corrupted String storage ptr, samepc DIELOG).
+- 205: STRRESCUE (index=count -> loop exit @20f3c0).
+- Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
+  SwiftUI overlay still device-only.
+
 ## touchlog198-200 (manual DS meta works; death moves downstream)
 - 198: pacda signing verified (__inst 0xDAC10928 = pacda x8,x9,
   ref-assembled arm64e). Signed cloned VWTs at all clone sites.

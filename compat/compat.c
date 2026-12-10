@@ -248,7 +248,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x36fafcULL || offT == 0x36fb50ULL ||
                     offT == 0x39a958ULL || offT == 0x39a990ULL ||
                     offT == 0x39a9c0ULL || offT == 0x39a9c8ULL ||
-                    offT == 0x39aa04ULL);
+                    offT == 0x39aa04ULL || offT == 0x20f3ccULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -935,6 +935,39 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               }
               uc->uc_mcontext->__ss.__pc =
                   (uint64_t)dpc.dli_fbase + epiBr;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
+        /* touchlog205: UTF-8 decode loop rescue. Loop at
+         * +0x20f3cc (ldrb [x21,x23]) over corrupted String storage
+         * (x21 garbage from heap corruption) sleds samepc. Treat
+         * as end-of-input: index=count, jump to loop-exit test. */
+        if (sig == SIGSEGV) {
+          uint64_t woffS = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woffS == 0x20f3ccULL) {
+            uint64_t *xrS = uc->uc_mcontext->__ss.__x;
+            uint64_t eaS = xrS[21] + xrS[23];
+            if (!pageMapped((void *)eaS)) {
+              static volatile sig_atomic_t strLeft = 24;
+              if (strLeft > 0) {
+                strLeft--;
+                int _fdS = decLogFd();
+                if (_fdS >= 0) {
+                  char _bS[224];
+                  int _nS = snprintf(_bS, sizeof(_bS),
+                                     "STRRESCUE x21=%llx x23=%llx x22=%llx\n",
+                                     (unsigned long long)xrS[21],
+                                     (unsigned long long)xrS[23],
+                                     (unsigned long long)xrS[22]);
+                  if (_nS > 0)
+                    (void)write(_fdS, _bS, (size_t)_nS);
+                }
+              }
+              xrS[23] = xrS[22];
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase + 0x20f3c0ULL;
               decInHandler = 0;
               return;
             }
