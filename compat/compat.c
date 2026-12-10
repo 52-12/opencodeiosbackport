@@ -11036,7 +11036,7 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
    * seg433 eb5800040ad11). Invalid -> sentinel ret-thunks. */
   {
     int bad434 = 0;
-    for (int si434 = 0; si434 < 8; si434++) {
+    for (int si434 = 1; si434 < 8; si434++) { /* slot0 = conformance ptr (data) by design */
       uint64_t sf434 = (uint64_t)strip_pac(
           *(void *const *)((const char *)v + si434 * 8));
       const struct imgRange *ri434 = sf434 ? imgLookup(sf434) : NULL;
