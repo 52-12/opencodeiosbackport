@@ -177,13 +177,15 @@ public struct LazyState<Value>: DynamicProperty {
     @usableFromInline
     final class _LocationBox: @unchecked Sendable {
         var value: Value
+        var tick: State<UInt64>!
         init(_ value: Value) { self.value = value }
     }
 
     @usableFromInline
     var _location: _LocationBox? = nil
-    // touchlog518 R4 A/B: tick-box (_tick State + subscribe/bump/sync)
-    // removed -- plain box (zombie-era) restored.
+
+    @usableFromInline
+    var _tick: State<UInt64> = State(initialValue: 0)
 
     public init(wrappedValue thunk: @autoclosure @escaping () -> Value) {
         _storage = .thunk(thunk)
@@ -192,13 +194,23 @@ public struct LazyState<Value>: DynamicProperty {
 
     public var wrappedValue: Value {
         get {
+            _ = _tick // touchlog459: read subscribes (AG invalidation on tick bump)
             if let _location { return _location.value }
             return _storage.value
         }
         nonmutating set {
             _lazyLog("[LazyState] set hasBox=\(_location != nil)")
             _location?.value = newValue
+            _bumpTick459()
         }
+    }
+
+    // touchlog459: bump via synced tick copy in box (shared location).
+    @usableFromInline
+    func _bumpTick459() {
+        guard let box = _location, box.tick != nil else { return }
+        var t = box.tick!
+        t.wrappedValue &+= 1
     }
 
     public var projectedValue: Binding<Value> {
@@ -207,6 +219,10 @@ public struct LazyState<Value>: DynamicProperty {
                 get: { _location.value },
                 set: { newValue in
                     _location.value = newValue
+                    if let tk = _location.tick {
+                        var t = tk
+                        t.wrappedValue &+= 1
+                    }
                 })
         }
         return Binding.constant(wrappedValue)
@@ -217,6 +233,7 @@ public struct LazyState<Value>: DynamicProperty {
             _lazyLog("[LazyState] update materialize size=\(MemoryLayout<LazyState<Value>>.size)")
             _location = _LocationBox(_storage.value)
         }
+        _location?.tick = _tick // touchlog459: sync handle only (no _tick.update())
     }
 
     // TODO(nm-verify): referencing the .value case as a function is meant
