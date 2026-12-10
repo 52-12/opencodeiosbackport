@@ -2961,6 +2961,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   gPfOrig478 = *(const uint32_t *)(const void *)pfA478;
                   vm_address_t pg478 =
                       (vm_address_t)(pfA478 & ~0x3FFFULL);
+                  extern kern_return_t mach_vm_protect(
+                      unsigned int, unsigned long long, unsigned long long,
+                      int, int); /* touchlog478b: SDK header guards it */
                   kern_return_t kr478 = mach_vm_protect(
                       mach_task_self(), pg478, 0x4000, FALSE,
                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
