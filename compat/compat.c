@@ -2760,46 +2760,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     varB467 = 1;
                   }
                 }
-                /* touchlog471: sanitize AG TLS ctx chain (seg470:
-                 * slot sane but ctx60/ctx10 PAC garbage, count 0 --
-                 * stale ctx from earlier abandoned AG evals whose
-                 * pops were skipped by longjmp abandons). If broken:
-                 * count=1, array[0]=attrID, next=0. */
-                {
-                  uint64_t ka471 =
-                      riA->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
-                  uint64_t key471 = ~0ULL;
-                  if (pageMapped((const void *)ka471))
-                    key471 = *(const uint64_t *)ka471;
-                  if (key471 < 0x10000) {
-                    uint64_t tp471 = 0;
-                    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp471));
-                    uint64_t sp471 = 0;
-                    if (tp471 && pageMapped((const void *)(tp471 + key471 * 8)))
-                      sp471 = *(const uint64_t *)(tp471 + key471 * 8);
-                    uint64_t ctx471 = sp471 & ~1ULL;
-                    if (ctx471 && pageMapped((const void *)(ctx471 + 0x68))) {
-                      uint64_t c60 = *(const uint64_t *)(ctx471 + 0x60);
-                      uint64_t c68 = *(const uint64_t *)(ctx471 + 0x68);
-                      uint64_t c10 = *(const uint64_t *)(ctx471 + 0x10);
-                      int bad471 = (c68 > 64) ||
-                          (c60 && !pageMapped((const void *)c60)) ||
-                          (c10 && !pageMapped((const void *)c10));
-                      if (bad471 || c68 == 0) {
-                        static uint64_t agCtxArr471[4];
-                        uint64_t attr471 = 0x1930;
-                        uint64_t xs471 = uc->uc_mcontext->__ss.__x[25];
-                        if (xs471 && pageMapped((const void *)xs471))
-                          attr471 = *(const uint32_t *)xs471;
-                        agCtxArr471[0] = attr471;
-                        *(uint64_t *)(ctx471 + 0x60) =
-                            (uint64_t)agCtxArr471;
-                        *(uint64_t *)(ctx471 + 0x68) = 1;
-                        *(uint64_t *)(ctx471 + 0x10) = 0;
-                      }
-                    }
-                  }
-                }
+                /* touchlog482: 471 ctx sanitize REMOVED (seg471+ silent
+                 * SIGABRT deaths correlate with it; TierR473 sanitizes
+                 * at fault time instead -- seg468-style path). */
                 if (x22_467 && pageMapped((const void *)(x22_467 + 0x10)))
                   uc->uc_mcontext->__ss.__x[1] =
                       *(const uint64_t *)(x22_467 + 8);
@@ -2867,6 +2830,41 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                             *(const uint64_t *)(tbl477 + nid477 * 8);
                         if (ty477 && pageMapped((const void *)(ty477 + 8)))
                           expMeta477 = *(const uint64_t *)(ty477 + 8);
+                      }
+                    }
+                    /* touchlog482: attribute type name (identify attr) */
+                    {
+                      uint64_t namePtr482 = 0;
+                      unsigned char nb482[36];
+                      int nbOk482 = 0;
+                      if (x22_467 && pageMapped((const void *)x22_467)) {
+                        namePtr482 = *(const uint64_t *)x22_467;
+                        if (namePtr482 &&
+                            pageMapped((const void *)(namePtr482 + 35))) {
+                          for (int bi482 = 0; bi482 < 36; bi482++)
+                            nb482[bi482] =
+                                ((const unsigned char *)namePtr482)[bi482];
+                          nbOk482 = 1;
+                        }
+                      }
+                      int _fd482 = decLogFd();
+                      if (_fd482 >= 0) {
+                        char _b482[512];
+                        int _n482 = snprintf(_b482, sizeof(_b482),
+                            "AG482 namePtr=%llx ok=%d bytes=", 
+                            (unsigned long long)namePtr482, nbOk482);
+                        if (nbOk482 && _n482 > 0) {
+                          int o482 = _n482;
+                          for (int bi482 = 0; bi482 < 36 && o482 < 480; bi482++) {
+                            o482 += snprintf(_b482 + o482, sizeof(_b482) - o482,
+                                "%02x", nb482[bi482]);
+                          }
+                          _n482 = o482;
+                        }
+                        if (_n482 > 0) {
+                          _b482[_n482++] = '\n';
+                          (void)write(_fd482, _b482, (size_t)_n482);
+                        }
                       }
                     }
                     int _fd472 = decLogFd();
@@ -3008,27 +3006,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   }
                 }
               }
-              /* touchlog480/481: freeze main thread for Frida attach
-               * (SIGSTOP broke Gum injection; thread_suspend is the
-               * normal attach state). Resumer pthread SIGCONTs us
-               * after 5s so hooks are live by then. */
-              {
-                int _fd480 = decLogFd();
-                if (_fd480 >= 0) {
-                  const char *_m480 = "AGSTOP480\n";
-                  (void)write(_fd480, _m480, strlen(_m480));
-                }
-                extern kern_return_t thread_suspend(unsigned int);
-                extern kern_return_t thread_resume(unsigned int);
-                static unsigned int agThr480;
-                agThr480 = mach_thread_self();
-                extern void *agResumeMain480(void *);
-                pthread_t th480;
-                if (pthread_create(&th480, NULL, agResumeMain480,
-                                   (void *)(uintptr_t)agThr480) == 0)
-                  pthread_detach(th480);
-                thread_suspend(agThr480);
-              }
+              /* touchlog482: freeze removed (Frida experiment done;
+               * seg481 wedged-alive under Gum freeze = race artifact) */
               decInHandler = 0;
               decNest = 0;
               return;
