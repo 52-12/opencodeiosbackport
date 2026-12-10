@@ -464,7 +464,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
         }
-      }
       /* touchlog242: validate landing pad before longjmp (dangling
        * decJmpPtr -> _longjmp fault at platform+0x1930, seg202-207).
        * Decode buf sp/lr (xor tpidrro key, mask PAC) and require
