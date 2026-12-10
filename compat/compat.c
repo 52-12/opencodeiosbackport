@@ -46,13 +46,13 @@ typedef struct {
   sigjmp_buf *prevJmp;
   int prevDepth;
 } DecPad;
-static __thread DecPad decPads[64];
+static __thread DecPad decPads[256]; /* touchlog267: was 64 (completer cycle overflow) */
 static __thread int decPadTop;
 static inline void decPadPush(sigjmp_buf *jb) {
   uint64_t sp = 0, fp = 0;
   asm volatile("mov %0, sp" : "=r"(sp));
   asm volatile("mov %0, x29" : "=r"(fp));
-  if (decPadTop < 64) {
+  if (decPadTop < 256) {
     decPads[decPadTop].buf = jb;
     decPads[decPadTop].sp = sp;
     decPads[decPadTop].fp = fp;
@@ -6048,23 +6048,26 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
   initSkipFlag = 1;
   return 1;
 }
-static void callCompleter(void *fn, void *canon, void *ctx, const void *pat) {
+static uint64_t callCompleter(void *fn, void *canon, void *ctx, const void *pat) {
   register void *r0 asm("x9") = canon;
   register void *r1 asm("x10") = ctx;
   register void *r2 asm("x11") = (void *)pat;
   register void *rFn asm("x13") = fn;
+  uint64_t dep0 = 0;
   asm volatile("str x30, [sp, #-16]!\n"
                "mov x0, %[a0]\n"
                "mov x1, %[a1]\n"
                "mov x2, %[a2]\n"
                "blr %[fn]\n"
+               "mov %[dep], x0\n"
                "ldr x30, [sp], #16\n"
-               :
+               : [dep] "=r"(dep0)
                : [a0] "r"(r0), [a1] "r"(r1), [a2] "r"(r2), [fn] "r"(rFn)
                : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
                  "x8", "x14", "x15", "x16", "x17");
+  return dep0; /* touchlog267: MetadataDependency word */
 }
-static const void *compat_completeGeneric(const void *desc,
+static const void *compat_completeGenericInner(const void *desc,
                                           const void *const *args,
                                           const void *builderBuf) {
   if (!desc || !pageMapped((const char *)desc + 48))
@@ -6257,7 +6260,7 @@ static const void *compat_completeGeneric(const void *desc,
     }
   }
   uint64_t ctx4[4] = {0, 0, 0, 0};
-  callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
+  uint64_t compDep = callCompleter((void *)(uintptr_t)compFn, canon, ctx4, pat);
   {
     int _fd = decLogFd();
     if (_fd >= 0) {
@@ -6265,12 +6268,40 @@ static const void *compat_completeGeneric(const void *desc,
       (void)write(_fd, _m, strlen(_m));
     }
   }
-  if (!metaUsable(canon)) {
+  if (compDep != 0 || !metaUsable(canon)) { /* touchlog267: suspended on dependency = incomplete */
     completeCache[slot].canon = NULL;
     free(buf);
     return NULL;
   }
   return canon;
+}
+/* touchlog267: per-thread in-flight breaker for completer cycles:
+ * same (desc,args0,args1) re-entry returns NULL (suspend) instead
+ * of recursing synchronously (State/_SharedKeyDefault cycle). */
+static __thread struct { const void *desc, *a0, *a1; } compInFlight[32];
+static __thread int compInFlightN;
+static const void *compat_completeGeneric(const void *desc,
+                                          const void *const *args,
+                                          const void *builderBuf) {
+  const void *a0 = (args && pageMapped(args)) ? args[0] : NULL;
+  const void *a1 = (args && pageMapped(args) && pageMapped((const char *)args + 8))
+                       ? args[1]
+                       : NULL;
+  for (int i = 0; i < compInFlightN; i++)
+    if (compInFlight[i].desc == desc && compInFlight[i].a0 == a0 &&
+        compInFlight[i].a1 == a1)
+      return NULL;
+  int idx = compInFlightN;
+  if (idx < 32) {
+    compInFlight[idx].desc = desc;
+    compInFlight[idx].a0 = a0;
+    compInFlight[idx].a1 = a1;
+    compInFlightN++;
+  }
+  const void *r = compat_completeGenericInner(desc, args, builderBuf);
+  if (idx < 32)
+    compInFlightN = idx;
+  return r;
 }
 /* swift_checkMetadataState(request, meta) interposer: 6.2 completers
  * call this (request=0x13F LayoutComplete|NonBlocking). 5.7 real
