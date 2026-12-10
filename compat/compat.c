@@ -82,6 +82,7 @@ static const void *hybridize(const void *pat, uint64_t kindWord); /* below */
 static const void *decStashArgs[16]; /* touchlog211: decoder stash */
 static int decStashN;
 static const void *decStashDesc;
+static __thread int kpGetterPhase; /* def moved up for handler (232) */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -287,6 +288,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
                     offT == 0x3f2258ULL);
     }
+  }
+  /* touchlog232: faults while a KP computed getter is in flight must
+   * NOT longjmp-abandon: abandoning inside swift-sharing Shared
+   * getter leaves its NSLock held forever (ulock spin, seg180/184).
+   * Exempt -> rescue tiers/generic resume returns into getter so
+   * the unlock path executes. kpGetterPhase is thread-local. */
+  if (!guardExact && kpGetterPhase) {
+    /* kpGetterPhase fwd-defined at top */
+    guardExact = 1;
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
     /* Abandon path only: undo dispatch_once gate entry for tokens
@@ -3277,7 +3287,7 @@ static void kpCallGetterBV(void *getter, void *result, void *argStruct,
   *ret0 = o0;
   *ret1 = o1;
 }
-static __thread int kpGetterPhase; /* BV asm above sets x4/x5 too */
+/* kpGetterPhase defined near top (touchlog232) */
 static __thread const char *kpStage;
 int compat_kpWalk(void *out, void *root, const void *kp) {
   kpGetterPhase = 0;
