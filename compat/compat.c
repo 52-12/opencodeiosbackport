@@ -11031,6 +11031,38 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
     }
     return (const void *)&sentinelWT[0];
   }
+  /* touchlog434: validate returned table slots are executable code
+   * (wrong-record/descriptor-as-table returns garbage method ptrs,
+   * seg433 eb5800040ad11). Invalid -> sentinel ret-thunks. */
+  {
+    int bad434 = 0;
+    for (int si434 = 0; si434 < 8; si434++) {
+      uint64_t sf434 = (uint64_t)strip_pac(
+          *(void *const *)((const char *)v + si434 * 8));
+      const struct imgRange *ri434 = sf434 ? imgLookup(sf434) : NULL;
+      if (!ri434 || !pageMapped((const void *)sf434) ||
+          (sf434 - ri434->base) >= 0x4000000ULL) {
+        bad434 = 1;
+        break;
+      }
+    }
+    if (bad434) {
+      static volatile sig_atomic_t wtBadLeft = 24;
+      if (wtBadLeft > 0) {
+        wtBadLeft--;
+        int fd434 = decLogFd();
+        if (fd434 >= 0) {
+          char buf434[256];
+          int n434 = snprintf(buf434, sizeof(buf434),
+              "WTBAD434 conf=%p type=%p table=%p slot0=%llx\n", conf, type, v,
+              (unsigned long long)strip_pac(*(void *const *)v));
+          if (n434 > 0)
+            (void)write(fd434, buf434, (size_t)n434);
+        }
+      }
+      return (const void *)&sentinelWT[0];
+    }
+  }
   return v;
 }
 /* Own-scan conformance fallback (research-conformance-62.md Â§8):
