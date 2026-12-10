@@ -350,6 +350,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x3f22f8ULL || offT == 0x3f2274ULL ||
                     offT == 0x3e0f58ULL || offT == 0x3e0ff8ULL ||
                     offT == 0x3ecef4ULL || offT == 0x3ed0c0ULL ||
+                    offT == 0x3e0f5cULL || offT == 0x3e0ffcULL || /* touchlog369: helper autda SEGV sites */
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
                     offT == 0x36fb3cULL || offT == 0x36fb8cULL ||
                     (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL) ||
