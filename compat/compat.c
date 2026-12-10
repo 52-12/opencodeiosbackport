@@ -308,6 +308,14 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
+  /* touchlog321: entry marker (decides handler-ran vs never). */
+  {
+    int _fdH = decLogFd();
+    if (_fdH >= 0) {
+      const char _mH = '!';
+      (void)write(_fdH, &_mH, 1);
+    }
+  }
   /* touchlog179 (guard audit #7/#4a): exact-site libswiftCore
    * rescues (ANYINIT/BRKHELP/F3TOP below) are ucontext-only and
    * stack-safe under an active guard -- abandoning via GUARDLJ
@@ -420,6 +428,24 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       decNest = 0;
       return;
     }
+    if (pcC + 0x1000ULL >= chkC && pcC <= chkC + 0x1000ULL) {
+      static volatile sig_atomic_t chkMissLeft = 8;
+      if (chkMissLeft > 0) {
+        chkMissLeft--;
+        int _fdM = decLogFd();
+        if (_fdM >= 0) {
+          char _bM[224];
+          int _nM = snprintf(_bM, sizeof(_bM),
+                             "CHKSTKMISS pc=%llx chk=%llx diff=%lld x8=%llx\n",
+                             (unsigned long long)pcC,
+                             (unsigned long long)chkC,
+                             (long long)pcC - (long long)chkC,
+                             (unsigned long long)((ucontext_t *)uctx)->uc_mcontext->__ss.__x[8]);
+          if (_nM > 0)
+            (void)write(_fdM, _bM, (size_t)_nM);
+        }
+      }
+    }
   }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
@@ -505,6 +531,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc =
                     imgP->base + 0x7ccULL;
                 decInHandler = 0;
+                decNest = 0; /* touchlog321 */
                 return;
               }
             }
@@ -655,6 +682,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             decPadTop = pi + 1;
             decGuardDepth = decPads[pi].prevDepth + 1;
             decJmpPtr = decPads[pi].buf;
+            decInHandler = 0; decNest = 0; /* touchlog321 */
             siglongjmp(*decPads[pi].buf, sig);
           }
         }
@@ -714,8 +742,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
       }
-      if (padOk)
+      if (padOk) {
+        decInHandler = 0; decNest = 0; /* touchlog321 */
         siglongjmp(*decJmpPtr, sig);
+      }
       /* touchlog243: decline reset â stale pad/depth must not be
        * re-entered by later faults (dangling-pad audit).
        * touchlog246: decline -> die (tiers resume parks on completer
@@ -734,7 +764,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog312: stale decInHandler (abandon longjmp skipped
    * epilogue; landing site missed pop): decNest==0 and pc outside
    * compat handler code -> fresh fault, fall through to tiers. */
-  if (decInHandler && decNest == 0 && uctx) {
+  if (decInHandler && uctx) { /* touchlog321: stale check regardless of decNest */
     uint64_t pcS = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
     const struct imgRange *imgS = pcS ? imgLookup(pcS) : NULL;
     if (!imgS || !strstr(imgS->name, "libiOS16Compat")) {
@@ -6669,8 +6699,18 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     uint32_t fl = *(const uint32_t *)((const char *)tl + 0x10);
     uint32_t fextra = *(const uint32_t *)((const char *)tl + 0x14);
     uint64_t fm = (uint64_t)(fl & 0xFFu);
-    if (fsz > 0x100000 || fm > 4095)
-      return 0;
+    if (fsz > 0x100000) { /* touchlog321: pattern VWT size fallback */
+      const void *pv321 =
+          pageMapped((const char *)tl - 8)
+              ? *(void *const *)((const char *)tl - 8)
+              : NULL;
+      uint64_t psz321 = 0;
+      if (pv321 && pageMapped(pv321) && pageMapped((const char *)pv321 + 0x48))
+        psz321 = *(const uint64_t *)((const char *)pv321 + 0x40);
+      fsz = (psz321 > 0 && psz321 <= 0x10000) ? psz321 : 64;
+    }
+    if (fm > 4095)
+      fm = 7; /* touchlog321: clamp garbage align mask */
     size = (size + fm) & ~fm;
     foffs[i] = (uint32_t)size;
     size += fsz;
