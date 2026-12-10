@@ -348,7 +348,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x39aa04ULL || offT == 0x20f3ccULL ||
                     offT == 0x205664ULL || offT == 0x2236fcULL ||
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
-                    offT == 0x3f2258ULL || offT == 0x3d89c0ULL);
+                    offT == 0x3f2258ULL || offT == 0x3d89c0ULL ||
+                    offT == 0x3b4ae8ULL); /* touchlog287 */
     }
     /* touchlog278: clone/insert exact sites exempt from GUARDLJ
      * abandon (else longjmp preempts exact-tier resumes). */
@@ -496,7 +497,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
       /* touchlog244: pad-stack walk â truncate to first valid
        * ancestor pad (dead/younger pads discarded), then longjmp. */
-      if (decPadTop > 0) { /* touchlog249: valid pads always land */
+      if (decPadTop > 0 && cntA <= 3) { /* touchlog249/287: valid pads land, abandon-capped */
         uint64_t faultSp = 0;
         if (uctx) {
           ucontext_t *_ucS = (ucontext_t *)uctx;
@@ -583,7 +584,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint64_t fpd = (bufW[0x50 / 8] ^ key) & 0x0000ffffffffffffULL;
           uint32_t savemask =
               *(const uint32_t *)((const char *)bufW + 0xb8);
-          padOk = (savemask <= 1) && (spd & 7) == 0 && pageMapped((const void *)spd) &&
+          padOk = (cntA <= 3) && (savemask <= 1) && (spd & 7) == 0 && pageMapped((const void *)spd) && /* touchlog287 cap */
                   pageMapped((const void *)fpd) &&
                   lrInImage(lrd, "libiOS16Compat");
           if (!padOk) {
@@ -7376,6 +7377,25 @@ typedef struct MetaResp (*accFn)(uintptr_t, const void *, const void *,
                                  const void *, const void *, const void *,
                                  const void *, const void *, const void *);
 static __thread uint64_t decKindWord = 0x200;
+/* touchlog287: negative memo for accessor abandons -- re-entry
+ * with same (desc,acc,args0,args1) returns NULL without re-faulting
+ * into the completer (seg289 wedge). Ring of 32. */
+static struct { const void *desc, *acc, *a0, *a1; int nargs; } accBad[32];
+static int accBadNext;
+static int accBadHit(const void *desc, const void *acc, const void *a0,
+                     const void *a1, int nargs) {
+  for (int i = 0; i < 32; i++)
+    if (accBad[i].desc == desc && accBad[i].acc == acc &&
+        accBad[i].a0 == a0 && accBad[i].a1 == a1 && accBad[i].nargs == nargs)
+      return 1;
+  return 0;
+}
+static void accBadPut(const void *desc, const void *acc, const void *a0,
+                      const void *a1, int nargs) {
+  int i = accBadNext++ & 31;
+  accBad[i].desc = desc; accBad[i].acc = acc; accBad[i].a0 = a0;
+  accBad[i].a1 = a1; accBad[i].nargs = nargs;
+}
 static const void *call_accessor(const void *desc, const void *const *args,
                                  int nargs) {
   if (!desc || !pageMapped(desc))
@@ -7415,6 +7435,8 @@ static const void *call_accessor(const void *desc, const void *const *args,
   const void *a[34] = {0};
   for (int i = 0; i < nargs && i < 34; i++)
     a[i] = args[i];
+  if (accBadHit(desc, (const void *)acc, a[0], a[1], nargs))
+    return NULL; /* touchlog287 negative memo */
   struct MetaResp r;
   int savedOGDca = onceGuardDepth;
   int savedDGDca = decGuardDepth; /* touchlog243 saved-depth abandon */
@@ -7430,6 +7452,7 @@ static const void *call_accessor(const void *desc, const void *const *args,
               (const void *)acc, nargs);
       fflush(_f);
     }
+    accBadPut(desc, (const void *)acc, a[0], a[1], nargs); /* touchlog287 */
     return NULL;
   }
   onceGuardDepth = onceTokDepth;
