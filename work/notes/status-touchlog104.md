@@ -2119,3 +2119,18 @@ Device currently: touchlog104 installed.
   dies Combine+1584c via garbage witness method ptr
   (descriptor-array bytes as code). winctx still 0.
 - Next: witness-table slot validation in interposer (R4).
+
+## touchlog341-436 addendum
+- 424 C2-entry probe (never fired in samples).
+- 425 B7FIX embedded-meta substitution at b7bb4.
+- 426 populate probe: entered via ABORTPOP x7=0.
+- 427 R2 174c redirect (not reached in samples).
+- 428 PROBE x5-x7 logging. 429 RELSKIP-APPISA (unused).
+- 430/431 ABORTPOP pad-abandon + x19-x28 restore:
+  populate proper entry (x7=witness) seg431 3050 lines.
+- 432 sentinel asm BROKE load; 433 naked ret sentinel.
+  B6FIX didSet blr validate+skip (ok=1 real thunk runs).
+- 434/435 WT slot validation WRONG (legit data slots);
+  436 removed. Segs 433-436: 1500-3100 lines variance.
+- Deaths: Combine sink garbage witness blrs post-populate.
+- Next: SELFLOOPPOP hops, R3 C2 dest redirect.
