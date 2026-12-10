@@ -11754,7 +11754,10 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
  * parent args are pattern copies; complete it here with caller args
  * so DSC completer publishes correct layout. */
 typedef struct MetaResp (*mcAccFn540)(uintptr_t, const void *const *);
+static mcAccFn540 gOrigMC550; /* touchlog550: DSC VMa saved at ctor */
 static mcAccFn540 realMC540(void) {
+  if (gOrigMC550)
+    return gOrigMC550;
   static mcAccFn540 f540;
   static int tried540;
   if (!tried540) {
@@ -11914,6 +11917,39 @@ static struct MetaResp compat_mcVMa540(uintptr_t req,
   if (!rr540.meta)
     rr540.meta = anyMetadata();
   return rr540;
+}
+
+/* touchlog550: runtime GOT patch for MC VMa (dyld rebind kills load).
+ * Save DSC target, overwrite app GOT slot with wrapper. */
+__attribute__((constructor)) static void init_mcGot550(void) {
+  uintptr_t hdr550 = 0;
+  for (uint32_t ii550 = 0; ii550 < _dyld_image_count() && !hdr550; ii550++) {
+    const char *nm550 = _dyld_get_image_name(ii550);
+    if (nm550 && strstr(nm550, "OpenCode.app/OpenCode") &&
+        !strstr(nm550, ".dylib"))
+      hdr550 = (uintptr_t)_dyld_get_image_header(ii550);
+  }
+  int _fd550 = decLogFd();
+  if (!hdr550) {
+    if (_fd550 >= 0) {
+      const char *_m550 = "GOT550 noapp\n";
+      (void)write(_fd550, _m550, strlen(_m550));
+    }
+    return;
+  }
+  void **slot550 = (void **)(hdr550 + 0x1fc47d8ULL);
+  if (!pageMapped(slot550))
+    return;
+  gOrigMC550 = (mcAccFn540)(uintptr_t)strip_pac(*slot550);
+  *slot550 = (void *)(uintptr_t)compat_mcVMa540;
+  if (_fd550 >= 0) {
+    char _b550[256];
+    int _n550 = snprintf(_b550, sizeof(_b550),
+        "GOT550 slot=%p orig=%p wrapper=%p\n", (void *)slot550,
+        (void *)gOrigMC550, (void *)(uintptr_t)compat_mcVMa540);
+    if (_n550 > 0)
+      (void)write(_fd550, _b550, (size_t)_n550);
+  }
 }
 
 /* ---- direct typeref-record decoder (fallback) -----------------------------
