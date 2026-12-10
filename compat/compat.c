@@ -15,6 +15,7 @@
 #include <sys/time.h>
 #include <mach-o/loader.h>
 #include <mach-o/getsect.h>
+#include <mach-o/dyld.h> /* touchlog547: GOT verify */
 #include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/thread_status.h>
@@ -10448,6 +10449,39 @@ static const void *compat_completeGeneric(const void *desc,
 typedef struct MetaResp (*checkStateFn)(uintptr_t, const void *);
 static checkStateFn real_checkStateFn;
 __attribute__((constructor)) static void init_checkState(void) {
+  /* touchlog547: verify MC VMa GOT binding target at load */
+  {
+    uintptr_t hdr547 = 0;
+    for (uint32_t ii547 = 0; ii547 < _dyld_image_count() && !hdr547; ii547++) {
+      const char *nm547 = _dyld_get_image_name(ii547);
+      if (nm547 && strstr(nm547, "OpenCode.app/OpenCode") &&
+          !strstr(nm547, ".dylib"))
+        hdr547 = (uintptr_t)_dyld_get_image_header(ii547);
+    }
+    if (hdr547) {
+      const void *slot547 = (const void *)(hdr547 + 0x1fc47d8ULL);
+      unsigned char v547 = 0;
+      if (pageMapped(slot547)) {
+        uint64_t tgt547 =
+            (uint64_t)(uintptr_t)strip_pac(*(void *const *)slot547);
+        Dl_info di547;
+        const char *mod547 = "?";
+        if (dladdr((const void *)(uintptr_t)tgt547, &di547) &&
+            di547.dli_fname)
+          mod547 = di547.dli_fname;
+        int _fd547 = decLogFd();
+        if (_fd547 >= 0) {
+          char _b547[320];
+          int _n547 = snprintf(_b547, sizeof(_b547),
+              "GOT547 hdr=%llx slot=%p tgt=%llx mod=%s mapped=%d\n",
+              (unsigned long long)hdr547, slot547,
+              (unsigned long long)tgt547, mod547, v547);
+          if (_n547 > 0)
+            (void)write(_fd547, _b547, (size_t)_n547);
+        }
+      }
+    }
+  }
   real_checkStateFn = (checkStateFn)dlsym(RTLD_NEXT, "swift_checkMetadataState");
   if (!real_checkStateFn)
     real_checkStateFn =
