@@ -4682,6 +4682,7 @@ static volatile sig_atomic_t gkpLogLeft = 80;
  * Successes never re-enter completer; abandons negative-cached. */
 typedef struct { const void *pat; const void *kp; uint64_t ah; int bad; } GkpSlot;
 static GkpSlot gkpCache[64];
+static const void *gkpTemplate; /* touchlog271: first successful kp */
 static const void *gkpSlotGet(const void *pat, uint64_t ah, int *bad) {
   for (int i = 0; i < 64; i++)
     if (gkpCache[i].pat == pat && gkpCache[i].ah == ah) {
@@ -4712,7 +4713,10 @@ static const void *compat_getKeyPathCommon(const void *pattern,
   int bad = 0;
   const void *hit = gkpSlotGet(pattern, ah, &bad);
   if (hit) return compat_retainGuarded((void *)hit);
-  if (bad) return NULL; /* negative cache: fabricator lands later (§5B) */
+  /* touchlog271: negative-cache hit returns template clone (first
+   * successful kp) instead of NULL -- NULL kp poisoned AG into
+   * DEALLOCLEAK loops (seg262). Walker will -2 on root mismatch. */
+  if (bad) return gkpTemplate ? compat_retainGuarded((void *)gkpTemplate) : NULL;
   sigjmp_buf _jbg;
   decPadPush(&_jbg);
   const void *r = NULL;
@@ -4740,9 +4744,10 @@ static const void *compat_getKeyPathCommon(const void *pattern,
         if (nA2 > 0) (void)write(fdA2, bA2, (size_t)nA2);
       }
     }
-    return NULL;
+    return gkpTemplate ? compat_retainGuarded((void *)gkpTemplate) : NULL; /* touchlog271 */
   }
   if (r) {
+    if (!gkpTemplate) gkpTemplate = r; /* touchlog271 template capture */
     gkpSlotPut(pattern, ah, compat_retainGuarded((void *)r), 0);
     if (onceOff != 0) {
       void **var = (void **)((const char *)pattern + onceOff);
