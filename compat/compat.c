@@ -4390,6 +4390,7 @@ __attribute__((constructor)) static void init_confReg(void) {
       (void)write(fd, buf, (size_t)nn);
   }
 }
+void *fp1ProbeMain446(void *); /* touchlog446 fwd */
 __attribute__((constructor)) static void init_decGuard(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
