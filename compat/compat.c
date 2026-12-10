@@ -4033,6 +4033,21 @@ static int isOwnedMeta(const void *m) {
  * manual init overwrite VWT size (288->120 seg393) -> undersized
  * stack buffers in generic copy helpers -> saved-x30 smash.
  * Restore stashed layout post-completer / at checkState-owned. */
+/* touchlog398: layout for INIT_TRAMP sret (id=2). Trampoline used to
+ * return x0=x1=0 without writing *x8 -> completer copied garbage
+ * sret size (120) into VWT, clobbering manual 288. */
+uint64_t compat_manualLayoutSz398;
+uint64_t compat_manualLayoutSt398;
+uint32_t compat_manualLayoutFl398;
+uint32_t compat_manualLayoutEx398;
+void compat_writeLayoutSret(void *sret) {
+  if (!sret || !pageMapped((const char *)sret + 24))
+    return;
+  *(uint64_t *)sret = compat_manualLayoutSz398;
+  *(uint64_t *)((char *)sret + 8) = compat_manualLayoutSt398;
+  *(uint32_t *)((char *)sret + 16) = compat_manualLayoutFl398;
+  *(uint32_t *)((char *)sret + 20) = compat_manualLayoutEx398;
+}
 struct ManLay394 { const void *canon; uint64_t size; uint64_t stride; uint32_t flags; uint32_t extra; int isClass; };
 static struct ManLay394 manLay394[80];
 static int manLay394N;
@@ -8145,6 +8160,10 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     if (d385 && pageMapped(d385))
       *(void **)(canon + 8) = compat_signVWd((void *)d385, canon + 8, 0xae86ULL);
   }
+  compat_manualLayoutSz398 = size; /* touchlog398 */
+  compat_manualLayoutSt398 = stride;
+  compat_manualLayoutFl398 = outFlags;
+  compat_manualLayoutEx398 = extra;
   stashManLay(canon, size, stride, outFlags, extra, 0); /* touchlog394 */
   {
     int _fdSS = decLogFd();

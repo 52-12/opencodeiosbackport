@@ -382,6 +382,7 @@ _\NAME:
     str x3, [sp, #24]
     str x4, [sp, #32]
     str x30, [sp, #40]
+    str x8, [sp, #64] /* touchlog398: save sret ptr */
     mov x5, x4
     mov x4, x3
     mov x3, x2
@@ -393,6 +394,10 @@ _\NAME:
     cbz w0, 9f
     mov x0, xzr
     mov x1, xzr
+    .if \IDNUM == 2
+    ldr x0, [sp, #64]
+    bl _compat_writeLayoutSret /* touchlog398: correct TypeLayout sret */
+    .endif
     ldr x30, [sp, #40]
     add sp, sp, #112
     ret
