@@ -7065,6 +7065,11 @@ static struct MetaResp gmGuardReturn(const void *desc,
       decPadPop();
       gmGuardDepth--;
       if (rp.meta) {
+        /* touchlog303: hybridize pattern (usable layout/VWT for
+         * completer [meta-8] reads) before returning/memoizing. */
+        const void *hy = hybridize(rp.meta, 0);
+        if (hy && metaUsable(hy))
+          rp.meta = hy;
         int slot = gmMemoNext++ & 15;
         gmMemo[slot].desc = desc; gmMemo[slot].a0 = ma0;
         gmMemo[slot].a1 = ma1; gmMemo[slot].meta = rp.meta;
