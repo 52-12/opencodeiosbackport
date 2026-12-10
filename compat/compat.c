@@ -4109,9 +4109,15 @@ static void restoreManLay(const void *canon) {
         if (fdL >= 0) {
           char bufL[256];
           int nL = snprintf(bufL, sizeof(bufL),
-              "MANLAYLK canon=%p cur=%llx/%llx/%x stash=%llx/%llx/%x\n", canon,
+              "MANLAYLK canon=%p Lcanon=%p idx=%ld cur=%llx/%llx/%x stash=%llx/%llx/%x N=%d e0=%p/%llx e1=%p/%llx\n", canon,
+              L->canon, (long)(L - manLay394),
               (unsigned long long)curSz, (unsigned long long)curSt, curFl,
-              (unsigned long long)L->size, (unsigned long long)L->stride, L->flags);
+              (unsigned long long)L->size, (unsigned long long)L->stride, L->flags,
+              manLay394N,
+              manLay394N > 0 ? manLay394[0].canon : NULL,
+              manLay394N > 0 ? (unsigned long long)manLay394[0].size : 0ULL,
+              manLay394N > 1 ? manLay394[1].canon : NULL,
+              manLay394N > 1 ? (unsigned long long)manLay394[1].size : 0ULL);
           if (nL > 0)
             (void)write(fdL, bufL, (size_t)nL);
         }
