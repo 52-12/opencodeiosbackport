@@ -1081,6 +1081,18 @@ Device currently: touchlog104 installed.
   (KP still solved), DEALLOCLEAK x1, death sig10 sled
   pc=0x14de8be58 (valid fp variant). Tail subagent running.
   Early-race flavor (PATMETA3 malloc abort) still ~50% of launches.
+
+## touchlog236 (validated FP-pop dealloc; seg196 silent death)
+- seg194 tail (subagent): 235 fallthrough was NO-OP (goto
+  notWalker skips FP tier; generic pc:=lr re-sleds via compat
+  epilogue pair-pop). Same for seg191.
+- 236: DEALLOCLEAK tier does its own validated FP-pop (walk
+  [fp]/[fp+8], land first OpenCode return, x0=0 x1=0xFF,
+  x19/x20 from pf slots) + retain/release fn reload checks.
+- seg196 (deep): PATMETA32, KP ok=1 x13 ok=-2 x0, last line
+  KPWALK ok=1 then SILENT death (no DIELOG/crash log) —
+  suspect handler re-entry _exit(42). Audit subagent running.
+- KP computed remains SOLVED across 234-236 deep launches.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
