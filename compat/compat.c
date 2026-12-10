@@ -3331,7 +3331,18 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
       }
     }
   }
-  if (!res) {
+  /* touchlog194: compute DS-record flag up front; skip BOTH the
+   * real-builder attempt and the decoder attempt for this record
+   * (each locks the runtime instantiation swift_once token on
+   * abandon, trapping DSINST's dsGen with dispatch SIGABRT). */
+  uintptr_t roffDSR = 0;
+  {
+    Dl_info diDSR;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diDSR) &&
+        diDSR.dli_fbase)
+      roffDSR = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diDSR.dli_fbase;
+  }
+  if (!res && roffDSR != 0x1cf6c0aULL) {
     int savedOGDv1 = onceGuardDepth;
     sigjmp_buf _jb;
     sigjmp_buf *_prev = decJmpPtr;
