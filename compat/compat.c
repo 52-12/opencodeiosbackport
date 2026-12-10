@@ -4899,6 +4899,7 @@ static volatile sig_atomic_t initLogLeft = 3000;
  * in core doInitialization, seg311 frame01=_swift_initClassMetadata2).
  * Tentative def merges with 6254. */
 static __thread int initSkipFlag;
+static int descIsAppImage(const void *desc); /* touchlog309 fwd */
 static __thread struct { unsigned id; void *self; } initFly[32];
 static __thread int initFlyN;
 /* touchlog309: GM in-flight table hoisted (was block-static in
