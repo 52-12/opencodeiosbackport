@@ -7023,7 +7023,7 @@ static int layoutFromFieldRecord341(void *self, int isClass, unsigned idx,
     return 0;
   uint32_t numRec = *(const uint32_t *)((const char *)fd + 12);
   uint16_t recSize = *(const uint16_t *)((const char *)fd + 10);
-  if (idx >= numRec || recSize < 16 || recSize > 64) {
+  if (idx >= numRec || recSize < 12 || recSize > 64) { /* touchlog347: records are 12B */
     static volatile sig_atomic_t frfLeft2 = 12;
     if (frfLeft2 > 0) { frfLeft2--; int _fdF3 = decLogFd(); if (_fdF3 >= 0) { char _bF3[256]; int _nF3 = snprintf(_bF3, sizeof(_bF3), "FIELDRECFAIL stage=rec idx=%u numRec=%u recSize=%u fd=%p\n", idx, numRec, recSize, fd); if (_nF3 > 0) (void)write(_fdF3, _bF3, (size_t)_nF3); } }
     return 0;
