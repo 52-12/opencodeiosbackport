@@ -1709,3 +1709,26 @@ Device currently: touchlog104 installed.
   (ipsw subagent running). Manual-complete path
   extended to NULL-builder case (360/361/363).
 - Deep segs 900-3210 lines. winctx probes still 0.
+
+## touchlog341-367 summary
+- Layout: field sizes via field-record (C) resolution;
+  MANUALINIT-S sizes sane. LockIsolated/State complete.
+- Pops: LOCKBOGUS, SCANBAIL, SUBSCBAIL, SELFLOOPPOP,
+  F3POP/helper-SEGV (367, rarely fires).
+- Silent deaths: chkstk garbage frame (clamped),
+  stale decInHandler (cleared), KPWALK-2 wrapper
+  release (objValid strengthened 338).
+- Fabrication: bogus heap patterns (weak boxes via
+  slot58) detected; recovery via caller adrp scan
+  inconsistent; KPABANDON pats are metas; template
+  clone -> walker -2 (356) but downstream pc=0 wild
+  deaths continue (null fn-ptr from substituted
+  object fields, fp=heap canon).
+- _DKWR completer aborts even Abstract (0x103);
+  pattern via desc+0x20 wired (364) but completer
+  abort precedes manual path. checkState usable
+  shortcut reverted (365 regression).
+- Deep segs 900-3210 lines. winctx probes 0.
+- Next: pc=0 call-site identification via handler
+  entry markers around dispatch (log last-call fn ptr
+  source), FP-1 window, LazyState.
