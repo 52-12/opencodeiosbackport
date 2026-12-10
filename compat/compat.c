@@ -514,6 +514,29 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
     }
   }
+  /* touchlog526: dict-cluster entry guard. Fault ldr x8,[x0,#0x28]
+   * @app+0x19a7274 (init-thunk entry; cbz x8 -> ret at +0x2c, frame
+   * pushed only after check). Garbage x0 -> resume at ret, x0=0. */
+  if (sig == SIGSEGV && uctx) {
+    ucontext_t *_ucE = (ucontext_t *)uctx;
+    uint64_t pcE = hStrip(_ucE->uc_mcontext->__ss.__pc);
+    const struct imgRange *appE526 = imgLookup(pcE);
+    if (appE526 && strstr(appE526->name, "OpenCode.app/OpenCode") &&
+        (pcE - appE526->base) == 0x19a7274ULL) {
+      uint64_t x0E = _ucE->uc_mcontext->__ss.__x[0];
+      if (x0E < 0x10000ULL || !pageMapped((const void *)(x0E + 0x28))) {
+        static volatile sig_atomic_t e7274Left = 64;
+        if (e7274Left > 0) {
+          e7274Left--;
+          _ucE->uc_mcontext->__ss.__x[0] = 0;
+          _ucE->uc_mcontext->__ss.__pc = appE526->base + 0x19a72a0ULL;
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+      }
+    }
+  }
   /* touchlog478: AG pf-entry brk trap -- log pf#2 caller/thread, skip
    * pacibsp (pf is noreturn; abort handles the rest). */
   if (sig == SIGTRAP && uctx && gPfAddr478) {
