@@ -2097,3 +2097,14 @@ Device currently: touchlog104 installed.
 - Next: heap-corruption source in A/B path (objc abort),
   FP-1 delegateClass probe when init completes,
   LazyState tick-box, pairing verification.
+
+## touchlog341-431 addendum
+- 429 RELSKIP-APPISA (never fired; abort was objc direct).
+- 430 ABORTPOP prefer guard-pad abandon (no pad at abort).
+- 431 ABORTPOP restore x19-x28 from callee saved slots:
+  populate entered properly 2nd time (x7=witness).
+  Seg431: 3050 lines (deepest). Death: Combine+0x1584c
+  via garbage witness method ptr (eb5800040ad11) from
+  populate ObservableState machinery. winctx still 0.
+- Next: witness-table method validity (CONFHIT record
+  correctness for ObservableState), FP-1, LazyState.
