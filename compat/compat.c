@@ -760,7 +760,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     uint64_t pc453 = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
     const struct imgRange *im453 = pc453 ? imgLookup(pc453) : NULL;
     if (im453 && strstr(im453->name, "SwiftUI") &&
-        (pc453 - im453->base) == 0xCA85D4ULL) {
+        (pc453 - im453->base) == 0xFC85D4ULL) {
       static volatile sig_atomic_t kp453Left = 24;
       if (kp453Left > 0) {
         kp453Left--;
@@ -774,7 +774,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             (void)write(_fd453, _b453, (size_t)_n453);
         }
       }
-      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = im453->base + 0xCA8600ULL;
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = im453->base + 0xFC8600ULL;
       ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[0] = 0;
       decInHandler = 0;
       decNest = 0;
