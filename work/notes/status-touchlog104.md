@@ -821,3 +821,35 @@ Device currently: touchlog104 installed.
   Observation/SymbolsCompat/UIKitCompat. SwiftUI overlay still
   device-only (16.1 SDK). Runner = parallel compile check;
   device build/install/launch remains authoritative.
+  Runner 16.5 SDK download wired (Theos iPhoneOS16.5.sdk.tar.xz,
+  IPHONEOS_SDK override in build.sh; no COMPAT_HAVE_SDK_DECLS with
+  16.x SDK): run 48488229896 PASSED with SDK download (1m23s);
+  SwiftUI overlay still skipped on runner even with 16.5 SDK.
+
+## touchlog178-180 (singleton correction unreachable; beginAccess sled)
+- 178: singleton interposer added but NOT bound (patch.py lacked
+  _swift_getSingletonMetadata in SHIM_SYMBOLS) -> zero logs,
+  behavior unchanged (BEDAC STR flavor). Also 56 target was wrong.
+- 179: bound via patch.py (rebound 418->419); exact-token match;
+  FP-pop fp/lr/x1=0xFF fix; GUARDLJ exact-site exemption +
+  re-entrancy guard. Launch: BRKHELP2 fires, execution past
+  BEDAC into destroy/beginAccess sled core+0x3d76b8/bc (helper
+  between _swift_stdlib_getDefaultErrorCode@0x3d7600 and
+  swift_beginAccess@0x3d78a4; lr=beginAccess+0x54), walkbudget
+  DIELOG. SINGLETONCV still zero (token/meta gating).
+- 180: substring singleton scan + always-log-if-matched;
+  swift_beginAccess logging interposer (rebound 420). BEGINACCESS
+  fires: storage-field accesses show word0 transitioning
+  core-singleton (0x1f7139a20) -> heap ptr normally; only 10
+  logs/process before sled. SINGLETONCV STILL zero -> descriptor
+  name extraction or r.meta null; 181 = log-all singleton calls.
+- TCA research (subagent, verified vs IDA): CachedValues class
+  lock@+0x10 cached@+0x18 (Dictionary 1-word); CacheKey 56B,
+  CachedValue 64B separate tail arrays (bitmap|keys|values);
+  allocate(scale:) sizes tail from Key/Value meta VWT sizes --
+  pattern sizes (8/32) truncate allocation + misplace valuesAddr
+  (heap corruption primary). Guard audit: decJmpPtr stacking OK;
+  onceGuardDepth unstacked at 25/26 sites (only tryWalk saves);
+  FP-pop x19/x20 pf-restore verified correct by local analysis
+  (audit's f-frame claim wrong); GUARDLJ preempts exact rescues
+  (fixed 179 exemption).
