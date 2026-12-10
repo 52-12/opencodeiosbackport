@@ -7520,6 +7520,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
     if (n > 0)
       (void)write(fd, buf, (size_t)n);
   }
+  regOwnedMeta(canon); /* touchlog359: checkState short-circuit */
   initSkipFlag = 1;
   return 1;
 }
@@ -7633,6 +7634,7 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
         (void)write(_fd, _b, (size_t)_n);
     }
   }
+  regOwnedMeta(canon); /* touchlog359: checkState short-circuit */
   initSkipFlag = 1;
   return 1;
 }
