@@ -3130,6 +3130,39 @@ static void kpCallGetter(void *getter, void *result, void *base,
   *ret0 = o0;
   *ret1 = o1;
 }
+/* touchlog222: by-value CurValue variant. Source Getter =
+ * (CurValue, UnsafeRawPointer, Int) -> NewValue thin: small
+ * CurValue in x0/x1 by value, args ptr x2, size x3. The
+ * DependencyValues subscript getter loads storage fields via
+ * [x0] where x0=object word (by value). */
+static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
+                           uint64_t w1, void *argBuf, size_t argSize,
+                           uint64_t *ret0, uint64_t *ret1) {
+  register void *rOut asm("x9") = result;
+  register uint64_t rW0 asm("x10") = w0;
+  register uint64_t rW1 asm("x11") = w1;
+  register void *rArg asm("x12") = argBuf;
+  register size_t rSize asm("x13") = argSize;
+  register void *rFn asm("x14") = getter;
+  uint64_t o0 = 0, o1 = 0;
+  asm volatile("str x30, [sp, #-16]!\n"
+               "mov x8, %[out]\n"
+               "mov x0, %[w0]\n"
+               "mov x1, %[w1]\n"
+               "mov x2, %[arg]\n"
+               "mov x3, %[sz]\n"
+               "blr %[fn]\n"
+               "mov %[r0], x0\n"
+               "mov %[r1], x1\n"
+               "ldr x30, [sp], #16\n"
+               : [r0] "=r"(o0), [r1] "=r"(o1)
+               : [out] "r"(rOut), [w0] "r"(rW0), [w1] "r"(rW1),
+                 [arg] "r"(rArg), [sz] "r"(rSize), [fn] "r"(rFn)
+               : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+                 "x8", "x15", "x16", "x17");
+  *ret0 = o0;
+  *ret1 = o1;
+}
 static __thread int kpGetterPhase;
 static __thread const char *kpStage;
 int compat_kpWalk(void *out, void *root, const void *kp) {
@@ -3294,20 +3327,31 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
           curSz = 16;
         if (!curSz)
           curSz = 16;
-        void *flat = malloc(curSz + argSize + 16);
-        if (!flat) {
-          kpStage = "comp-flatmalloc";
-          goto done;
+        if (curSz <= 16 && pageMapped(cur) &&
+            pageMapped((const char *)cur + curSz - 1)) {
+          /* touchlog222: by-value ABI (x0/x1 = CurValue words). */
+          uint64_t bw0 = 0, bw1 = 0;
+          memcpy(&bw0, cur, curSz < 8 ? curSz : 8);
+          if (curSz > 8)
+            memcpy(&bw1, (const char *)cur + 8, curSz - 8);
+          kpCallGetterBV(getter, nt, bw0, bw1, (void *)argData, argSize,
+                         &gr0, &gr1);
+        } else {
+          void *flat = malloc(curSz + argSize + 16);
+          if (!flat) {
+            kpStage = "comp-flatmalloc";
+            goto done;
+          }
+          memset(flat, 0, curSz + argSize + 16);
+          if (pageMapped(cur) && pageMapped((const char *)cur + curSz - 1))
+            memcpy(flat, cur, curSz);
+          if (argSize && pageMapped(argData) &&
+              pageMapped((const char *)argData + argSize - 1))
+            memcpy((char *)flat + curSz, argData, argSize);
+          kpCallGetter(getter, nt, flat, (void *)argData, argSize, &gr0,
+                       &gr1);
+          free(flat);
         }
-        memset(flat, 0, curSz + argSize + 16);
-        if (pageMapped(cur) && pageMapped((const char *)cur + curSz - 1))
-          memcpy(flat, cur, curSz);
-        if (argSize && pageMapped(argData) &&
-            pageMapped((const char *)argData + argSize - 1))
-          memcpy((char *)flat + curSz, argData, argSize);
-        kpCallGetter(getter, nt, flat, (void *)argData, argSize, &gr0,
-                     &gr1);
-        free(flat);
         if (tsize <= 16 && gr0 != (uint64_t)(uintptr_t)nt) {
           /* Direct register return: value is in x0/x1, buffer untouched. */
           uint64_t pair[2] = {gr0, gr1};
