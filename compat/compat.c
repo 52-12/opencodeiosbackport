@@ -521,7 +521,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * garbage from destroy-tail wrappers, seg377): FP-pop to
      * first app frame with mapped saved-lr; generic pc:=lr
      * would loop samepc to death. */
-    if (spc == slr) {
+    if (uctx && (sig == SIGSEGV || sig == SIGBUS) &&
+        hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc) ==
+            hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr)) {
+      ucontext_t *uc = (ucontext_t *)uctx;
       uint64_t fp351 = uc->uc_mcontext->__ss.__fp;
       uint64_t pf351 = 0;
       int hops351 = 0;
