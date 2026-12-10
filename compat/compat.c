@@ -81,6 +81,16 @@ static inline void decPadPop(void) {
 /* touchlog270: identity pop -- handler tier-resumes may have truncated
  * the pad stack below ours; blind pop then corrupts an ancestor pad
  * (267->269 deep-rate regression suspect). */
+/* touchlog370: truncate pad stack to a resumed sp (FP-pop tier
+ * resumes bypass landing pops -> decGuardDepth leaks, seg384
+ * depth=159). Pads with push-sp > resumed sp are dead. */
+static inline void decPadTruncateToSp(uint64_t sp370) {
+  while (decPadTop > 0 && decPads[decPadTop - 1].sp > sp370) {
+    decPadTop--;
+    decJmpPtr = decPads[decPadTop].prevJmp;
+    decGuardDepth = decPads[decPadTop].prevDepth;
+  }
+}
 static inline void decPadPopBuf(sigjmp_buf *jb) {
   if (decPadTop > 0 && decPads[decPadTop - 1].buf == jb)
     decPadPop();
@@ -493,6 +503,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               }
               ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = r349;
               ((ucontext_t *)uctx)->uc_mcontext->__ss.__sp = fp349 + 16;
+              decPadTruncateToSp(fp349 + 16); /* touchlog370 */
               ((ucontext_t *)uctx)->uc_mcontext->__ss.__fp = nxt349;
               ((ucontext_t *)uctx)->uc_mcontext->__ss.__lr = r349;
               xrL[0] = 0;
@@ -545,6 +556,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           uc->uc_mcontext->__ss.__pc = r351;
           uc->uc_mcontext->__ss.__sp = fp351 + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
           uc->uc_mcontext->__ss.__fp = nxt351;
           uc->uc_mcontext->__ss.__lr = r351;
           uc->uc_mcontext->__ss.__x[0] = 0;
@@ -1543,6 +1555,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           uc->uc_mcontext->__ss.__pc = r350;
           uc->uc_mcontext->__ss.__sp = fp350 + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
           uc->uc_mcontext->__ss.__fp = nxt350;
           uc->uc_mcontext->__ss.__lr = r350;
           xrE[0] = 0;
@@ -1674,6 +1687,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             xrE[19] = *(const uint64_t *)(fp2 - 8);
             xrE[20] = *(const uint64_t *)(fp2 - 0x10);
             uc->uc_mcontext->__ss.__sp = fp2 + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
             uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fp2;
             uc->uc_mcontext->__ss.__pc = callPc;
             uc->uc_mcontext->__ss.__lr = callPc;
@@ -2321,6 +2335,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               if (r367 && pageMapped((const void *)r367)) {
                 uc->uc_mcontext->__ss.__pc = r367;
                 uc->uc_mcontext->__ss.__sp = fp367 + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
                 uc->uc_mcontext->__ss.__fp = nxt367;
                 uc->uc_mcontext->__ss.__lr = r367;
                 uc->uc_mcontext->__ss.__x[0] = 0;
@@ -3105,6 +3120,7 @@ notWalker:
               }
               uc->uc_mcontext->__ss.__pc = rW;
               uc->uc_mcontext->__ss.__sp = fW + 16;
+              decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
               uc->uc_mcontext->__ss.__fp = nextW;
               uc->uc_mcontext->__ss.__lr = rW;
               uc->uc_mcontext->__ss.__x[0] = 0;
