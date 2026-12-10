@@ -1330,3 +1330,15 @@ Device currently: touchlog104 installed.
 - Remaining: main-thread park after INSERTPOP/FFC4SKIP-class
   rescues (once-token/lock held), State completer cycle,
   SceneWindow fabrication (template clone unverified deep).
+
+## touchlog285 (reset-on-pop)
+- compat_resetOnceTokens() added to INSERTPOP + FFC4SKIP
+  handlers (seg283 SAMP RCA: completer->lookup->checkState
+  cycle, Lazy swift_once token left in-progress by pops).
+- Seg285: longest segment (2398 lines, PATMETA38,
+  FFC4SKIPx2) died walkbudget at platform+0x8cc
+  (skip=7302, FATAL budget 500 exhausted). Seg286 deep
+  (1268 lines, FFC4SKIPx2+INSERTPOP) died after ABANDON
+  top=1 landing. KPABANDON/SceneWindow still unreached
+  in 285 samples (deaths upstream). winctx still 0.
+- Next: walkbudget/abandon-landing analysis (subagent).
