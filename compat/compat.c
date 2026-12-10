@@ -7087,7 +7087,12 @@ static int manualFieldLayout341(const void *tl, void *self, int isClass,
    * heap-foreign placeholder VWTs go to field-record resolution. */
   if (tlSanity341(tl, o)) {
     const void *vwt342 = (const void *)((const char *)tl - 0x40);
-    if (imgLookup((uint64_t)vwt342))
+    const struct imgRange *vi342 = imgLookup((uint64_t)vwt342);
+    /* touchlog345: only main-exe / libswiftCore / SwiftUI-overlay
+     * VWTs are canonical; DSC heap-zone matches are placeholders. */
+    if (vi342 && (strstr(vi342->name, "OpenCode.app/OpenCode") ||
+                  strstr(vi342->name, "libswiftCore") ||
+                  strstr(vi342->name, "libswiftSwiftUI")))
       return 1;
   }
   if (layoutFromFieldRecord341(self, isClass, idx, o))
