@@ -67,6 +67,7 @@ extern int mincore(const void *, size_t, unsigned char *);
 static bool pageMapped(const void *p); /* defined below; used by handler */
 static const void *strip_pac(const void *p); /* defined below */
 static void *compat_signVW(void *p, void *slot); /* defined below */
+static void *compat_signVWd(void *p, void *slot, uint64_t disc); /* below */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -1687,17 +1688,45 @@ static const void *strip_pac(const void *p) {
  * because the arm64 (non-e) target assembler rejects the mnemonic;
  * the device CPU is arm64e and executes it. IA-key data signing
  * (pacda) matches autda used by libswiftCore VWT loads. */
-static void *compat_signVW(void *p, void *slot) {
+static void *compat_signVWd(void *p, void *slot, uint64_t disc) {
 #if defined(__aarch64__)
   register uint64_t vv asm("x8") = (uint64_t)p;
-  register uint64_t mm asm("x9") =
-      (uint64_t)slot | (0x2e3fULL << 48);
+  register uint64_t mm asm("x9") = (uint64_t)slot | (disc << 48);
   asm volatile(".inst 0xDAC10928" : "+r"(vv) : "r"(mm) : "memory");
   return (void *)vv;
 #else
   (void)slot;
+  (void)disc;
   return p;
 #endif
+}
+static void *compat_signVW(void *p, void *slot) {
+  return compat_signVWd(p, slot, 0x2e3fULL);
+}
+
+/* touchlog198: manual _DictionaryStorage<CacheKey,CachedValue>
+ * meta VWT stubs (builder instantiation traps dispatch_once
+ * recursion; construct meta manually in v1 interposer). DS object
+ * fields are POD/raw pointers over a 0x38 header: copy = plain
+ * 56B memcpy, destroy = deallocObject. */
+static void *dsDeallocFnPtr(void) {
+  static void *fn;
+  if (!fn) {
+    fn = dlsym(RTLD_NEXT, "swift_deallocObject");
+    if (!fn)
+      fn = dlsym(RTLD_NEXT, "_swift_deallocObject");
+  }
+  return fn;
+}
+static void dsDestroyVWT(void *obj) {
+  void *fn = dsDeallocFnPtr();
+  if (fn)
+    ((void (*)(void *))fn)(obj);
+}
+static void *dsCopyVWT(void *dest, const void *src, const void *self) {
+  (void)self;
+  memcpy(dest, src, 56);
+  return dest;
 }
 
 static const char *typeref_lookup(const char *s, size_t *out_len) {
@@ -3601,20 +3630,64 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 }
               }
             }
-            /* touchlog197: call DS Ma accessor (core+0x378d74,
-             * dec-acc log) directly with pairs in registers --
-             * raw dsGen traps dispatch_once recursion; accessor
-             * precedent (decoder call_accessor) handles caching. */
-            typedef struct DSResp (*dsAccFn)(uintptr_t, const void *,
-                                             const void *, const void *,
-                                             const void *);
-            dsAccFn dsAcc = (dsAccFn)(dsCoreBase + 0x378d74ULL);
-            struct DSResp dr = dsAcc(0, ckMeta, hashWit, cvMeta, NULL);
+            /* touchlog198: manual DS meta construction. Builder/
+             * accessor instantiation traps dispatch_once recursion
+             * inside dsGen (sig6) even as first touch; construct
+             * full class meta directly: fabricated VWT (Any clone,
+             * stride/size 56, POD-copy + dealloc stubs, signed for
+             * slot), Kind=Class(0), Superclass placeholder, Data =
+             * DS descriptor signed disc 0xae86, flags region copied
+             * from archetype pattern (core+0x3f40b0), InstanceSize
+             * 56 @+0x30, alignMask 7 @+0x34, generic args
+             * +0x50=CacheKey, +0x58=CachedValue, +0x60=HashableWit. */
+            {
+              unsigned char *mbuf = (unsigned char *)malloc(0x120);
+              unsigned char *mvwt = (unsigned char *)malloc(0x60);
+              const void *anyM = anyMetadata();
+              const void *anyVwt =
+                  (anyM && pageMapped((const char *)anyM - 8))
+                      ? strip_pac(*(void *const *)((const char *)anyM - 8))
+                      : NULL;
+              if (mbuf && mvwt && anyVwt && pageMapped(anyVwt) &&
+                  pageMapped((const char *)anyVwt + 0x58)) {
+                unsigned char *meta2 = mbuf + 16;
+                memset(mbuf, 0, 0x120);
+                memset(mvwt, 0, 0x60);
+                memcpy(mvwt, anyVwt, 0x60);
+                *(void **)(mvwt + 0x00) = (void *)dsCopyVWT;
+                *(void **)(mvwt + 0x08) = (void *)dsDestroyVWT;
+                *(void **)(mvwt + 0x10) = (void *)dsCopyVWT;
+                *(void **)(mvwt + 0x18) = (void *)dsCopyVWT;
+                *(void **)(mvwt + 0x20) = (void *)dsCopyVWT;
+                *(void **)(mvwt + 0x28) = (void *)dsCopyVWT;
+                *(void **)(mvwt + 0x30) = (void *)safeGetEnumTagSinglePayload;
+                *(void **)(mvwt + 0x38) = (void *)safeStoreEnumTagSinglePayload;
+                *(uint64_t *)(mvwt + 0x40) = 56;
+                *(uint64_t *)(mvwt + 0x48) = 56;
+                *(uint32_t *)(mvwt + 0x50) = 0x30007u;
+                *(uint32_t *)(mvwt + 0x54) = 0;
+                *(void **)(mbuf + 8) = compat_signVW(mvwt, mbuf + 8);
+                *(void **)(mbuf + 0) = (void *)dsDestroyVWT;
+                *(uint32_t *)(meta2 + 0) = 0;
+                *(void **)(meta2 + 8) = (void *)anyM;
+                *(void **)(meta2 + 0x10) =
+                    compat_signVWd((void *)dsDesc, meta2 + 0x10, 0xae86ULL);
+                const void *pat2 = (const void *)(dsCoreBase + 0x3f40b0ULL);
+                if (pageMapped(pat2) && pageMapped((const char *)pat2 + 0x38))
+                  memcpy(meta2 + 0x28, (const char *)pat2 + 0x28, 16);
+                *(uint32_t *)(meta2 + 0x2c) = 16;
+                *(uint32_t *)(meta2 + 0x30) = 56;
+                *(uint16_t *)(meta2 + 0x34) = 7;
+                *(void **)(meta2 + 0x50) = (void *)ckMeta;
+                *(void **)(meta2 + 0x58) = (void *)cvMeta;
+                *(void **)(meta2 + 0x60) = (void *)hashWit;
+                dsInst = meta2;
+              }
+            }
             decGuardDepth--;
             decJmpPtr = _prevDS;
             onceGuardDepth = savedOGDds;
-            if (dr.meta && dr.state == 0 && metaUsable(dr.meta))
-              dsInst = dr.meta;
+            /* dsInst set by manual construction above (touchlog198) */
             {
               static volatile sig_atomic_t dsLogLeft = 8;
               if (dsLogLeft > 0) {
@@ -3625,7 +3698,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                   int nDS2 = snprintf(bufDS2, sizeof(bufDS2),
                                       "DSINST meta=%p state=%lu ck=%p cv=%p "
                                       "sp=%llx\n",
-                                      dr.meta, (unsigned long)dr.state, ckMeta,
+                                      dsInst, 0UL, ckMeta,
                                       cvMeta, (unsigned long long)spDS);
                   if (nDS2 > 0)
                     (void)write(fdDS2, bufDS2, (size_t)nDS2);
