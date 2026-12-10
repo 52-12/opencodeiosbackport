@@ -3165,7 +3165,7 @@ static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
                  [arg] "r"(rArg), [sz] "r"(rSize), [fn] "r"(rFn),
                  [meta] "r"(rMeta), [wit] "r"(rWit)
                : "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
-                 "x8", "x15", "x16", "x17");
+                 "x8", "x17");
   *ret0 = o0;
   *ret1 = o1;
 }
