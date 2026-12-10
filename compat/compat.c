@@ -375,6 +375,60 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       _exit(128 + (sig > 0 && sig < 32 ? sig : 11));
     }
   }
+  /* touchlog487: systemic AG TLS slot repair. Abandoned inner AG
+   * evals (our longjmp/FP-pop rescues) skip update_attribute's TLS
+   * restore, leaving slot dangling at stale ctx -> later SOV writes
+   * wrong node -> pf#1 (attr 0x1930). On any fault whose fp chain
+   * contains update's frame (saved LR AG+0x3f44), point slot at the
+   * live UpdateStack (this=[fp_update]-0xe0 via fp_ua=[fp_update]). */
+  if (uctx && (sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS)) {
+    static volatile sig_atomic_t slotFixLeft = 64;
+    if (slotFixLeft > 0) {
+      ucontext_t *_ucS = (ucontext_t *)uctx;
+      uint64_t fS = _ucS->uc_mcontext->__ss.__fp;
+      int triesS = 0;
+      while (fS && triesS++ < 48 && pageMapped((const void *)fS) &&
+             pageMapped((const void *)(fS + 8))) {
+        uint64_t lrS = hStrip(*(const uint64_t *)(fS + 8));
+        const struct imgRange *riS = lrS ? imgLookup(lrS) : NULL;
+        if (riS && strstr(riS->name, "AttributeGraph") &&
+            (lrS - riS->base) == 0x3f44ULL) {
+          uint64_t fpuaS = *(const uint64_t *)fS;
+          uint64_t thisS = fpuaS - 0xe0;
+          if (thisS && pageMapped((const void *)(thisS + 0x68))) {
+            uint64_t kaS =
+                riS->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+            uint64_t keyS = ~0ULL;
+            if (pageMapped((const void *)kaS))
+              keyS = *(const uint64_t *)kaS;
+            if (keyS >= 0x100 && keyS < 0x200) {
+              uint64_t tpS = 0;
+              __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tpS));
+              if (tpS && pageMapped((const void *)(tpS + keyS * 8))) {
+                uint64_t curS = *(const uint64_t *)(tpS + keyS * 8);
+                if ((curS & ~1ULL) != thisS) {
+                  *(uint64_t *)(tpS + keyS * 8) = thisS;
+                  slotFixLeft--;
+                  int _fdS = decLogFd();
+                  if (_fdS >= 0) {
+                    char _bS[256];
+                    int _nS = snprintf(_bS, sizeof(_bS),
+                        "AGSLOT487 this=%llx curWas=%llx\n",
+                        (unsigned long long)thisS,
+                        (unsigned long long)curS);
+                    if (_nS > 0)
+                      (void)write(_fdS, _bS, (size_t)_nS);
+                  }
+                }
+              }
+            }
+          }
+          break;
+        }
+        fS = *(const uint64_t *)fS;
+      }
+    }
+  }
   /* touchlog478: AG pf-entry brk trap -- log pf#2 caller/thread, skip
    * pacibsp (pf is noreturn; abort handles the rest). */
   if (sig == SIGTRAP && uctx && gPfAddr478) {
