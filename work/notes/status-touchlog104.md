@@ -1778,3 +1778,24 @@ Device currently: touchlog104 installed.
 - Remaining: substituted-object layout mismatches in
   Observation/SwiftUI contexts (each fix moves death
   later), FP-1 window, LazyState, pairing.
+
+## touchlog341-372 summary
+- Layout: field-record resolution (C) + arg-match (B):
+  MANUALINIT-S sizes sane. LockIsolated/State complete.
+- Pops: LOCKBOGUS/SCANBAIL/SUBSCBAIL/SELFLOOPPOP/F3POP
+  all verified firing; moved before FP-unwind (372).
+- Silent deaths: chkstk clamped, stale decInHandler
+  cleared (312), release destroy-fn guard, objValid
+  per-pointer (338), pad truncation (370/371).
+- Fabrication: bogus heap patterns (weak boxes via
+  slot58) detected; recovery inconsistent; KPABANDON
+  pats are metas; template clone -> walker -2 (356)
+  but downstream pc=0 wild deaths continue.
+- _DKWR completer aborts even Abstract; pattern via
+  desc+0x20 wired (364) but abort precedes manual
+  path. checkState usable shortcut reverted (365).
+- Deep segs 900-3210 lines. winctx probes still 0
+  (syslog once: UIWindowScene + key window).
+- Remaining: substituted-object layout mismatches in
+  Observation/SwiftUI contexts (each fix moves death
+  later), FP-1 window, LazyState, pairing.
