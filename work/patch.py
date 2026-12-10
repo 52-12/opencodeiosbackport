@@ -381,6 +381,7 @@ BIN_PATCHES = [
     (0x1018F1770, bytes.fromhex("002427d4")),  # touchlog427: 174c disp guard
     (0x1018F17A8, bytes.fromhex("002427d4")),  # touchlog427: 174c blr redirect
     (0x1018F17AC, bytes.fromhex("002427d4")),  # touchlog427: 174c copyback
+    (0x10190B6E0, bytes.fromhex("002427d4")),  # touchlog432: populate Core.didSet blr rescue
 ]
 
 def patch_macho(path, force_weak, overlays):

@@ -1111,7 +1111,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int is174Disp = (off9 == 0x18f1770ULL); /* touchlog427: ldr x22,[x8,#0x58] */
       int is174Blr = (off9 == 0x18f17a8ULL);  /* touchlog427: blr x8 in 174c */
       int is174Ret = (off9 == 0x18f17acULL);  /* touchlog427: ldp x29,x30 copyback */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7 || is174Disp || is174Blr || is174Ret) {
+      int isB6 = (off9 == 0x190b6e0ULL); /* touchlog432: populate Core.didSet blr */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7 || is174Disp || is174Blr || is174Ret || isB6) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1500,6 +1501,34 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             uc9->uc_mcontext->__ss.__lr = *(const uint64_t *)(sp427 + 0x48);
           }
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (isB6) {
+          /* touchlog432: blr [x22+0x30] Core.didSet: validate fn ptr
+           * is executable code in an image __TEXT; else skip (x0=x23
+           * self already set by mov at 190b6d8). */
+          uint64_t fn432 = 0;
+          uint64_t t432 = xr9[22];
+          if (t432 && pageMapped((const void *)(t432 + 0x30)))
+            fn432 = (uint64_t)strip_pac(*(void *const *)(t432 + 0x30));
+          const struct imgRange *fi432 = fn432 ? imgLookup(fn432) : NULL;
+          int ok432 = fi432 && pageMapped((const void *)fn432) &&
+                      (fn432 - fi432->base) < 0x4000000ULL;
+          {
+            int fdB6 = decLogFd();
+            if (fdB6 >= 0) {
+              char bufB6[256];
+              int nB6 = snprintf(bufB6, sizeof(bufB6),
+                  "B6FIX432 fn=%llx ok=%d x22=%llx\n",
+                  (unsigned long long)fn432, ok432, (unsigned long long)t432);
+              if (nB6 > 0)
+                (void)write(fdB6, bufB6, (size_t)nB6);
+            }
+          }
+          if (ok432) {
+            uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+            uc9->uc_mcontext->__ss.__pc = fn432;
+          } else {
+            uc9->uc_mcontext->__ss.__pc = pc9 + 4; /* skip: x0=self */
+          }
         } else if (off9 == 0x190e608ULL) {
           g_stateMeta425 = xr9[2]; /* touchlog425: remember State meta */
           uc9->uc_mcontext->__ss.__lr = pc9 + 4;
@@ -10883,10 +10912,17 @@ static witnessTableFn real_witnessTableFn;
  * value; NULL stores 0 and forces recompute->fault->abandon on every
  * pass, which is the SwiftUI registration retry spin. All slots point
  * at the table itself (any [wt+off] read is mapped/nonzero). */
+/* touchlog432: sentinel slots point at a real `ret` (was table data:
+ * blr to sentinel slot executed data bytes -> garbage pc). */
+__asm__(".text\n"
+        ".globl compat_wtRet432\n"
+        "compat_wtRet432:\n"
+        "\tret\n");
+extern void compat_wtRet432(void);
 static uintptr_t sentinelWT[8];
 __attribute__((constructor)) static void init_witnessTable(void) {
   for (int i = 0; i < 8; i++)
-    sentinelWT[i] = (uintptr_t)&sentinelWT[0];
+    sentinelWT[i] = (uintptr_t)&compat_wtRet432;
   real_witnessTableFn =
       (witnessTableFn)dlsym(RTLD_NEXT, "swift_getWitnessTable");
   if (!real_witnessTableFn)
@@ -10902,7 +10938,7 @@ __attribute__((constructor)) static void init_witnessTable(void) {
  * so these are zero-init DATA). */
 __attribute__((constructor)) static void init_seedSlots162(void) {
   for (int i = 0; i < 8; i++)
-    sentinelWT[i] = (uintptr_t)&sentinelWT[0];
+    sentinelWT[i] = (uintptr_t)&compat_wtRet432; /* touchlog432 */
   /* Locate main executable by name: image 0 is NOT reliably the app
    * (touchlog162 logged slide 0x254c000 vs true 0x1fc000 â seeding
    * targeted unmapped addresses and silently no-oped). */
