@@ -9037,8 +9037,33 @@ static __thread int gmGuardDepth;
 static struct MetaResp gmGuardReturn(const void *desc,
                                      const void *const *args) {
   struct MetaResp rr297 = {anyMetadata(), 1};
-  if (gmGuardDepth > 3 || !real_genericMetaFn || !desc) /* touchlog300: cap 3 (was depth>0 Any) */
+  if (!real_genericMetaFn || !desc)
     return rr297;
+  if (gmGuardDepth > 3) { /* touchlog419: depth cap -> one-shot hybrid
+                             * Complete (Any+Incomplete loops caller,
+                             * seg418 SELFLOOPDIE) */
+    sigjmp_buf _jbH419;
+    decPadPush(&_jbH419);
+    struct MetaResp rp419 = {NULL, 1};
+    if (sigsetjmp(_jbH419, 1) == 0) {
+      rp419 = real_genericMetaFn(0x101, args, desc);
+      decPadPop();
+    } else {
+      decPadPop();
+    }
+    if (rp419.meta) {
+      const void *hy = hybridize(rp419.meta, 0);
+      if (hy && metaUsable(hy)) {
+        struct MetaResp rh = {hy, 0};
+        return rh;
+      }
+      if (metaUsable(rp419.meta)) {
+        rp419.state = 0;
+        return rp419;
+      }
+    }
+    return rr297;
+  }
   /* touchlog299: memoize by (desc,args0,args1) -- fresh pattern
    * buffers per call made completer dependency identity unstable
    * (core await loop re-ran completer forever, seg305). */
