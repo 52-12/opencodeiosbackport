@@ -1048,7 +1048,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isBlr9 = (off9 == 0x190e608ULL || off9 == 0x190e61cULL ||
                     off9 == 0x18e513cULL || off9 == 0x18e5150ULL);
       int isLdrsw9 = (off9 == 0x18e51c0ULL); /* ldrsw x8,[x0,#0x24] */
-      int isRet9 = (off9 == 0x18e51f8ULL);   /* ret */
+      int isRet9 = (off9 == 0x18e51f8ULL || off9 == 0x190e6b4ULL); /* ret (18e508c / 190e558) */
       int isMov9 = (off9 == 0x190e94cULL);   /* mov x0,x23 */
       int isTake9 = (off9 == 0x18e51acULL);  /* blr take into B1 */
       int isMovB0 = (off9 == 0x18e51b0ULL);  /* mov x0,#0 after take */
@@ -10685,8 +10685,23 @@ static const void *confScan(const void *type, const void *proto,
         continue; /* ObjC-name kinds: not descriptor-matchable here */
       }
       cand = (const void *)confStrip(cand);
-      if (cand != candA && cand != candB)
+      if (cand != candA && cand != candB) {
+        /* touchlog406: diagnose descriptor-identity miss */
+        static volatile sig_atomic_t cmLeft = 8;
+        if (cmLeft > 0) {
+          cmLeft--;
+          int fdM = decLogFd();
+          if (fdM >= 0) {
+            char bufM[384];
+            int nM = snprintf(bufM, sizeof(bufM),
+                "CONFMISS406 desc=%p tkind=%u cand=%p candA=%p candB=%p type=%p proto=%p\n",
+                desc, tkind, cand, candA, candB, type, proto);
+            if (nM > 0)
+              (void)write(fdM, bufM, (size_t)nM);
+          }
+        }
         continue;
+      }
       uint32_t numPacks = flags >> 24;
       uint32_t numCond = (flags >> 8) & 0xFFu;
       *outKind = (numPacks == 0 && numCond == 0) ? 1 : 2;
