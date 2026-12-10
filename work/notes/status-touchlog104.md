@@ -1069,6 +1069,18 @@ Device currently: touchlog104 installed.
   PC0-safe). Tail analysis subagent running.
 - Handler wedge (seg182/183): fixed by 230/231 (noinline
   imgLookup). Lock spin: mitigated by 232/233 + SIGBUS resume.
+
+## touchlog235 (dealloc FP-pop leak; seg194 KP ok)
+- seg191 tail (subagent): DEALLOCLEAK pc:=lr resumed with deep
+  sp -> epilogue pair-rotated pop -> sled (pc=old x21). Correct
+  leak = FP-pop fallthrough (pop dealloc frames to app caller).
+- 235: dealloc tier logs DEALLOCLEAK then falls through to
+  FP-unwind tier; retain/releaseGuarded reload-check fn!=NULL
+  before blr (x22 GOT corruption -> blr 0 class).
+- seg194 (235 deep sample): PATMETA30, KP ok=1 x9 ok=-2 x0
+  (KP still solved), DEALLOCLEAK x1, death sig10 sled
+  pc=0x14de8be58 (valid fp variant). Tail subagent running.
+  Early-race flavor (PATMETA3 malloc abort) still ~50% of launches.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
