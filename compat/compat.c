@@ -11859,10 +11859,12 @@ uint64_t compat_probeQword(const void *base, int64_t off, uint64_t *deref0,
 
 /* touchlog556: is_storage_obj -- walk isa superclass chain looking
  * for storageBaseMeta (stripped compares). */
-int compat_isStorageObj(const void *cand, const void *storageBaseMeta) {
-  if (!cand || !storageBaseMeta || !pageMapped(cand))
+int compat_isStorageObj(uint64_t candW, uint64_t storageBaseMetaW) {
+  const void *cand = (const void *)(uintptr_t)candW;
+  if (!candW || !storageBaseMetaW || !pageMapped(cand))
     return 0;
-  uint64_t want = (uint64_t)(uintptr_t)strip_pac(storageBaseMeta);
+  uint64_t want = (uint64_t)(uintptr_t)strip_pac(
+      (const void *)(uintptr_t)storageBaseMetaW);
   uint64_t isa = (uint64_t)(uintptr_t)strip_pac(
       *(const void *const *)cand);
   for (int step = 0; step < 16; step++) {

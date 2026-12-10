@@ -46,8 +46,7 @@ func compat_probeQword(_ base: UnsafeRawPointer, _ off: Int64,
                        _ vs: UnsafeMutablePointer<UInt64>) -> UInt64
 
 @_silgen_name("compat_isStorageObj")
-func compat_isStorageObj(_ cand: UnsafeRawPointer,
-                         _ base: UnsafeRawPointer) -> Int32
+func compat_isStorageObj(_ cand: UInt64, _ base: UInt64) -> Int32
 
 private func _lazyLog(_ s: String) {
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("lazy.log")
@@ -125,9 +124,7 @@ public struct DebugReplaceableView: View {
                     let w = compat_probeQword(rawPtr, Int64(off), &d0, &vs)
                     var isSto = 0
                     if w >= 0x1_0000 && w & 7 == 0 {
-                        isSto = Int(compat_isStorageObj(
-                            UnsafeRawPointer(bitPattern: w)!,
-                            UnsafeRawPointer(bitPattern: baseMeta556)!))
+                        isSto = Int(compat_isStorageObj(w, baseMeta556))
                     }
                     neigh += String(w, radix: 16) + "/" + String(d0, radix: 16) + "/" + String(vs, radix: 16) + "/" + String(isSto) + " "
                 }
