@@ -775,3 +775,28 @@ Device currently: touchlog104 installed.
   (before FP-unwind), mirroring ANYINIT placement. Leaf-helper
   resume preserves stack/fp exactly; F3 epilogue returns
   {meta,Complete} cleanly to interposer/completer.
+
+## touchlog177 (BRKHELP2/F3TOP preempt FP-unwind — deeper, still dies in BEDAC sled)
+- Gates moved to top of libswiftCore handler block: helper brks
+  0x3e0f58/0x3e0ff8 -> x0=1 resume at lr (log BRKHELP2 x0=meta);
+  F3 brks 0x3ecef4/0x3ed0c0 -> pc=+0x3ecea4 x1=0 (BRKF3TOP).
+- One launch (966 lines raw / seg117 705): ANYINIT x2 fire;
+  BRKHELP2 fired TWICE cleanly (meta core+0x3f40b0, then
+  core+0x3f40b4=meta+4) — no FP-unwind pop corruption this time.
+  Then FATAL core+0x36fb20 (new), app BEDAC loop STRs at
+  +0x19bee54/ee68/ee6c with X19=core+0x3f40b4 (STRSKIP x3,
+  generalized gate works in loop body too), then handler sled
+  through core+0x36fbxx and core+0x477bxx-4781xx (sig5 every
+  0x14B) -> wild pc PAC-garbage DIELOG. winctx=0 runtimer=0.
+- BEDAC X19 still core+0x3f40b4 even with clean F3 returns:
+  corruption source is earlier (self/v44 slot value itself is
+  core-static — caller passes swiftself=*storageField where
+  storage field was populated from a meta/VWT-area pointer, or
+  v6 stack-buffer overflow from PATMETA entry sizes overwrites
+  v44@bp-F0). STRSKIP limps stores but loop reads/writes via
+  corrupted v7/v11 pointers sled out in core.
+- Next: IDA callers of sub_1019BEDAC + entry-arg audit (swiftself
+  origin in func7464 family / CachedValues storage field init);
+  consider upstream fix at storage-field population site rather
+  than more STR skips. Official source (TCA CachedValues in
+  swift-dependencies) is the map for this layer.

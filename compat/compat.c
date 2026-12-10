@@ -625,6 +625,64 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
         }
+        /* touchlog177: core-brk rescues BEFORE FP-unwind (which
+         * preempts the SIGTRAP-block copies below, popping F3+
+         * helper frames with x0=0/sp=fp+16 and corrupting
+         * fp-relative slots in later app frames -- see 176).
+         * Helper brks (+0x3e0f58/+0x3e0ff8, autda disc 0xae86 on
+         * [meta+8/+0x40] descriptor): leaf helpers, resume at lr
+         * (F3 cbz check @+0x3ecea0) with x0=1 -> F3 returns
+         * {meta,Complete} via its own epilogue, stack untouched.
+         * F3 brks (+0x3ecef4/+0x3ed0c0): jump epilogue
+         * +0x3ecea4 with x1=0 (Complete). */
+        if (sig == SIGTRAP) {
+          uint64_t woffB = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t slrB = hStrip(lr);
+          uint64_t baseB = (uint64_t)dpc.dli_fbase;
+          static volatile sig_atomic_t brkTopLeft = 32;
+          if ((woffB == 0x3e0f58ULL || woffB == 0x3e0ff8ULL) &&
+              (slrB == baseB + 0x3ecea0ULL || slrB == baseB + 0x11ea0ULL)) {
+            if (brkTopLeft > 0) {
+              brkTopLeft--;
+              int _fdB = decLogFd();
+              if (_fdB >= 0) {
+                char _bB[224];
+                int _nB = snprintf(_bB, sizeof(_bB),
+                                   "WITRESCUE tier=BRKHELP2 off=%llx x0=%llx\n",
+                                   (unsigned long long)woffB,
+                                   (unsigned long long)uc->uc_mcontext->__ss
+                                       .__x[0]);
+                if (_nB > 0)
+                  (void)write(_fdB, _bB, (size_t)_nB);
+              }
+            }
+            uc->uc_mcontext->__ss.__x[0] = 1;
+            uc->uc_mcontext->__ss.__pc = slrB;
+            uc->uc_mcontext->__ss.__lr = slrB;
+            decInHandler = 0;
+            return;
+          }
+          if (woffB == 0x3ecef4ULL || woffB == 0x3ed0c0ULL) {
+            if (brkTopLeft > 0) {
+              brkTopLeft--;
+              int _fdB = decLogFd();
+              if (_fdB >= 0) {
+                char _bB[192];
+                int _nB = snprintf(_bB, sizeof(_bB),
+                                   "WITRESCUE tier=BRKF3TOP off=%llx x0=%llx\n",
+                                   (unsigned long long)woffB,
+                                   (unsigned long long)uc->uc_mcontext->__ss
+                                       .__x[0]);
+                if (_nB > 0)
+                  (void)write(_fdB, _bB, (size_t)_nB);
+              }
+            }
+            uc->uc_mcontext->__ss.__x[1] = 0;
+            uc->uc_mcontext->__ss.__pc = baseB + 0x3ecea4ULL;
+            decInHandler = 0;
+            return;
+          }
+        }
         /* _convertToAnyHashable meta loads: +0x29364 `ldr x8,[x9,#-8]!`
          * (x9=x20=meta arg) and +0x29440 same shape (x9=x2=meta arg).
          * EE8-flow associated-witness failures pass meta=NULL here;
