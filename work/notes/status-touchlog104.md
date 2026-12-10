@@ -2065,3 +2065,17 @@ Device currently: touchlog104 installed.
 - Seg423-425: 1300-1500 lines. winctx still 0.
 - Next: populate 190b57c reads, C2 R2 (174c redirect),
   FP-1 delegate probe, LazyState tick-box.
+
+## touchlog426 addendum
+- C2 map (subagent c2map.md): C2=18f57d0 completer,
+  20 blind [meta-8]+0x40 allocas, S1=18e508c call
+  dest=bufA @18f618c, S2=174c helper blr @18f17a8 x8.
+- 424 C2-entry probe never fired in sampled launches
+  (death earlier at State-copy witness b7bb8).
+- 425 B7FIX425 embedded-meta substitution at b7bb4.
+  Death moves to populate (190b6d4) via abort-pop.
+- 426 populate entry probe: entered via ABORTPOPRESCUE
+  with garbage regs (x22=0 witness) -> [x22+0x30] fault.
+  Root chain: heap corruption -> malloc abort -> pop.
+- Segs 423-426: 1300-1500 lines. winctx still 0.
+- Next: R2 174c redirect, R3 C2 dest redirect.
