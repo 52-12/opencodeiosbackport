@@ -2002,6 +2002,40 @@ static void *dsCopyVWT(void *dest, const void *src, const void *self) {
   memcpy(dest, src, 56);
   return dest;
 }
+/* touchlog211: Dictionary struct VWT stubs (COW storage word). */
+static void *dictUnknownRetain(void *o) {
+  static void *fn;
+  if (!fn) {
+    fn = dlsym(RTLD_NEXT, "swift_unknownObjectRetain");
+    if (!fn)
+      fn = dlsym(RTLD_NEXT, "_swift_unknownObjectRetain");
+  }
+  return fn ? ((void *(*)(void *))fn)(o) : o;
+}
+static void dictUnknownRelease(void *o) {
+  static void *fn;
+  if (!fn) {
+    fn = dlsym(RTLD_NEXT, "swift_unknownObjectRelease");
+    if (!fn)
+      fn = dlsym(RTLD_NEXT, "_swift_unknownObjectRelease");
+  }
+  if (fn)
+    ((void (*)(void *))fn)(o);
+}
+static void *dictCopyVWT(void *dest, const void *src, const void *self) {
+  (void)self;
+  memcpy(dest, src, 8);
+  void *storage = *(void **)dest;
+  if (storage)
+    dictUnknownRetain(storage);
+  return dest;
+}
+static void dictDestroyVWT(void *obj, const void *self) {
+  (void)self;
+  void *storage = *(void **)obj;
+  if (storage)
+    dictUnknownRelease(storage);
+}
 /* touchlog208: compat-owned meta registry for checkState
  * short-circuit (completer -> checkState -> builder re-enters
  * the same swift_once token -> dispatch SIGABRT). */
@@ -4088,6 +4122,66 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
       }
     }
   }
+  /* touchlog211: manual Dictionary<K,V> meta from decoder-stashed
+   * args when instantiation fell back to Any (wrong strides ->
+   * heap corruption downstream). Dictionary struct: kind 0x200,
+   * VWT size/stride 8, COW copy/destroy stubs, args dual-installed
+   * at +0x10 (canonical value) and +0x50 (6.2 readers). */
+  if (!res && decStashDesc && decStashN == 2 && as162 &&
+      strstr(as162, "Dictionary")) {
+    unsigned char *dbuf = (unsigned char *)calloc(1, 0x120);
+    unsigned char *dvwt = (unsigned char *)malloc(0x60);
+    const void *anyM2 = anyMetadata();
+    const void *anyVwt2 =
+        (anyM2 && pageMapped((const char *)anyM2 - 8))
+            ? strip_pac(*(void *const *)((const char *)anyM2 - 8))
+            : NULL;
+    if (dbuf && dvwt && anyVwt2 && pageMapped(anyVwt2) &&
+        pageMapped((const char *)anyVwt2 + 0x58) && decStashArgs[0] &&
+        decStashArgs[1]) {
+      unsigned char *dmeta = dbuf + 16;
+      memcpy(dvwt, anyVwt2, 0x60);
+      *(void **)(dvwt + 0x00) = (void *)dictCopyVWT;
+      *(void **)(dvwt + 0x08) = (void *)dictDestroyVWT;
+      *(void **)(dvwt + 0x10) = (void *)dictCopyVWT;
+      *(void **)(dvwt + 0x18) = (void *)dictCopyVWT;
+      *(void **)(dvwt + 0x20) = (void *)dictCopyVWT;
+      *(void **)(dvwt + 0x28) = (void *)dictCopyVWT;
+      *(void **)(dvwt + 0x30) = (void *)safeGetEnumTagSinglePayload;
+      *(void **)(dvwt + 0x38) = (void *)safeStoreEnumTagSinglePayload;
+      *(uint64_t *)(dvwt + 0x40) = 8;
+      *(uint64_t *)(dvwt + 0x48) = 8;
+      *(uint32_t *)(dvwt + 0x50) = 0x10007u;
+      *(uint32_t *)(dvwt + 0x54) = 0;
+      *(void **)(dbuf + 8) = compat_signVW(dvwt, dbuf + 8);
+      *(uint64_t *)(dmeta + 0) = 0x200ULL;
+      *(void **)(dmeta + 0x10) = (void *)decStashArgs[0];
+      *(void **)(dmeta + 0x18) = (void *)decStashArgs[1];
+      if (pageMapped(dmeta + 0x60) && pageMapped(dmeta + 0x78)) {
+        *(void **)(dmeta + 0x50) = (void *)decStashArgs[0];
+        *(void **)(dmeta + 0x58) = (void *)decStashArgs[1];
+      }
+      regOwnedMeta(dmeta);
+      res = dmeta;
+      src162 = "dictmanual";
+      static volatile sig_atomic_t dmLeft = 12;
+      if (dmLeft > 0) {
+        dmLeft--;
+        int fdDM = decLogFd();
+        if (fdDM >= 0) {
+          char bufDM[256];
+          int nDM = snprintf(bufDM, sizeof(bufDM),
+                             "DICTMANUAL meta=%p k=%p v=%p desc=%p\n", dmeta,
+                             decStashArgs[0], decStashArgs[1], decStashDesc);
+          if (nDM > 0)
+            (void)write(fdDM, bufDM, (size_t)nDM);
+        }
+      }
+    } else {
+      free(dbuf);
+      free(dvwt);
+    }
+  }
   if (!res)
     res = anyMetadata();
   /* touchlog167 (research-tasklocal-fault §4.1b): for the faulting
@@ -6009,6 +6103,11 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
   return buf + 16;
 }
 
+/* touchlog211: decoder BoundGeneric stash for manual Dictionary
+ * meta construction in v1 fallback. */
+static const void *decStashArgs[16];
+static int decStashN;
+static const void *decStashDesc;
 static const void *resolve_record_direct(const char *s, size_t n) {
   static int decLogLeft = 200;
   int doLog = decLogLeft > 0;
@@ -6089,6 +6188,13 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       const void *rargs[16];
       for (int k = 0; k < na; k++)
         rargs[k] = args[na - 1 - k];
+      /* touchlog211: stash resolved BoundGeneric args+base desc
+       * for manual Dictionary meta construction in v1 fallback
+       * when the accessor instantiation below faults. */
+      decStashN = na;
+      decStashDesc = stack[sp].p;
+      for (int k = 0; k < na && k < 16; k++)
+        decStashArgs[k] = rargs[k];
       /* touchlog209: builder/accessor generic args are
        * (meta,witness) PAIRS. Flat form misreads param2 as the
        * witness slot (and NULL witness as param2 meta), producing
