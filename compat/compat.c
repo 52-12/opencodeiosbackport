@@ -3165,6 +3165,28 @@ notWalker:
               }
               (void)write(_fdD2, _bD2, (size_t)_pD2);
               (void)write(_fdD2, "\n", 1);
+              /* touchlog374: stack-scan for app return addresses */
+              {
+                uint64_t sp374 = uc->uc_mcontext->__ss.__sp;
+                char _bS[768];
+                int _pS = snprintf(_bS, sizeof(_bS), "WILDSTACK");
+                int found374 = 0;
+                for (uint64_t a374 = sp374 & ~7ULL; a374 < sp374 + 0x800ULL && found374 < 8; a374 += 8) {
+                  if (!pageMapped((const void *)a374))
+                    continue;
+                  uint64_t w374 = hStrip(*(const uint64_t *)a374);
+                  const struct imgRange *ri374 = w374 ? imgLookup(w374) : NULL;
+                  if (ri374 && strstr(ri374->name, "OpenCode.app/OpenCode") &&
+                      (w374 - ri374->base) < 0x1d00000ULL && ((w374 - ri374->base) & 3ULL) == 0) {
+                    _pS += snprintf(_bS + _pS, sizeof(_bS) - _pS, " +%llx", (unsigned long long)(w374 - ri374->base));
+                    found374++;
+                  }
+                }
+                if (found374) {
+                  (void)write(_fdD2, _bS, (size_t)_pS);
+                  (void)write(_fdD2, "\n", 1);
+                }
+              }
               /* touchlog373: object dump for null-call regs */
               {
                 uint64_t *xrD2 = uc->uc_mcontext->__ss.__x;
