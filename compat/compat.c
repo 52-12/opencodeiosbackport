@@ -248,7 +248,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x36fafcULL || offT == 0x36fb50ULL ||
                     offT == 0x39a958ULL || offT == 0x39a990ULL ||
                     offT == 0x39a9c0ULL || offT == 0x39a9c8ULL ||
-                    offT == 0x39aa04ULL || offT == 0x20f3ccULL);
+                    offT == 0x39aa04ULL || offT == 0x20f3ccULL ||
+                    offT == 0x205664ULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -968,6 +969,40 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               xrS[23] = xrS[22];
               uc->uc_mcontext->__ss.__pc =
                   (uint64_t)dpc.dli_fbase + 0x20f3c0ULL;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
+        /* touchlog207: SipHash byte-loop rescue. Loop at
+         * +0x205664 (ldrb w11,[x0],#1 until x0==x8) over garbage
+         * hash-input pointer from corrupted dict entries faults
+         * repeatedly (samepc). Treat as end-of-input: x0=x8 and
+         * re-enter at the loop-exit compare (+0x20565c); hash
+         * finalizes over bytes consumed so far (deterministic
+         * within the process, probe-consistent). */
+        if (sig == SIGSEGV) {
+          uint64_t woffH = spc0 - (uint64_t)dpc.dli_fbase;
+          if (woffH == 0x205664ULL) {
+            uint64_t *xrH = uc->uc_mcontext->__ss.__x;
+            if (xrH[0] && !pageMapped((void *)xrH[0])) {
+              static volatile sig_atomic_t hashLeft = 24;
+              if (hashLeft > 0) {
+                hashLeft--;
+                int _fdH = decLogFd();
+                if (_fdH >= 0) {
+                  char _bH[224];
+                  int _nH = snprintf(_bH, sizeof(_bH),
+                                     "HASHRESCUE x0=%llx x8=%llx\n",
+                                     (unsigned long long)xrH[0],
+                                     (unsigned long long)xrH[8]);
+                  if (_nH > 0)
+                    (void)write(_fdH, _bH, (size_t)_nH);
+                }
+              }
+              xrH[0] = xrH[8];
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase + 0x20565cULL;
               decInHandler = 0;
               return;
             }
