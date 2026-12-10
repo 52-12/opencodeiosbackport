@@ -3137,6 +3137,7 @@ static void kpCallGetter(void *getter, void *result, void *base,
  * [x0] where x0=object word (by value). */
 static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
                            uint64_t w1, void *argBuf, size_t argSize,
+                           uint64_t metaW, uint64_t witW,
                            uint64_t *ret0, uint64_t *ret1) {
   register void *rOut asm("x9") = result;
   register uint64_t rW0 asm("x10") = w0;
@@ -3144,6 +3145,8 @@ static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
   register void *rArg asm("x12") = argBuf;
   register size_t rSize asm("x13") = argSize;
   register void *rFn asm("x14") = getter;
+  register uint64_t rMeta asm("x15") = metaW;
+  register uint64_t rWit asm("x16") = witW;
   uint64_t o0 = 0, o1 = 0;
   asm volatile("str x30, [sp, #-16]!\n"
                "mov x8, %[out]\n"
@@ -3151,6 +3154,8 @@ static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
                "mov x1, %[w1]\n"
                "mov x2, %[arg]\n"
                "mov x3, %[sz]\n"
+               "mov x4, %[meta]\n"
+               "mov x5, %[wit]\n"
                "blr %[fn]\n"
                "mov %[r0], x0\n"
                "mov %[r1], x1\n"
@@ -3163,7 +3168,7 @@ static void kpCallGetterBV(void *getter, void *result, uint64_t w0,
   *ret0 = o0;
   *ret1 = o1;
 }
-static __thread int kpGetterPhase;
+static __thread int kpGetterPhase; /* BV asm above sets x4/x5 too */
 static __thread const char *kpStage;
 int compat_kpWalk(void *out, void *root, const void *kp) {
   kpGetterPhase = 0;
@@ -3334,8 +3339,16 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
           memcpy(&bw0, cur, curSz < 8 ? curSz : 8);
           if (curSz > 8)
             memcpy(&bw1, (const char *)cur + 8, curSz - 8);
+          /* touchlog223: x4 forwarded by getter as D470 Metadata* arg;
+           * x5 set for symmetry (getter overwrites from struct). */
+          uint64_t mvwt = 0;
+          {
+            const void *vv = kpMetaVWT(valueMeta);
+            mvwt = vv ? (uint64_t)(uintptr_t)vv : 0;
+          }
           kpCallGetterBV(getter, nt, bw0, bw1, (void *)argData, argSize,
-                         &gr0, &gr1);
+                         (uint64_t)(uintptr_t)valueMeta, mvwt, &gr0,
+                         &gr1);
         } else {
           void *flat = malloc(curSz + argSize + 16);
           if (!flat) {
