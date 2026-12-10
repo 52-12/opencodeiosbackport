@@ -2468,3 +2468,19 @@ Device currently: touchlog104 installed.
   additions vs typerec18 specimen) -- likely shortcut.
 - TODO probe: mach_vm_protect VM_PROT_COPY for DSC patching
   (kr=2 failures 478/479; Gum patches DSC fine).
+
+## touchlog502 R1 BREAKTHROUGH
+- R1 (manual-init OFF both): MANUALCHECK=0,
+  TUPOP493=0, AGFATAL464=0, winctx nz=9!
+  windowWithContextId ctx=1110670607 -> UIWindow,
+  key window 390x844 hidden=0, runtimer fired,
+  HID inject+hitTest -> _UIHostingView<ModifiedContent
+  <AnyView,RootModifier>>. Screenshot: black window
+  frontmost (DRV EmptyView fallbacks blank body).
+- Death: ~28 lines after window: SIGABRT in event
+  dispatch (libc++abi/libobjc chain SwiftUI+0x1d1014)
+  -> generic ABORTPOP app+0x1377f4 -> death.
+- lazy.log 12 lines (DRV bogus x11).
+- Next: bisect manual-init (struct-only 503),
+  post-window abort tier, DRV copy root (S=0xa08
+  field-record layout vs real-init offsets).
