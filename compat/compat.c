@@ -118,6 +118,7 @@ static const void *decStashArgs[16]; /* touchlog211: decoder stash */
 static int decStashN;
 static const void *decStashDesc;
 static __thread int kpGetterPhase; /* def moved up for handler (232) */
+static __thread int inKeyPathHook; /* touchlog264: getKeyPath hook phase */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -345,6 +346,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * getter leaves its NSLock held forever (ulock spin, seg180/184).
    * Exempt -> rescue tiers/generic resume returns into getter so
    * the unlock path executes. kpGetterPhase is thread-local. */
+  if (!guardExact && inKeyPathHook && sig == SIGABRT) {
+    /* touchlog264: abort inside getKeyPath hook must not GUARDLJ-
+     * abandon (skips once-complete -> wedge); tiers/epilogue resume. */
+    guardExact = 1;
+  }
   if (!guardExact && kpGetterPhase &&
       (sig == SIGSEGV || sig == SIGTRAP || sig == SIGBUS)) {
     /* kpGetterPhase fwd-defined at top */
@@ -1155,6 +1161,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 (void)write(_fdA, _bA, (size_t)_nA);
             }
           }
+          compat_resetOnceTokens(); /* touchlog264: pop skips once-complete; reset owned tokens so next touch re-runs (seg248 wedge) */
           uc->uc_mcontext->__ss.__pc = fbPcA;
           uc->uc_mcontext->__ss.__sp = fbFA + 16;
           uc->uc_mcontext->__ss.__fp = fbNextA;
@@ -4668,7 +4675,10 @@ const void *swift57hook_getKeyPath(const void *pattern,
         (void)write(fd, buf, (size_t)n);
     }
   }
-  return originalImpl(pattern, arguments);
+  inKeyPathHook++; /* touchlog264 phase flag */
+  const void *rHk = originalImpl(pattern, arguments);
+  inKeyPathHook--;
+  return rHk;
 }
 #include <mach-o/loader.h>
 /* Manual section finder: getsectiondata() faults in libmacho when
