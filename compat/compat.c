@@ -1103,7 +1103,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isTake9 = (off9 == 0x18e51acULL);  /* blr take into B1 */
       int isMovB0 = (off9 == 0x18e51b0ULL);  /* mov x0,#0 after take */
       int isMov5140 = (off9 == 0x18e5140ULL); /* ldr x8,[x28,#0x10] after buf27 copy */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140) {
+      int isMov620 = (off9 == 0x190e620ULL); /* mov x0,x25 after bufA copy */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1296,6 +1297,37 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           xr9[0] = 0; /* mov x0,#0 */
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (off9 == 0x190e61cULL) {
+          /* touchlog422: bufA copy in 190e558: witness extent (arg0
+           * 288B+) exceeds bufA alloc ([x2vwt+0x40]=64) -> smashes B
+           * saved regs (SHADRESTORE fires at B ret). Redirect dest
+           * to scratch, copyback alloc-size at 190e620. */
+          uint64_t mC2 = xr9[2];
+          const void *vwtC2 = (mC2 && pageMapped((const void *)(mC2 - 8)))
+              ? (const void *)strip_pac(*(void *const *)(mC2 - 8)) : NULL;
+          uint64_t szC2 = (vwtC2 && pageMapped((const char *)vwtC2 + 0x48))
+              ? *(const uint64_t *)((const char *)vwtC2 + 0x40) : 0;
+          g_scrDest403 = xr9[0]; g_scrBuf403 = 0; g_scrCopy403 = 0;
+          if (szC2 && szC2 <= 0x10000) {
+            g_scrBuf403 = (uint64_t)malloc(16384);
+            if (g_scrBuf403) {
+              g_scrCopy403 = szC2 < 16384 ? szC2 : 16384;
+              xr9[0] = g_scrBuf403;
+            }
+          }
+          {
+            int fdC3 = decLogFd();
+            if (fdC3 >= 0) {
+              char bufC3[256];
+              int nC3 = snprintf(bufC3, sizeof(bufC3), "SCR422 dest=%p scr=%llx sz=%llx wit=%llx\n",
+                  (void *)g_scrDest403, (unsigned long long)g_scrBuf403,
+                  (unsigned long long)szC2, (unsigned long long)xr9[8]);
+              if (nC3 > 0)
+                (void)write(fdC3, bufC3, (size_t)nC3);
+            }
+          }
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = (uint64_t)strip_pac((void *)xr9[8]);
         } else if (off9 == 0x18e513cULL) {
           /* touchlog403: buf27 copy witness may exceed [vwt+0x40]
            * allocation (arg-size derived offsets) -> redirect dest
@@ -1334,6 +1366,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
           /* emulate ldr x8,[x28,#0x10] */
           xr9[8] = *(const uint64_t *)(xr9[28] + 0x10);
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (isMov620) {
+          /* touchlog422: copyback bufA scratch, emulate mov x0,x25 */
+          if (g_scrBuf403 && g_scrDest403) {
+            memcpy((void *)g_scrDest403, (const void *)g_scrBuf403, (size_t)g_scrCopy403);
+            free((void *)g_scrBuf403);
+            g_scrDest403 = 0; g_scrBuf403 = 0; g_scrCopy403 = 0;
+          }
+          xr9[0] = xr9[25];
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else {
           /* emulate blr x8 */
