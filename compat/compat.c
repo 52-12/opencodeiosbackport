@@ -1812,18 +1812,32 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 pageMapped((void *)(fp367 + 8))) {
               uint64_t nxt367 = *(const uint64_t *)fp367;
               uint64_t r367 = hStrip(*(const uint64_t *)(fp367 + 8));
-              if (r367 && pageMapped((const void *)r367)) {
+              if (r367 && pageMapped((const void *)r367) &&
+                  pageMapped((const void *)(fp367 - 0x20))) {
+                /* touchlog384: F3 frame layout (subagent f3frames.md):
+                 * x22@[f-0x20] x21@[f-0x18] x20@[f-0x10] x19@[f-8].
+                 * Old pop omitted restore -> caller corruption. Return
+                 * {meta=x20current, Complete} like real epilogue 3ed214. */
+                uint64_t s19 = *(const uint64_t *)(fp367 - 8);
+                uint64_t s20 = *(const uint64_t *)(fp367 - 0x10);
+                uint64_t s21 = *(const uint64_t *)(fp367 - 0x18);
+                uint64_t s22 = *(const uint64_t *)(fp367 - 0x20);
+                uint64_t meta384 = uc->uc_mcontext->__ss.__x[20];
+                if (!meta384 || !pageMapped((const void *)meta384))
+                  meta384 = uc->uc_mcontext->__ss.__x[0];
+                if ((!meta384 || !pageMapped((const void *)meta384)) && cachedAnyMeta)
+                  meta384 = (uint64_t)cachedAnyMeta;
+                uc->uc_mcontext->__ss.__x[19] = s19;
+                uc->uc_mcontext->__ss.__x[20] = s20;
+                uc->uc_mcontext->__ss.__x[21] = s21;
+                uc->uc_mcontext->__ss.__x[22] = s22;
                 uc->uc_mcontext->__ss.__pc = r367;
                 uc->uc_mcontext->__ss.__sp = fp367 + 16;
               decPadTruncateToSp(uc->uc_mcontext->__ss.__sp); /* touchlog370 */
                 uc->uc_mcontext->__ss.__fp = nxt367;
                 uc->uc_mcontext->__ss.__lr = r367;
-                uc->uc_mcontext->__ss.__x[0] = 0;
-                uc->uc_mcontext->__ss.__x[1] = 0;
-                /* touchlog379: F3POP must return a meta (caller derefs
-                 * x0; null -> pc=0 wild, seg378). Any fallback. */
-                if (!uc->uc_mcontext->__ss.__x[0] && cachedAnyMeta)
-                  uc->uc_mcontext->__ss.__x[0] = (uint64_t)cachedAnyMeta;
+                uc->uc_mcontext->__ss.__x[0] = meta384;
+                uc->uc_mcontext->__ss.__x[1] = 0; /* Complete */
                 {
                   static volatile sig_atomic_t f3Left = 16;
                   if (f3Left > 0) {
