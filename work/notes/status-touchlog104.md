@@ -1106,6 +1106,18 @@ Device currently: touchlog104 installed.
 - seg197 (deep): PATMETA37, KP ok=1 x15 ok=-2 x0, NESTEDDIE 0
   (no silent exit), death sig10 sled pc=0x108a44370
   (fp=compat data page). Pop-mechanism subagent running.
+
+## touchlog238 (generic-tail compat-lr refusal)
+- seg197 mechanism (subagent): DEALLOCLEAK FP-pop found no app
+  frame -> fallthrough -> goto notWalker skips FP tier ->
+  generic pc:=lr into compat epilogue (deep sp) -> pair-rotated
+  pop -> sled. Second fault core+0x3d8c88 same generic resume.
+- 238: generic tail refuses pc:=lr when lr in libiOS16Compat:
+  validated FP-pop to app caller instead; pop failure -> die
+  (no sled loop). KP remains solved (seg198-200 early samples;
+  deep sample pending census).
+- Early-flavor deaths (PATMETA<=6, AppLog release/malloc abort)
+  now ~50-70% of launches: census subagent running (segs185-200).
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
