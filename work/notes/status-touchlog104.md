@@ -2271,3 +2271,17 @@ Device currently: touchlog104 installed.
 - Next: AG abort root (graph inconsistency from
   substituted attribute values), LazyState verify
   when reached, C2 R2/R3 when reached.
+
+## touchlog459-463 addendum
+- 459 LazyState R2-A tick-box overlay (device build needs
+  -l swiftSymbolsCompat). 460: loads fine, LazyState
+  never reached (0 logs), sig6 ABSCAN death.
+- FP1: delegate=SwiftUI.AppDelegate (H-a confirmed).
+- 461 ABORTPOP walk 256. 462 resume diagnostics:
+  pc=app+1377f4, x25 garbage from full-restore.
+- 463 ABORTPOP restore x19/x20 only: resume regs sane
+  (x21 heap, x25 stack) but silent death right after
+  (no handler logs; AG re-abort/nested _exit suspected).
+- Segs 459-463: 1300-1700 lines. winctx still 0.
+- AG-abort subagent running. Next: AG abort-site rescue
+  (resume past AG update call cleanly) or die-at-abort.
