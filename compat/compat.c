@@ -718,6 +718,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t opc = hStrip(_ucN->uc_mcontext->__ss.__pc);
       if (npc && npc != opc && imgLookup(npc)) {
         _ucN->uc_mcontext->__ss.__pc = npc;
+        { /* touchlog313 discriminator */
+          static volatile sig_atomic_t nestResLeft = 24;
+          if (nestResLeft > 0) {
+            nestResLeft--;
+            int _fdNR = decLogFd();
+            if (_fdNR >= 0) {
+              char _bNR[192];
+              int _nNR = snprintf(_bNR, sizeof(_bNR),
+                                  "NESTRES pc=%llx lr=%llx nest=%d\n",
+                                  (unsigned long long)opc,
+                                  (unsigned long long)npc, (int)decNest);
+              if (_nNR > 0)
+                (void)write(_fdNR, _bNR, (size_t)_nNR);
+            }
+          }
+        }
         return;
       }
     }
