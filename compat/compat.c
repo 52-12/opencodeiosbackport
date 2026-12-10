@@ -2510,6 +2510,79 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+    /* touchlog473 Tier R (agtls.md): reset_update TLS-walk fault at
+     * AG+0xb668/0xb6a0 -- slot ctx prev-chain corrupt. Re-derive
+     * this=fp_ua-0xe0 (fp=[fp_update] chain), sanitize chain/array,
+     * store slot=this, resume reset_update entry AG+0xb64c. Also
+     * clear uc_sigmask (abort left all-but-SIGABRT masked). */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcR = hStrip(pc);
+      const struct imgRange *agR = imgLookup(spcR);
+      if (agR && strstr(agR->name, "AttributeGraph") &&
+          ((spcR - agR->base) == 0xb668ULL ||
+           (spcR - agR->base) == 0xb6a0ULL)) {
+        static volatile sig_atomic_t tierRLeft = 16;
+        if (tierRLeft > 0) {
+          tierRLeft--;
+          uint64_t *xrR = uc->uc_mcontext->__ss.__x;
+          uint64_t fpR = uc->uc_mcontext->__ss.__fp;
+          uint64_t thisR = 0;
+          if (fpR && pageMapped((const void *)fpR)) {
+            uint64_t fpuaR = *(const uint64_t *)fpR;
+            thisR = fpuaR - 0xe0;
+          }
+          int didR = 0;
+          if (thisR && pageMapped((const void *)(thisR + 0x68))) {
+            static uint64_t agCtxArrR473[4];
+            uint64_t c60R = *(const uint64_t *)(thisR + 0x60);
+            uint64_t c68R = *(const uint64_t *)(thisR + 0x68);
+            uint64_t c10R = *(const uint64_t *)(thisR + 0x10);
+            if (c68R > 64 || (c60R && !pageMapped((const void *)c60R)) ||
+                (c10R && !pageMapped((const void *)c10R)) || c68R == 0) {
+              agCtxArrR473[0] = (uint64_t)(uint32_t)xrR[1];
+              *(uint64_t *)(thisR + 0x60) = (uint64_t)agCtxArrR473;
+              *(uint64_t *)(thisR + 0x68) = 1;
+              *(uint64_t *)(thisR + 0x10) = 0;
+            }
+            /* store slot = this (raw; readers mask bit0) */
+            uint64_t kaR = agR->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+            uint64_t keyR = ~0ULL;
+            if (pageMapped((const void *)kaR))
+              keyR = *(const uint64_t *)kaR;
+            if (keyR >= 0x100 && keyR < 0x200) {
+              uint64_t tpR = 0;
+              __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tpR));
+              if (tpR && pageMapped((const void *)(tpR + keyR * 8))) {
+                *(uint64_t *)(tpR + keyR * 8) = thisR;
+                didR = 1;
+              }
+            }
+            {
+              int _fdR = decLogFd();
+              if (_fdR >= 0) {
+                char _bR[256];
+                int _nR = snprintf(_bR, sizeof(_bR),
+                    "TIERR473 this=%llx did=%d key=%llx pcOff=%llx\n",
+                    (unsigned long long)thisR, didR,
+                    (unsigned long long)keyR,
+                    (unsigned long long)(spcR - agR->base));
+                if (_nR > 0)
+                  (void)write(_fdR, _bR, (size_t)_nR);
+              }
+            }
+          }
+          if (didR) {
+            uc->uc_mcontext->__ss.__pc = agR->base + 0xb64cULL;
+            uint64_t *smR = (uint64_t *)(void *)&uc->uc_sigmask;
+            smR[0] = 0;
+            smR[1] = 0;
+            decInHandler = 0;
+            decNest = 0;
+            return;
+          }
+        }
+      }
+    }
     /* touchlog210: malloc-corruption abort rescue. abort() from
      * free()/deallocObject on garbage pointers (wrong-offset DS
      * entries) reaches handler as SIGABRT at libsystem_kernel
@@ -2765,7 +2838,14 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               uc->uc_mcontext->__ss.__fp = ufp464;
               uc->uc_mcontext->__ss.__lr =
                   hStrip(*(const uint64_t *)(ufp464 + 8));
-              /* touchlog467: x0 already set to zero page above */
+              /* touchlog467/473: x0 already set above; clear sigmask
+               * (abort left all-but-SIGABRT masked -- later SIGSEGV
+               * rescues like Tier R may never fire otherwise). */
+              {
+                uint64_t *sm473 = (uint64_t *)(void *)&uc->uc_sigmask;
+                sm473[0] = 0;
+                sm473[1] = 0;
+              }
               decInHandler = 0;
               decNest = 0;
               return;
