@@ -2401,6 +2401,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if ((woffH == 0x3e0f5cULL || woffH == 0x3e0ff8ULL ||
                woffH == 0x3e0ffcULL) &&
               slrH == baseH + 0x3ecea0ULL) {
+            /* touchlog368: pop F3 frame directly (its epilogue
+             * restores garbage saved regs -> pc=0 wild, seg382).
+             * Return {meta, Complete} to F3's caller. */
+            uint64_t fp368 = uc->uc_mcontext->__ss.__fp;
+            if (fp368 && pageMapped((void *)fp368) &&
+                pageMapped((void *)(fp368 + 8))) {
+              uint64_t nxt368 = *(const uint64_t *)fp368;
+              uint64_t r368 = hStrip(*(const uint64_t *)(fp368 + 8));
+              if (r368 && pageMapped((const void *)r368)) {
+                uc->uc_mcontext->__ss.__pc = r368;
+                uc->uc_mcontext->__ss.__sp = fp368 + 16;
+                uc->uc_mcontext->__ss.__fp = nxt368;
+                uc->uc_mcontext->__ss.__lr = r368;
+                uc->uc_mcontext->__ss.__x[1] = 0; /* Complete */
+                decInHandler = 0;
+                decNest = 0;
+                return;
+              }
+            }
             uc->uc_mcontext->__ss.__x[0] = 1;
             uc->uc_mcontext->__ss.__pc = slrH;
             uc->uc_mcontext->__ss.__lr = slrH;
