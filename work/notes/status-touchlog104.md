@@ -1821,3 +1821,24 @@ Device currently: touchlog104 installed.
   (syslog once: UIWindowScene + key window).
 - Next: pc=0 call-site object identification via
   WILDOBJ fields, FP-1 window, LazyState.
+
+## touchlog341-374 summary
+- Layout: field-record resolution (C) primary:
+  MANUALINIT-S sizes sane. LockIsolated/State complete.
+- Pops: LOCKBOGUS/SCanBAIL?/SCANBAIL/SUBSCBAIL/
+  SELFLOOPPOP/F3POP/INSERTPOP all verified firing.
+- Silent deaths: chkstk clamped, stale decInHandler
+  cleared (312), pad truncation (370/371).
+- Fabrication: bogus heap patterns (weak boxes via
+  slot58) detected; recovery via caller adrp scan
+  inconsistent; KPABANDON pats are metas; template
+  clone -> walker -2 (356) but downstream pc=0 wild
+  deaths continue (null fn-ptr from substituted
+  object fields, fp=heap canon, WILDFP/WILDOBJ dumps).
+- _DKWR completer aborts even Abstract; pattern via
+  desc+0x20 wired (364) but abort precedes manual
+  path. checkState usable shortcut reverted (365).
+- Deep segs 900-3210 lines. winctx probes still 0
+  (syslog once: UIWindowScene + key window).
+- Next: pc=0 call-site object identification via
+  WILDOBJ fields, FP-1 window, LazyState.
