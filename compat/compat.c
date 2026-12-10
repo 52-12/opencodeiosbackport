@@ -1958,6 +1958,21 @@ static void *dsCopyVWT(void *dest, const void *src, const void *self) {
   memcpy(dest, src, 56);
   return dest;
 }
+/* touchlog208: compat-owned meta registry for checkState
+ * short-circuit (completer -> checkState -> builder re-enters
+ * the same swift_once token -> dispatch SIGABRT). */
+static const void *compatOwnedMetas[80];
+static int compatOwnedCount;
+static void regOwnedMeta(const void *m) {
+  if (m && compatOwnedCount < 80)
+    compatOwnedMetas[compatOwnedCount++] = m;
+}
+static int isOwnedMeta(const void *m) {
+  for (int i = 0; i < compatOwnedCount; i++)
+    if (compatOwnedMetas[i] == m)
+      return 1;
+  return 0;
+}
 /* touchlog200: fabricated Key/Value metas for allocate() null-arg
  * faults (completer canon generic args zero). Struct kind 0x200,
  * VWT clone of Any with correct size/stride, signed slot. */
@@ -3983,6 +3998,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 *(void **)(meta2 + 0x58) = (void *)cvMeta;
                 *(void **)(meta2 + 0x60) = (void *)hashWit;
                 dsInst = meta2;
+                regOwnedMeta(meta2);
               }
             }
             decGuardDepth--;
@@ -4875,6 +4891,7 @@ static const void *compat_completeGeneric(const void *desc,
   completeCache[slot].a0 = a0;
   completeCache[slot].a1 = a1;
   completeCache[slot].canon = canon;
+  regOwnedMeta(canon); /* touchlog208: checkState short-circuit */
   {
     int _fd = decLogFd();
     if (_fd >= 0) {
@@ -4939,6 +4956,26 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
   }
   if (!real_checkStateFn)
     return r;
+  /* touchlog208: compat-owned canons are complete by construction;
+   * short-circuit to avoid builder re-entry dispatch_once traps
+   * (completer -> checkState -> getGenericMetadata recursion). */
+  if (isOwnedMeta(meta)) {
+    static volatile sig_atomic_t ownLeft = 16;
+    if (ownLeft > 0) {
+      ownLeft--;
+      int fdO = decLogFd();
+      if (fdO >= 0) {
+        char bufO[160];
+        int nO = snprintf(bufO, sizeof(bufO), "CHECKSTATE-OWNED meta=%p\n",
+                          meta);
+        if (nO > 0)
+          (void)write(fdO, bufO, (size_t)nO);
+      }
+    }
+    r.meta = (void *)meta;
+    r.state = 0;
+    return r;
+  }
   int savedOGDcs = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
