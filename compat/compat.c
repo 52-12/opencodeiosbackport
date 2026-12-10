@@ -10667,10 +10667,25 @@ static const void *confTypeDescOf(const void *meta, int slot) {
     if (meta && pageMapped((const char *)meta + 72))
       d = (const void *)confStrip(*(void *const *)((const char *)meta + 64));
   } else {
-    /* touchlog412: pattern descriptor candidate at meta-0x30
-     * (research-pattern-layout); [meta+8] often garbage for
-     * substituted/pattern metas (seg411 raw8 unmapped). */
-    if (meta && pageMapped((const char *)meta - 0x30))
+    /* touchlog412/414: pattern descriptor candidates at meta-0x30
+     * (canon) and pat-0x30 = meta-0xb8 (pattern at meta-0x88);
+     * [meta+8] often garbage for substituted/pattern metas. */
+    const int offs414[2] = {-0xb8, -0x30};
+    for (int oi = 0; oi < 2 && !d; oi++) {
+      const void *cand414 = (const char *)meta + offs414[oi];
+      if (!pageMapped(cand414))
+        continue;
+      const void *cd = (const void *)confStrip(*(void *const *)cand414);
+      if (!cd || cd == meta)
+        continue;
+      if ((pageMapped(cd) || imgLookup((uint64_t)cd)) &&
+          (pageMapped((const char *)cd + 12) || imgLookup((uint64_t)cd + 12))) {
+        uint32_t dk = *(const uint32_t *)cd & 0x1Fu;
+        if (dk >= 16 && dk <= 18)
+          d = cd;
+      }
+    }
+    if (!d && meta && pageMapped((const char *)meta - 0x30))
       d = (const void *)confStrip(*(void *const *)((const char *)meta - 0x30));
   }
   /* touchlog412: accept image-range membership (DSC pages may miss
