@@ -3315,73 +3315,24 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
         kpStage = "comp-tsize";
         goto done;
       }
-      void *nt = malloc(tsize ? tsize : 8);
+      /* touchlog226: REAL walker ABI (core+0x175900 site A):
+       * x8=sret NewValue buffer, x0=CurValue PTR, x1=argData
+       * (args area in component), x2=argSize. Thunk at getter
+       * marshals arg-tail meta/witness + Cur words itself.
+       * sret padded: D470 sizes writes by assoc Value meta,
+       * which may exceed nextMeta VWT size (placeholder 8). */
+      size_t ntAlloc = tsize < 256 ? 256 : ((tsize + 15) & ~(size_t)15);
+      void *nt = malloc(ntAlloc);
       if (!nt) {
         kpStage = "comp-malloc";
         goto done;
       }
-      memset(nt, 0, tsize ? tsize : 8);
+      memset(nt, 0, ntAlloc);
       kpGetterPhase = 1;
       {
         uint64_t gr0 = 0, gr1 = 0;
-        /* touchlog221: 6.2 computed getters take a1 = pointer to a
-         * FLATTENED {base bytes ++ arg bytes} struct (sub_10199B3A4
-         * reads [a1+0..56]: self pair at +0/+8, key fields at +16..).
-         * Passing base ptr alone faults at entry (seg172 KP tail).
-         * Build flattened temp; x1/x2 keep argData/argSize. */
-        size_t curSz = 0;
-        if (!kpMetaSize(curMeta, &curSz) || curSz > 0x1000)
-          curSz = 16;
-        if (!curSz)
-          curSz = 16;
-        if (curSz <= 16 && pageMapped(cur) &&
-            pageMapped((const char *)cur + curSz - 1)) {
-          /* touchlog222: by-value ABI (x0/x1 = CurValue words). */
-          uint64_t bw0 = 0, bw1 = 0;
-          memcpy(&bw0, cur, curSz < 8 ? curSz : 8);
-          if (curSz > 8)
-            memcpy(&bw1, (const char *)cur + 8, curSz - 8);
-          /* touchlog223: x4 forwarded by getter as D470 Metadata* arg;
-           * x5 set for symmetry (getter overwrites from struct). */
-          uint64_t mvwt = 0;
-          {
-            const void *vv = kpMetaVWT(valueMeta);
-            mvwt = vv ? (uint64_t)(uintptr_t)vv : 0;
-          }
-          /* touchlog225: x0=args struct ptr, x1/x2=CurValue words,
-           * x3/x4=arg tail (meta,witness) at size-16/-8 (B40C). */
-          uint64_t tailMeta = 0, tailWit = 0;
-          if (hasArgs && argSize >= 16 && pageMapped(argData) &&
-              pageMapped((const char *)argData + argSize - 8)) {
-            tailMeta = kpStrip(
-                *(const void *const *)((const char *)argData + argSize - 16));
-            tailWit = kpStrip(
-                *(const void *const *)((const char *)argData + argSize - 8));
-          }
-          kpCallGetterBV(getter, nt, (void *)argData, bw0, bw1,
-                         tailMeta, tailWit, &gr0, &gr1);
-        } else {
-          void *flat = malloc(curSz + argSize + 16);
-          if (!flat) {
-            kpStage = "comp-flatmalloc";
-            goto done;
-          }
-          memset(flat, 0, curSz + argSize + 16);
-          if (pageMapped(cur) && pageMapped((const char *)cur + curSz - 1))
-            memcpy(flat, cur, curSz);
-          if (argSize && pageMapped(argData) &&
-              pageMapped((const char *)argData + argSize - 1))
-            memcpy((char *)flat + curSz, argData, argSize);
-          kpCallGetter(getter, nt, flat, (void *)argData, argSize, &gr0,
-                       &gr1);
-          free(flat);
-        }
-        if (tsize <= 16 && gr0 != (uint64_t)(uintptr_t)nt) {
-          /* Direct register return: value is in x0/x1, buffer untouched. */
-          uint64_t pair[2] = {gr0, gr1};
-          size_t cp = tsize < 16 ? tsize : 16;
-          memcpy(nt, pair, cp);
-        }
+        kpCallGetter(getter, nt, (void *)cur, (void *)argData, argSize,
+                     &gr0, &gr1);
       }
       if (temp)
         free(temp);
