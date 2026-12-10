@@ -1161,6 +1161,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint64_t x1s283 = hStrip(xrE[1]);
           if (lrOff283 == offE - 4 &&
               (!imgLookup(x1s283) || !pageMapped((const void *)x1s283))) {
+            compat_resetOnceTokens(); /* touchlog285: skip-to-tail bypasses once-complete; reset owned tokens (seg283 park RCA) */
             uint64_t dest283 = appE->base + offE + 0x14ULL;
             xrE[9] = 0;
             uc->uc_mcontext->__ss.__pc = dest283;
@@ -1247,6 +1248,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               walkOk = 1;
           }
           if (walkOk) {
+            compat_resetOnceTokens(); /* touchlog285: pop bypasses once-complete */
             xrE[19] = *(const uint64_t *)(fp2 - 8);
             xrE[20] = *(const uint64_t *)(fp2 - 0x10);
             uc->uc_mcontext->__ss.__sp = fp2 + 16;
