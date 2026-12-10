@@ -424,24 +424,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (addrP && pageMapped(addrP)) {
               int doneP = 0;
               uint32_t oldP = 0;
+              /* touchlog290: wrapper at 0x7cc succeeds only via its
+               * own CAS(0->desired): handler must CAS word->0 (not
+               * ->desired; seg294 looped 24x). Wake, resume 0x7cc. */
               for (int tryP = 0; tryP < 16 && !doneP; tryP++) {
                 uint32_t wP = __atomic_load_n(addrP, __ATOMIC_ACQUIRE);
                 if (wP == 0) {
-                  doneP = __atomic_compare_exchange_n(
-                      addrP, &wP, desiredP, 0, __ATOMIC_ACQ_REL,
-                      __ATOMIC_ACQUIRE);
+                  doneP = 1; /* already free: wrapper CAS will win */
                   oldP = wP;
                 } else if (((wP | 1u) == (selfP | 1u))) {
                   uint32_t expP = wP;
                   doneP = __atomic_compare_exchange_n(
-                      addrP, &expP, desiredP, 0, __ATOMIC_ACQ_REL,
+                      addrP, &expP, 0, 0, __ATOMIC_ACQ_REL,
                       __ATOMIC_ACQUIRE);
                   oldP = expP;
                 } else {
                   break; /* word now owned by someone else */
                 }
               }
-              if (doneP || __atomic_load_n(addrP, __ATOMIC_ACQUIRE) == desiredP) {
+              if (doneP) {
                 platUnlockLeft--;
                 if (compat_ulockWakeFn)
                   compat_ulockWakeFn(0x01000001u, addrP, 0);
