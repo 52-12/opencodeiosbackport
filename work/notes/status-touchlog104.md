@@ -1732,3 +1732,24 @@ Device currently: touchlog104 installed.
 - Next: pc=0 call-site identification via handler
   entry markers around dispatch (log last-call fn ptr
   source), FP-1 window, LazyState.
+
+## touchlog341-368 summary
+- Layout: field-record resolution (C) + arg-match (B) +
+  sanity: MANUALINIT-S sizes sane. LockIsolated/State
+  complete. Pops: LOCKBOGUS/SCanBAIL/SUBSCBAIL/
+  SELFLOOPPOP/F3POP all verified firing.
+- Silent deaths: chkstk garbage frame clamped, stale
+  decInHandler cleared, release destroy-fn guarded.
+- Fabrication: bogus heap patterns (weak boxes via
+  slot58) detected; recovery via caller adrp scan
+  inconsistent; KPABANDON pats are metas; template
+  clone -> walker -2 (356) but downstream pc=0 wild
+  deaths continue (null fn-ptr from substituted
+  object fields, fp=heap canon).
+- _DKWR completer aborts even Abstract (0x103);
+  pattern via desc+0x20 wired (364) but completer
+  abort precedes manual path. checkState usable
+  shortcut reverted (365 regression).
+- Deep segs 900-3210 lines. winctx probes still 0.
+- Next: systematic 6.2<->5.9 layout translation for
+  substituted metas, FP-1 window, LazyState.
