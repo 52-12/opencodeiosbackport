@@ -1695,3 +1695,17 @@ Device currently: touchlog104 installed.
   via req=0x101 returns abort -- need pattern from
   typeref record in desc+offsets beyond probe list),
   FP-1 window, LazyState.
+
+## touchlog341-363 summary
+- Layout fixed (field-record resolution): MANUALINIT-S
+  sizes sane src=2; LockIsolated/State complete.
+- Pops: LOCKBOGUS, SCANBAIL, SELFLOOPPOP, SUBSCBAIL
+  all verified firing; deaths keep moving downstream
+  (DSC samepc, pc=0 wild, KPWALK-2 release).
+- Fabrication: bogus heap patterns detected pre-impl;
+  recovery inconsistent; KPABANDON pats are metas.
+- _DKWR completer aborts (sig6) even req=0x103:
+  pattern source needed from SwiftUI DSC accessor
+  (ipsw subagent running). Manual-complete path
+  extended to NULL-builder case (360/361/363).
+- Deep segs 900-3210 lines. winctx probes still 0.
