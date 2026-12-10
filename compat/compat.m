@@ -80,6 +80,16 @@ static void sw_enqueueHID(id self, SEL _cmd, void *event) {
   ((void (*)(id, SEL, void *))origEnqueueHID)(self, _cmd, event);
 }
 static IMP origWindowWithContextId;
+/* touchlog544: recursive hierarchy dump (class + subcount + hidden) */
+static void hvDump544(FILE *f, UIView *v, int depth, int *left) {
+  if (!v || depth > 6 || *left <= 0) return;
+  (*left)--;
+  fprintf(f, " HVTREE d=%d %s subs=%lu hidden=%d\n", depth,
+          object_getClassName(v), (unsigned long)[v.subviews count],
+          [v isHidden]);
+  fflush(f);
+  for (UIView *sv in v.subviews) hvDump544(f, sv, depth + 1, left);
+}
 static id sw_windowWithContextId(id self, SEL _cmd, uint32_t ctxId) {
   id res = ((id (*)(id, SEL, uint32_t))origWindowWithContextId)(self, _cmd,
                                                                ctxId);
@@ -102,6 +112,8 @@ static id sw_windowWithContextId(id self, SEL _cmd, uint32_t ctxId) {
         fprintf(f, " win %s ctx=%u key=%d hidden=%d %.0fx%.0f\n",
                 object_getClassName(w), c, [w isKeyWindow], [w isHidden],
                 w.frame.size.width, w.frame.size.height);
+        int hvLeft544 = 40;
+        hvDump544(f, w, 0, &hvLeft544);
       }
       /* touchlog529: dump AppFeature singleton meta/VWT/FOV (slayout) */
       {
