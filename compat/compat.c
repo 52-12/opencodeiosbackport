@@ -7039,7 +7039,7 @@ static int gmFlyPush(const void *desc, const void *const *args) {
   const void *a1 =
       (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
   for (int i = 0; i < gmFlyN; i++)
-    if (gmFly[i].desc == desc && gmFly[i].a0 == a0 && gmFly[i].a1 == a1)
+    if (gmFly[i].desc == desc) /* touchlog294: desc-only (fresh arg bufs per call) */
       return -2; /* re-entry */
   if (gmFlyN >= 16)
     return -1;
