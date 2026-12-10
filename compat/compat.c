@@ -10912,13 +10912,12 @@ static witnessTableFn real_witnessTableFn;
  * value; NULL stores 0 and forces recompute->fault->abandon on every
  * pass, which is the SwiftUI registration retry spin. All slots point
  * at the table itself (any [wt+off] read is mapped/nonzero). */
-/* touchlog432: sentinel slots point at a real `ret` (was table data:
- * blr to sentinel slot executed data bytes -> garbage pc). */
-__asm__(".text\n"
-        ".globl compat_wtRet432\n"
-        "compat_wtRet432:\n"
-        "\tret\n");
-extern void compat_wtRet432(void);
+/* touchlog432/433: sentinel slots point at a real `ret` (was table
+ * data: blr to sentinel slot executed data bytes -> garbage pc).
+ * Naked function (top-level __asm__ section switch broke 432 load). */
+__attribute__((naked)) static void compat_wtRet432(void) {
+  __asm__ volatile("ret");
+}
 static uintptr_t sentinelWT[8];
 __attribute__((constructor)) static void init_witnessTable(void) {
   for (int i = 0; i < 8; i++)
