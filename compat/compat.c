@@ -574,7 +574,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         uint64_t r351 = hStrip(*(const uint64_t *)(fp351 + 8));
         const struct imgRange *ri351 = r351 ? imgLookup(r351) : NULL;
         if (ri351 && strstr(ri351->name, "OpenCode.app/OpenCode") &&
-            pageMapped((const void *)r351)) {
+            pageMapped((const void *)r351) &&
+            /* touchlog421: G (AgentImageGallery.body MainActor assert
+             * sequence 0x876b0c-0x877c00): pop resumes mid-sequence with
+             * clobbered executor args -> guaranteed re-fault loop.
+             * Exclude: fall through to other tiers. */
+            !((r351 - ri351->base) >= 0x876b0cULL &&
+              (r351 - ri351->base) < 0x877c00ULL)) {
           /* touchlog418: per-target pop budget (seg417 GMREENTER loop:
            * pop -> retry GM -> fault -> pop ... evaded pair budget
            * because tiers return before it). */
@@ -9090,13 +9096,34 @@ static struct MetaResp gmGuardReturn(const void *desc,
     const void *ma1 =
         (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
     for (int i = 0; i < 16; i++)
-      if (gmMemo[i].desc == desc && gmMemo[i].meta) { /* touchlog300: desc-only key */
+      if (gmMemo[i].desc == desc && gmMemo[i].a0 == ma0 && gmMemo[i].a1 == ma1 &&
+          gmMemo[i].meta) { /* touchlog421: (desc,a0,a1) key (was desc-only) */
         struct MetaResp rm = {gmMemo[i].meta, 0}; /* touchlog301 */
         return rm;
       }
     /* stash slot index via static thread-local through depth hack:
      * recompute after call below using same key scan */
     (void)gmMemoNext;
+    /* touchlog421: decoder-complete FIRST (subagent g877b48 rec.):
+     * correct canon+VWT+FOV avoids completer dependency loop. */
+    {
+      sigjmp_buf _jbD421;
+      decPadPush(&_jbD421);
+      const void *done421 = NULL;
+      if (sigsetjmp(_jbD421, 1) == 0) {
+        done421 = compat_completeGeneric(desc, args, NULL);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+      if (done421 && metaUsable(done421)) {
+        int slot = gmMemoNext++ & 15;
+        gmMemo[slot].desc = desc; gmMemo[slot].a0 = ma0;
+        gmMemo[slot].a1 = ma1; gmMemo[slot].meta = done421;
+        struct MetaResp rd421 = {done421, 0};
+        return rd421;
+      }
+    }
     gmGuardDepth++;
     sigjmp_buf _jbM;
     decPadPush(&_jbM);
