@@ -65,6 +65,8 @@ static int decLogFd(void) {
 extern int mincore(const void *, size_t, unsigned char *);
 #endif
 static bool pageMapped(const void *p); /* defined below; used by handler */
+static const void *strip_pac(const void *p); /* defined below */
+static void *compat_signVW(void *p, void *slot); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
  * handler (dladdr takes the dyld lock and can fault/deadlock in signal
  * context -> handler re-entry _exit(42), the silent-death suspect).
