@@ -10663,12 +10663,26 @@ static const void *confTypeDescOf(const void *meta, int slot) {
   if (slot == 0) {
     if (meta && pageMapped((const char *)meta + 16))
       d = (const void *)confStrip(*(void *const *)((const char *)meta + 8));
-  } else {
+  } else if (slot == 1) {
     if (meta && pageMapped((const char *)meta + 72))
       d = (const void *)confStrip(*(void *const *)((const char *)meta + 64));
+  } else {
+    /* touchlog412: pattern descriptor candidate at meta-0x30
+     * (research-pattern-layout); [meta+8] often garbage for
+     * substituted/pattern metas (seg411 raw8 unmapped). */
+    if (meta && pageMapped((const char *)meta - 0x30))
+      d = (const void *)confStrip(*(void *const *)((const char *)meta - 0x30));
   }
-  if (d && pageMapped(d) && pageMapped((const char *)d + 12))
-    return d;
+  /* touchlog412: accept image-range membership (DSC pages may miss
+   * pageMapped cache) + descriptor-kind sanity. */
+  if (d && (pageMapped(d) || imgLookup((uint64_t)d)) &&
+      (pageMapped((const char *)d + 12) || imgLookup((uint64_t)d + 12))) {
+    uint32_t dk412 = *(const uint32_t *)d & 0x1Fu;
+    if (dk412 >= 16 && dk412 <= 18)
+      return d;
+    if (slot != 2)
+      return d;
+  }
   return NULL;
 }
 /* Returns conformance descriptor on match (*outKind: 1=plain delegable,
@@ -10678,6 +10692,7 @@ static const void *confScan(const void *type, const void *proto,
   *outKind = 0;
   const void *candA = confTypeDescOf(type, 0);
   const void *candB = confTypeDescOf(type, 1);
+  const void *candC = confTypeDescOf(type, 2); /* touchlog412 */
   /* touchlog411: cand extraction diagnostics */
   {
     static volatile sig_atomic_t ceLeft = 8;
@@ -10701,7 +10716,7 @@ static const void *confScan(const void *type, const void *proto,
       }
     }
   }
-  if (!candA && !candB)
+  if (!candA && !candB && !candC)
     return NULL;
   uint64_t wantProto = confStrip(proto);
   uint32_t nimg = _dyld_image_count();
@@ -10775,7 +10790,7 @@ static const void *confScan(const void *type, const void *proto,
         continue; /* ObjC-name kinds: not descriptor-matchable here */
       }
       cand = (const void *)confStrip(cand);
-      if (cand != candA && cand != candB) {
+      if (cand != candA && cand != candB && cand != candC) { /* touchlog412 */
         /* touchlog406: diagnose descriptor-identity miss */
         static volatile sig_atomic_t cmLeft = 8;
         if (cmLeft > 0) {
