@@ -93,7 +93,18 @@ public struct DebugReplaceableView: View {
     }
 
     public var body: AnyView {
-        storage.makeAnyView()
+        // touchlog488 (debugreplaceable.md S5.1): raw-word guard --
+        // read storage word WITHOUT retaining; corrupt copies from
+        // generic parents carry garbage (0x43) that faults in
+        // swift_retain before any check could run. Fall back blank.
+        let raw = withUnsafeBytes(of: self) { buf in
+            buf.loadUnaligned(as: UInt.self)
+        }
+        guard raw != 0, raw & 0x7 == 0, raw >= 0x1_0000 else {
+            _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16))")
+            return AnyView(EmptyView())
+        }
+        return storage.makeAnyView()
     }
 }
 

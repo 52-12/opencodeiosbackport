@@ -2620,6 +2620,58 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
+    /* touchlog488: DRV storage-garbage probe (swift_retain fault in
+     * overlay body / copyPOD): dump candidate self buffers + FP chain
+     * to name the generic parent copying garbage word0. */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcD = hStrip(pc);
+      const struct imgRange *coreD = imgLookup(spcD);
+      if (coreD && strstr(coreD->name, "libswiftCore") &&
+          ((spcD - coreD->base) == 0x3d8e20ULL ||
+           (spcD - coreD->base) == 0x3d8e34ULL)) {
+        static volatile sig_atomic_t drvLeft = 8;
+        if (drvLeft > 0) {
+          drvLeft--;
+          uint64_t *xrD = uc->uc_mcontext->__ss.__x;
+          int _fdD = decLogFd();
+          if (_fdD >= 0) {
+            char _bD[1024];
+            int _oD = snprintf(_bD, sizeof(_bD), "DRV488 x0=%llx lr=%llx",
+                (unsigned long long)xrD[0],
+                (unsigned long long)hStrip(uc->uc_mcontext->__ss.__lr));
+            const int regsD[4] = {19, 20, 21, 22};
+            for (int riD = 0; riD < 4 && _oD < 900; riD++) {
+              uint64_t baseD = xrD[regsD[riD]];
+              _oD += snprintf(_bD + _oD, sizeof(_bD) - _oD, " x%d=%llx:[",
+                  regsD[riD], (unsigned long long)baseD);
+              if (baseD && pageMapped((const void *)(baseD + 0x18))) {
+                for (int wiD = 0; wiD < 4 && _oD < 940; wiD++)
+                  _oD += snprintf(_bD + _oD, sizeof(_bD) - _oD, "%llx ",
+                      (unsigned long long)
+                          *(const uint64_t *)(baseD + wiD * 8));
+              }
+              _oD += snprintf(_bD + _oD, sizeof(_bD) - _oD, "]");
+            }
+            uint64_t fD = uc->uc_mcontext->__ss.__fp;
+            int trD = 0;
+            while (fD && trD++ < 8 && pageMapped((const void *)fD) &&
+                   pageMapped((const void *)(fD + 8)) && _oD < 980) {
+              uint64_t lrD = hStrip(*(const uint64_t *)(fD + 8));
+              const struct imgRange *riD2 = lrD ? imgLookup(lrD) : NULL;
+              if (riD2)
+                _oD += snprintf(_bD + _oD, sizeof(_bD) - _oD, " fp%d=%s+%llx",
+                    trD, riD2->name ? riD2->name : "?",
+                    (unsigned long long)(lrD - riD2->base));
+              fD = *(const uint64_t *)fD;
+            }
+            if (_oD > 0 && _oD < 1020) {
+              _bD[_oD++] = '\n';
+              (void)write(_fdD, _bD, (size_t)_oD);
+            }
+          }
+        }
+      }
+    }
     /* touchlog473 Tier R (agtls.md): reset_update TLS-walk fault at
      * AG+0xb668/0xb6a0 -- slot ctx prev-chain corrupt. Re-derive
      * this=fp_ua-0xe0 (fp=[fp_update] chain), sanitize chain/array,
