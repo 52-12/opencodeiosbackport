@@ -7089,22 +7089,13 @@ static int layoutFromFieldRecord341(void *self, int isClass, unsigned idx,
 }
 static int manualFieldLayout341(const void *tl, void *self, int isClass,
                                  unsigned idx, struct FieldLayout341 *o) {
-  /* touchlog342: accept src0 only if VWT is image-resident;
-   * heap-foreign placeholder VWTs go to field-record resolution. */
-  if (tlSanity341(tl, o)) {
-    const void *vwt342 = (const void *)((const char *)tl - 0x40);
-    const struct imgRange *vi342 = imgLookup((uint64_t)vwt342);
-    /* touchlog345: only main-exe / libswiftCore / SwiftUI-overlay
-     * VWTs are canonical; DSC heap-zone matches are placeholders. */
-    if (vi342 && (strstr(vi342->name, "OpenCode.app/OpenCode") ||
-                  strstr(vi342->name, "libswiftCore") ||
-                  strstr(vi342->name, "libswiftSwiftUI")))
-      return 1;
-  }
+  /* touchlog348: field-record resolution FIRST (canonical sizes);
+   * src0 sanity only as fallback (placeholder VWTs pass sanity
+   * with garbage sizes, seg347 FIELDRESOLVE src=0 size=2568). */
   if (layoutFromFieldRecord341(self, isClass, idx, o))
     return 1;
   if (tlSanity341(tl, o))
-    return 1; /* placeholder sanity as last resort */
+    return 1; /* sanity fallback */
   if (!self || !pageMapped(self))
     return 0;
   uint64_t want = (uint64_t)strip_pac(tl);
