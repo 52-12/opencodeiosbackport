@@ -2379,3 +2379,20 @@ Device currently: touchlog104 installed.
   (SOV type-mismatch inside closure), rerun budget
   4->16. Next: analyze 486 terminus; systemic
   slot repair on abandon is the deeper fix.
+
+## touchlog486-487 addendum
+- 486 AG464 tier +pf LR 0x6010, budget 16: generic
+  ABORTPOP deaths dominate (app+0x1377f4 landing).
+- 487 systemic slot repair at handler entry (fp walk
+  for AG+0x3f44 frame -> slot:=this): AGSOT487 fires
+  once, AGFATAL464=0 -- pf1 PREVENTED (closure SOV
+  reads live ctx, commits). Death moves downstream:
+  overlay DebugReplaceableView.body (ov+0x8660) ->
+  swift_copyPOD -> swift_retain(0x43 garbage storage)
+  fault core+0x3d8e20. LazyState still 0, winctx 0.
+- Subagent mapping DebugReplaceableView app metadata
+  size/offset + body ABI (6.2 vs 5.9 overlay).
+- Frida live-attach works (Gum patches DSC); ctxTop
+  key-object measurement was broken -- ignore.
+- Seg487: 1350 lines/launch. Next: fix DRV storage
+  layout/ABI per subagent, then LazyState verify.
