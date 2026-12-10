@@ -7023,7 +7023,7 @@ static int manualFieldLayout341(const void *tl, void *self, int isClass,
     if (!pageMapped(rp) || !pageMapped((const char *)rp + 56))
       continue;
     for (int wi = 0; wi < 8; wi++) {
-      const void *m = (const void *)strip_pac(rp[wi]);
+      const void *m = strip_pac((const void *)(uintptr_t)rp[wi]);
       if (!m || m == (const void *)strip_pac(tl) || !pageMapped(m) ||
           !pageMapped((const char *)m - 8))
         continue;
