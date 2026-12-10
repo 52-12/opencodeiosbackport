@@ -1089,6 +1089,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
         if (isEntry9) {
+          /* touchlog402: restore VWT layout before buffer allocations
+           * read [vwt+0x40] (completer overwrote with placeholder-based
+           * size -> undersized buffers -> smash) */
+          restoreManLay((const void *)xr9[2]);
+          restoreManLay((const void *)xr9[20]);
           /* touchlog400: shadow return lr/fp keyed by entry sp */
           if (shad400N < 16) {
             shad400[shad400N].sp = uc9->uc_mcontext->__ss.__sp;
