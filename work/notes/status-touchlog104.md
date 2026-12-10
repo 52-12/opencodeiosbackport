@@ -1383,3 +1383,21 @@ Device currently: touchlog104 installed.
   core+0x3e2b1c <- app+0x403d8 <- completer 0x1a1bf4c).
   Lock-cycle analysis subagent running.
 - winctx still 0; SceneWindow unreached (pre-lock deaths).
+
+## touchlog291-296 (completer exemptions + GM guards)
+- 291: completer-body PCs + core GM range guardExact-
+  exempt; builder-fault negative memo (skip retries).
+  Seg298: abandon moved to core+0x3d4ba4.
+- 292: core metadata range exempt 0x3d4b80-0x3fda48.
+  Seg299: PLATUNLOCK gone, spin at core+0x3e7644.
+- 293: GM in-flight guard around builder calls (args key)
+  never hit. 294: desc-only key still never hit
+  (manual-complete path bypasses wraps).
+- 295: entry-level guard + FP-chain liveness: GMREENTER
+  fires x5-7 (desc ...a18/...b20 req=0) but spin
+  persists. 296: return Complete+Any (was Incomplete):
+  still spins core+0x3e7644 (await loop in first real-
+  builder call; completer proceeds, _SharedKeyDefault
+  INITB follows, then core spins). Subagent analyzing
+  0x3e7644 identity + alternatives (req=1 pattern return,
+  dependency pre-completion). winctx still 0.
