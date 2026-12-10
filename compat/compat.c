@@ -3284,11 +3284,30 @@ int compat_kpWalk(void *out, void *root, const void *kp) {
       kpGetterPhase = 1;
       {
         uint64_t gr0 = 0, gr1 = 0;
-        /* Real walker passes accessors._value (getter slot addr) as the
-         * no-argument argument pointer, else the argument data pointer
-         * (5.7 KeyPath.swift). */
-        kpCallGetter(getter, nt, (void *)cur, (void *)argData, argSize, &gr0,
+        /* touchlog221: 6.2 computed getters take a1 = pointer to a
+         * FLATTENED {base bytes ++ arg bytes} struct (sub_10199B3A4
+         * reads [a1+0..56]: self pair at +0/+8, key fields at +16..).
+         * Passing base ptr alone faults at entry (seg172 KP tail).
+         * Build flattened temp; x1/x2 keep argData/argSize. */
+        size_t curSz = 0;
+        if (!kpMetaSize(curMeta, &curSz) || curSz > 0x1000)
+          curSz = 16;
+        if (!curSz)
+          curSz = 16;
+        void *flat = malloc(curSz + argSize + 16);
+        if (!flat) {
+          kpStage = "comp-flatmalloc";
+          goto done;
+        }
+        memset(flat, 0, curSz + argSize + 16);
+        if (pageMapped(cur) && pageMapped((const char *)cur + curSz - 1))
+          memcpy(flat, cur, curSz);
+        if (argSize && pageMapped(argData) &&
+            pageMapped((const char *)argData + argSize - 1))
+          memcpy((char *)flat + curSz, argData, argSize);
+        kpCallGetter(getter, nt, flat, (void *)argData, argSize, &gr0,
                      &gr1);
+        free(flat);
         if (tsize <= 16 && gr0 != (uint64_t)(uintptr_t)nt) {
           /* Direct register return: value is in x0/x1, buffer untouched. */
           uint64_t pair[2] = {gr0, gr1};
