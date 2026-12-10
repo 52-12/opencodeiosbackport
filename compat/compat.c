@@ -330,6 +330,7 @@ uint64_t g_takeDest401, g_takeScr401, g_takeCopy401; /* touchlog401 */
 uint64_t g_scrDest403, g_scrBuf403, g_scrCopy403; /* touchlog403 */
 uint64_t g_stateMeta425; /* touchlog425: last State meta from 190e608 probe */
 uint64_t g_174Dest427, g_174Scr427, g_174Copy427; /* touchlog427 */
+uint64_t g_c2Dest439, g_c2Scr439, g_c2Copy439; /* touchlog439 */
 static void restoreManLay(const void *canon); /* touchlog402 fwd */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
@@ -1114,7 +1115,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int is174Blr = (off9 == 0x18f17a8ULL);  /* touchlog427: blr x8 in 174c */
       int is174Ret = (off9 == 0x18f17acULL);  /* touchlog427: ldp x29,x30 copyback */
       int isB6 = (off9 == 0x190b6e0ULL); /* touchlog432: populate Core.didSet blr */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7 || is174Disp || is174Blr || is174Ret || isB6) {
+      int isC2Call = (off9 == 0x18f618cULL); /* touchlog439: bl 18e508c x8=bufA */
+      int isC2Ret = (off9 == 0x18f6190ULL);  /* touchlog439: mov x0,x23 copyback */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0 || isMov5140 || isMov620 || isB7 || is174Disp || is174Blr || is174Ret || isB6 || isC2Call || isC2Ret) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1531,6 +1534,44 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           } else {
             uc9->uc_mcontext->__ss.__pc = pc9 + 4; /* skip: x0=self */
           }
+        } else if (isC2Call) {
+          /* touchlog439: redirect 18e508c sret dest (x8=bufA alloca)
+           * to scratch; copyback alloc-size at return site. */
+          uint64_t mC439 = xr9[2];
+          const void *vwt439 = (mC439 && pageMapped((const void *)(mC439 - 8)))
+              ? (const void *)strip_pac(*(void *const *)(mC439 - 8)) : NULL;
+          uint64_t sz439 = (vwt439 && pageMapped((const char *)vwt439 + 0x48))
+              ? *(const uint64_t *)((const char *)vwt439 + 0x40) : 0;
+          g_c2Dest439 = xr9[8]; g_c2Scr439 = 0; g_c2Copy439 = 0;
+          if (sz439 && sz439 <= 0x10000) {
+            g_c2Scr439 = (uint64_t)malloc(16384);
+            if (g_c2Scr439) {
+              g_c2Copy439 = sz439 < 16384 ? sz439 : 16384;
+              xr9[8] = g_c2Scr439;
+            }
+          }
+          {
+            int fd439 = decLogFd();
+            if (fd439 >= 0) {
+              char buf439[256];
+              int n439 = snprintf(buf439, sizeof(buf439),
+                  "C2REDIR439 dest=%p scr=%llx sz=%llx meta=%p x1=%p\n",
+                  (void *)g_c2Dest439, (unsigned long long)g_c2Scr439,
+                  (unsigned long long)sz439, (void *)mC439, (void *)xr9[1]);
+              if (n439 > 0)
+                (void)write(fd439, buf439, (size_t)n439);
+            }
+          }
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = pc9 - 0x18f618cULL + 0x18e508cULL;
+        } else if (isC2Ret) {
+          if (g_c2Scr439 && g_c2Dest439) {
+            memcpy((void *)g_c2Dest439, (const void *)g_c2Scr439, (size_t)g_c2Copy439);
+            free((void *)g_c2Scr439);
+            g_c2Dest439 = 0; g_c2Scr439 = 0; g_c2Copy439 = 0;
+          }
+          xr9[0] = xr9[23]; /* mov x0,x23 */
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else if (off9 == 0x190e608ULL) {
           g_stateMeta425 = xr9[2]; /* touchlog425: remember State meta */
           uc9->uc_mcontext->__ss.__lr = pc9 + 4;
