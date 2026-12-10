@@ -623,7 +623,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   static uint64_t lrBudgetKeys[32];
   static volatile int lrBudgetCounts[32];
   static volatile sig_atomic_t lrBudgetNext;
-  if (uctx && sig != SIGABRT && ++skipCount <= 1000000) {
+  if (uctx && ++skipCount <= 1000000) { /* touchlog239: was sig!=SIGABRT (abort rescue dead code) */
     ucontext_t *uc = (ucontext_t *)uctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc;
     uint64_t lr = uc->uc_mcontext->__ss.__lr;
@@ -833,7 +833,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           uint64_t nextA = *(const uint64_t *)fA;
           uint64_t rA = hStrip(*(const uint64_t *)(fA + 8));
           const struct imgRange *riA = rA ? imgLookup(rA) : NULL;
-          if (riA && strstr(riA->name, "libswiftCore") && !fbPcA) {
+          /* touchlog239: track first APP frame (not first core —
+           * landing in getCache unreachable wrapper re-traps). */
+          if (riA && strstr(riA->name, "OpenCode.app/OpenCode") && !fbPcA) {
             fbPcA = rA;
             fbNextA = nextA;
             fbFA = fA;
@@ -861,8 +863,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             break;
           fA = nextA;
         }
-        /* touchlog212: fallback -- pop to first libswiftCore frame
-         * (swift_once/builder caller for dispatch traps). */
+        /* touchlog239: fallback -- pop to first APP frame found
+         * above (return after the aborting call; object leaked). */
         if (fbPcA) {
           static volatile sig_atomic_t abortLeft2 = 16;
           if (abortLeft2 > 0) {
@@ -2323,6 +2325,9 @@ static void dsDestroyVWT(void *obj) {
   if (fn)
     ((void (*)(void *))fn)(obj);
 }
+/* touchlog239: fakeKVmeta values live INLINE in DS tail arrays;
+ * destroy must not deallocObject them (heap corruption). No-op. */
+static void kvNoopDestroy(void *obj) { (void)obj; }
 static void *dsCopyVWT(void *dest, const void *src, const void *self) {
   (void)self;
   memcpy(dest, src, 56);
@@ -2396,7 +2401,7 @@ static const void *fakeKVmeta(uint64_t sz) {
   }
   unsigned char *meta = buf + 16;
   memcpy(vwt, av, 0x60);
-  *(void **)(vwt + 0x08) = (void *)dsDestroyVWT;
+  *(void **)(vwt + 0x08) = (void *)kvNoopDestroy; /* touchlog239 */
   *(void **)(vwt + 0x10) = (void *)dsCopyVWT;
   *(void **)(vwt + 0x18) = (void *)dsCopyVWT;
   *(void **)(vwt + 0x20) = (void *)dsCopyVWT;
