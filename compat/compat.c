@@ -9677,6 +9677,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
                                      uintptr_t numFields, void *fieldTypes,
                                      void *fieldOffsets) {
   (void)flags;
+  return 0; /* touchlog502 R1 A/B: manual-init disabled (zombie-diff) */
   {
     static volatile sig_atomic_t mcLeft = 20;
     if (mcLeft > 0) {
@@ -9827,6 +9828,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
 static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets) {
+  return 0; /* touchlog502 R1 A/B: manual-init disabled */
   if (!self || !fieldTypes || !fieldOffsets || numFields > 1024)
     return 0;
   int ours = 0;
