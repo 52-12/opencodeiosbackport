@@ -837,7 +837,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               slKeys418[s418] = r351;
               slCounts418[s418] = 0;
             }
-            if (++slCounts418[s418] > 40) {
+            if (++slCounts418[s418] > 400) { /* touchlog527: 40->400 experiment (carousel exhaust?) */
               int _fdD418 = decLogFd();
               if (_fdD418 >= 0) {
                 char _bD418[192];
