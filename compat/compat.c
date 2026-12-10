@@ -1031,6 +1031,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   }
   /* touchlog392: probes at 190e558 / 18e508c entries + blr copy sites
    * (BIN_PATCH brk). Log VWT size vs witness, emulate stp/blr. */
+  /* touchlog400: lr/fp shadow for 18e508c ret (frame smashed by deep
+   * completer-subtree overflow -> lr=0 at ret). */
+  static struct { uint64_t sp, lr, fp; } shad400[16];
+  static int shad400N;
   if (sig == SIGTRAP && uctx) {
     ucontext_t *uc9 = (ucontext_t *)uctx;
     uint64_t pc9 = hStrip(uc9->uc_mcontext->__ss.__pc);
@@ -1082,6 +1086,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         }
         if (isEntry9) {
+          /* touchlog400: shadow return lr/fp keyed by entry sp */
+          if (shad400N < 16) {
+            shad400[shad400N].sp = uc9->uc_mcontext->__ss.__sp;
+            shad400[shad400N].lr = uc9->uc_mcontext->__ss.__lr;
+            shad400[shad400N].fp = uc9->uc_mcontext->__ss.__fp;
+            shad400N++;
+          }
           /* emulate stp x28,x27,[sp,#-0x60]! */
           uint64_t nsp9 = uc9->uc_mcontext->__ss.__sp - 0x60;
           *(uint64_t *)(nsp9) = xr9[28];
@@ -1116,6 +1127,25 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 (unsigned long long)uc9->uc_mcontext->__ss.__sp);
             if (n9c > 0)
               (void)write(fd9c, buf9c, (size_t)n9c);
+          }
+          /* touchlog400: restore shadowed lr/fp if smashed to 0 */
+          if (!uc9->uc_mcontext->__ss.__lr) {
+            for (int si400 = 0; si400 < shad400N; si400++) {
+              if (shad400[si400].sp == uc9->uc_mcontext->__ss.__sp) {
+                uc9->uc_mcontext->__ss.__lr = shad400[si400].lr;
+                uc9->uc_mcontext->__ss.__fp = shad400[si400].fp;
+                int fdS = decLogFd();
+                if (fdS >= 0) {
+                  char bufS[160];
+                  int nS = snprintf(bufS, sizeof(bufS), "SHADRESTORE400 lr=%llx fp=%llx\n",
+                      (unsigned long long)shad400[si400].lr,
+                      (unsigned long long)shad400[si400].fp);
+                  if (nS > 0)
+                    (void)write(fdS, bufS, (size_t)nS);
+                }
+                break;
+              }
+            }
           }
           uc9->uc_mcontext->__ss.__pc =
               (uint64_t)strip_pac((void *)uc9->uc_mcontext->__ss.__lr);
