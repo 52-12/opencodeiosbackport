@@ -389,10 +389,18 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         int _fdP = decLogFd();
         if (_fdP >= 0) {
           char _bP[256];
+          uint64_t x0P = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[0];
+          uint64_t x1P = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[1];
+          uint64_t lkP = (x0P && pageMapped((const void *)x0P))
+                             ? *(const uint64_t *)x0P
+                             : 0;
           int _nP = snprintf(_bP, sizeof(_bP),
-                             "PLATSLED sig=%d off=%llx lr=%p\n", sig,
+                             "PLATSLED sig=%d off=%llx lr=%p x0=%llx x1=%llx lk=%llx\n", sig,
                              (unsigned long long)offP,
-                             (void *)((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+                             (void *)((ucontext_t *)uctx)->uc_mcontext->__ss.__lr,
+                             (unsigned long long)x0P,
+                             (unsigned long long)x1P,
+                             (unsigned long long)lkP);
           if (_nP > 0)
             (void)write(_fdP, _bP, (size_t)_nP);
         }
