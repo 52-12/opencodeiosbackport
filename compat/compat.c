@@ -11459,7 +11459,18 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         allowComplete536 = 1;
     }
   }
-  if ((!r.meta || !metaUsable(r.meta)) && allowComplete536) {
+  /* touchlog538: also complete when r.meta usable-kind but VWT size 0
+   * (pattern clone consumers read size 0 -- modcontent.md path 4) */
+  int needComplete538 = (!r.meta || !metaUsable(r.meta));
+  if (!needComplete538 && allowComplete536 && r.meta &&
+      pageMapped(r.meta) && pageMapped((const char *)r.meta - 8)) {
+    uint64_t v538 = (uint64_t)(uintptr_t)strip_pac(
+        *(const void *const *)((const char *)r.meta - 8));
+    if (v538 && pageMapped((const void *)(v538 + 0x40)) &&
+        *(const uint64_t *)(v538 + 0x40) == 0)
+      needComplete538 = 1;
+  }
+  if (needComplete538 && allowComplete536) {
     /* CompletionFunction-based completion (ppc path): allocate canonical
      * per pattern bounds, write headers + args, call completer. Guarded;
      * falls through to hybrid/Any on any failure.
