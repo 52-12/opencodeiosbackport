@@ -5408,6 +5408,31 @@ static const void *kpRecoverStaticPattern(uint64_t lr) {
   if (direct)
     return direct;
   /* touchlog327: FP-walk to app frames */
+  {
+    static volatile sig_atomic_t fpwLeft = 4;
+    if (fpwLeft > 0) {
+      fpwLeft--;
+      int _fdW = decLogFd();
+      if (_fdW >= 0) {
+        char _bW[512];
+        int _pW = snprintf(_bW, sizeof(_bW), "FPWALK");
+        uint64_t fw = (uint64_t)__builtin_frame_address(0);
+        for (int h = 0; h < 10 && fw && pageMapped((void *)fw) &&
+                        pageMapped((void *)(fw + 8)) && _pW < 480;
+             h++) {
+          uint64_t rw = hStrip(*(const uint64_t *)(fw + 8));
+          const struct imgRange *riw = rw ? imgLookup(rw) : NULL;
+          _pW += snprintf(_bW + _pW, sizeof(_bW) - _pW, " %s+%llx", riw ? riw->name : "?", (unsigned long long)(riw ? rw - riw->base : rw));
+          uint64_t nw = *(const uint64_t *)fw;
+          if (!nw || nw <= fw)
+            break;
+          fw = nw;
+        }
+        (void)write(_fdW, _bW, (size_t)_pW < sizeof(_bW) ? (size_t)_pW : sizeof(_bW) - 1);
+        (void)write(_fdW, "\n", 1);
+      }
+    }
+  }
   uint64_t fp = (uint64_t)__builtin_frame_address(0);
   for (int hop = 0; hop < 20 && fp && pageMapped((void *)fp) &&
                     pageMapped((void *)(fp + 8));
