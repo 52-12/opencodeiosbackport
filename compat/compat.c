@@ -1409,10 +1409,42 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fdD, _mD, strlen(_mD));
                   }
                 }
-                /* touchlog235: do NOT pc:=lr here (deep sp -> epilogue
-                 * pair-rotated pop -> sled, seg191). Fall through to
-                 * FP-unwind tier below: pops dealloc frames to app
-                 * caller (object leaked, no free). */
+                /* touchlog236: validated FP-pop right here (235
+                 * fallthrough was a no-op: goto notWalker skips the
+                 * FP tier and generic pc:=lr re-sleds, seg194).
+                 * Walk fp chain; land at first app-image return
+                 * (object leaked, no free, no compat epilogue). */
+                {
+                  uint64_t fD = uc->uc_mcontext->__ss.__fp;
+                  uint64_t pfD = 0;
+                  int triesD = 0;
+                  while (fD && triesD++ < 48 && pageMapped((void *)fD) &&
+                         pageMapped((void *)(fD + 8))) {
+                    uint64_t nextD = *(const uint64_t *)fD;
+                    uint64_t rD = hStrip(*(const uint64_t *)(fD + 8));
+                    const struct imgRange *riD = rD ? imgLookup(rD) : NULL;
+                    if (riD && strstr(riD->name, "OpenCode.app/OpenCode")) {
+                      uc->uc_mcontext->__ss.__pc = rD;
+                      uc->uc_mcontext->__ss.__sp = fD + 16;
+                      uc->uc_mcontext->__ss.__fp = nextD;
+                      uc->uc_mcontext->__ss.__lr = rD;
+                      uc->uc_mcontext->__ss.__x[0] = 0;
+                      uc->uc_mcontext->__ss.__x[1] = 0xFF;
+                      if (pfD && pageMapped((void *)(pfD - 0x10))) {
+                        uc->uc_mcontext->__ss.__x[19] =
+                            *(const uint64_t *)(pfD - 8);
+                        uc->uc_mcontext->__ss.__x[20] =
+                            *(const uint64_t *)(pfD - 0x10);
+                      }
+                      decInHandler = 0;
+                      return;
+                    }
+                    if (!nextD || nextD <= fD)
+                      break;
+                    pfD = fD;
+                    fD = nextD;
+                  }
+                }
               }
             }
           }
