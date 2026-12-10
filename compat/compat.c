@@ -11764,13 +11764,7 @@ static mcAccFn540 realMC540(void) {
                                "$s7SwiftUI15ModifiedContentVMa"};
     for (int i540 = 0; i540 < 2 && !f540; i540++)
       f540 = (mcAccFn540)dlsym(RTLD_NEXT, names540[i540]);
-    if (!f540) {
-      void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
-                          "SwiftUI",
-                          RTLD_LAZY);
-      for (int i540 = 0; i540 < 2 && !f540; i540++)
-        if (h540) f540 = (mcAccFn540)dlsym(h540, names540[i540]);
-    }
+    /* touchlog546: dlopen fallback removed (early-init hang suspect) */
     int _fd541 = decLogFd();
     if (_fd541 >= 0) {
       char _b541[160];
@@ -11797,6 +11791,22 @@ __attribute__((used)) static struct MetaResp compat_mcVMa540(
 static struct MetaResp compat_mcVMa540(uintptr_t req,
                                        const void *const *args) {
   static __thread int inMC540;
+  /* touchlog546: entry log (binding verification) */
+  {
+    static volatile sig_atomic_t mcEntLeft = 8;
+    if (mcEntLeft > 0) {
+      mcEntLeft--;
+      int _fdE546 = decLogFd();
+      if (_fdE546 >= 0) {
+        char _bE546[160];
+        int _nE546 = snprintf(_bE546, sizeof(_bE546),
+            "MCENTRY546 req=%llx args=%p in=%d\n",
+            (unsigned long long)req, (const void *)args, inMC540);
+        if (_nE546 > 0)
+          (void)write(_fdE546, _bE546, (size_t)_nE546);
+      }
+    }
+  }
   struct MetaResp rr540 = {NULL, 1};
   mcAccFn540 real540 = realMC540();
   if (!real540) {
@@ -11842,14 +11852,14 @@ static struct MetaResp compat_mcVMa540(uintptr_t req,
   /* size-0 / unusable: complete with caller args (DSC completer) */
   const void *done540 = NULL;
   {
-    void *h540 = dlopen("/System/Library/Frameworks/SwiftUI.framework/"
-                        "SwiftUI",
-                        RTLD_LAZY);
     const void *desc540 = NULL;
-    if (h540) {
+    {
       typedef const void *(*mcDescFn540)(void);
       mcDescFn540 df540 = (mcDescFn540)dlsym(
-          h540, "_$s7SwiftUI15ModifiedContentVMn");
+          RTLD_NEXT, "_$s7SwiftUI15ModifiedContentVMn");
+      if (!df540)
+        df540 = (mcDescFn540)dlsym(RTLD_NEXT,
+                                   "$s7SwiftUI15ModifiedContentVMn");
       if (df540) {
         sigjmp_buf _jbD540;
         sigjmp_buf *_prevD540 = decJmpPtr;
