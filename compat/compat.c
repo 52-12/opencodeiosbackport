@@ -5354,12 +5354,12 @@ static void gkpSlotPut(const void *pat, uint64_t ah, const void *kp, int bad) {
       return;
     }
 }
-/* touchlog325: recover intended static pattern from caller return
- * address (heap weak-box misdirected to getKeyPath, seg361 RCA).
- * Backward scan for adrp/add (or mov) materializing x0 within 64B
- * before lr; validate candidate header + refs. */
-static const void *kpRecoverStaticPattern(uint64_t lr) {
-  if (!lr || !pageMapped((const void *)(lr - 512)))
+/* touchlog325/327: recover intended static pattern. Call chain:
+ * app fn -> PLT -> core impl -> compat hook -> common. FP-walk to
+ * app frames; backward-scan each app return site for adrp/add/mov
+ * materializing x0 (pattern arg); validate header sanity. */
+static const void *kpScanForPattern(uint64_t lr) {
+  if (!lr || lr < 512 || !pageMapped((const void *)(lr - 512)))
     return NULL;
   uint64_t pageReg[32];
   for (int i = 0; i < 32; i++)
@@ -5402,6 +5402,29 @@ static const void *kpRecoverStaticPattern(uint64_t lr) {
       (bh & 0xFFFFFFu) > 0x10000u)
     return NULL;
   return found;
+}
+static const void *kpRecoverStaticPattern(uint64_t lr) {
+  const void *direct = kpScanForPattern(lr);
+  if (direct)
+    return direct;
+  /* touchlog327: FP-walk to app frames */
+  uint64_t fp = (uint64_t)__builtin_frame_address(0);
+  for (int hop = 0; hop < 20 && fp && pageMapped((void *)fp) &&
+                    pageMapped((void *)(fp + 8));
+       hop++) {
+    uint64_t r = hStrip(*(const uint64_t *)(fp + 8));
+    const struct imgRange *ri = r ? imgLookup(r) : NULL;
+    if (ri && strstr(ri->name, "OpenCode.app/OpenCode")) {
+      const void *cand = kpScanForPattern(r);
+      if (cand)
+        return cand;
+    }
+    uint64_t nxt = *(const uint64_t *)fp;
+    if (!nxt || nxt <= fp)
+      break;
+    fp = nxt;
+  }
+  return NULL;
 }
 static const void *compat_getKeyPathCommon(const void *pattern,
                                            const void *arguments,
