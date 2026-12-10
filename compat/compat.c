@@ -10608,6 +10608,7 @@ static struct MetaResp gmGuardReturn(const void *desc,
   struct MetaResp rr297 = {anyMetadata(), 1};
   if (!real_genericMetaFn || !desc)
     return rr297;
+  return rr297; /* touchlog509 R2 A/B: gmGuardReturn short-circuit */
   if (gmGuardDepth > 3) { /* touchlog419/420: depth cap -> decoder
                              * manual-complete first (compInFlight breaker
                              * bounds completer recursion), else hybrid
