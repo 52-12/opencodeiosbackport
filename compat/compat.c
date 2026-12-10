@@ -7029,6 +7029,34 @@ void swift_endAccess(void *buffer) {
   (void)buffer;
   (void)real_endAccessFn;
 }
+/* touchlog297: guard return = real pattern via non-blocking
+ * builder request 0x101 (bit8 NonBlocking) + Incomplete(1).
+ * Any-meta return fault-loops completer (wrong VWT/descriptor)
+ * and skip-wait spins core await. Depth-bounded: nested guard
+ * returns Any+Incomplete (non-blocking completer suspends). */
+static __thread int gmGuardDepth;
+static struct MetaResp gmGuardReturn(const void *desc,
+                                     const void *const *args) {
+  struct MetaResp rr297 = {anyMetadata(), 1};
+  if (gmGuardDepth > 0 || !real_genericMetaFn || !desc)
+    return rr297;
+  gmGuardDepth++;
+  sigjmp_buf _jbG;
+  decPadPush(&_jbG);
+  if (sigsetjmp(_jbG, 1) == 0) {
+    struct MetaResp rp = real_genericMetaFn(0x101, args, desc);
+    decPadPop();
+    gmGuardDepth--;
+    if (rp.meta) {
+      rp.state = 1; /* Incomplete: pattern exchange */
+      return rp;
+    }
+    return rr297;
+  }
+  decPadPop();
+  gmGuardDepth--;
+  return rr297;
+}
 /* touchlog293: GM in-flight re-entry guard. Re-entrant same-key
  * GKP from inside a completer self-awaits forever in core
  * (seg296/299 spin core+0x3e7644). Return Any+Incomplete instead. */
@@ -7092,7 +7120,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
               (void)write(_fdR2, _bR2, (size_t)_nR2);
           }
         }
-        struct MetaResp rre295 = {anyMetadata(), 0}; /* touchlog296: Complete (Incomplete loops core await forever) */
+        struct MetaResp rre295 = gmGuardReturn(desc, args); /* touchlog297 */
         return rre295;
       }
       int slot295 = gmFlyENext++ & 31;
@@ -7231,7 +7259,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         (void)write(_fdR, _mR, strlen(_mR));
       }
     }
-    struct MetaResp rre = {anyMetadata(), 0}; /* touchlog296 */
+    struct MetaResp rre = gmGuardReturn(desc, args); /* touchlog297 */
     return rre;
   }
   sigjmp_buf _jb;
@@ -7306,7 +7334,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * state=Incomplete so accessors defer, not Any+Complete. */
     int gmIdx1 = gmFlyPush(desc, args); /* touchlog293 */
     if (gmIdx1 == -2) {
-      struct MetaResp rre1 = {anyMetadata(), 0}; /* touchlog296 */
+      struct MetaResp rre1 = gmGuardReturn(desc, args); /* touchlog297 */
       return rre1;
     }
     sigjmp_buf _jb4;
@@ -7334,7 +7362,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * dependency graph settles. */
     int gmIdx2 = gmFlyPush(desc, args); /* touchlog293 */
     if (gmIdx2 == -2) {
-      struct MetaResp rre2 = {anyMetadata(), 0}; /* touchlog296 */
+      struct MetaResp rre2 = gmGuardReturn(desc, args); /* touchlog297 */
       return rre2;
     }
     for (int attempt = 0; attempt < 2 && r.meta && !metaUsable(r.meta);
