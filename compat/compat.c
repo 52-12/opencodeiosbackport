@@ -9039,9 +9039,25 @@ static struct MetaResp gmGuardReturn(const void *desc,
   struct MetaResp rr297 = {anyMetadata(), 1};
   if (!real_genericMetaFn || !desc)
     return rr297;
-  if (gmGuardDepth > 3) { /* touchlog419: depth cap -> one-shot hybrid
-                             * Complete (Any+Incomplete loops caller,
-                             * seg418 SELFLOOPDIE) */
+  if (gmGuardDepth > 3) { /* touchlog419/420: depth cap -> decoder
+                             * manual-complete first (compInFlight breaker
+                             * bounds completer recursion), else hybrid
+                             * Complete (Any+Incomplete loops caller). */
+    {
+      sigjmp_buf _jbD420;
+      decPadPush(&_jbD420);
+      const void *done420 = NULL;
+      if (sigsetjmp(_jbD420, 1) == 0) {
+        done420 = compat_completeGeneric(desc, args, NULL);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+      if (done420 && metaUsable(done420)) {
+        struct MetaResp rd420 = {done420, 0};
+        return rd420;
+      }
+    }
     sigjmp_buf _jbH419;
     decPadPush(&_jbH419);
     struct MetaResp rp419 = {NULL, 1};
