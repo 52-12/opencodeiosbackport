@@ -2642,8 +2642,17 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (lrImgB) {
               brk1Left--;
               uint64_t *xrB = uc->uc_mcontext->__ss.__x;
-              for (int riB = 0; riB < 10; riB++)
-                xrB[19 + riB] = *(const uint64_t *)(fpB - 8 - riB * 8);
+              /* touchlog497: canonical slot map (121 prologue):
+               * x19@fp-0x10 x20@fp-8 x21@fp-0x20 x22@fp-0x18
+               * x23@fp-0x30 x24@fp-0x28 x25@fp-0x40 x26@fp-0x38 */
+              xrB[19] = *(const uint64_t *)(fpB - 0x10);
+              xrB[20] = *(const uint64_t *)(fpB - 0x08);
+              xrB[21] = *(const uint64_t *)(fpB - 0x20);
+              xrB[22] = *(const uint64_t *)(fpB - 0x18);
+              xrB[23] = *(const uint64_t *)(fpB - 0x30);
+              xrB[24] = *(const uint64_t *)(fpB - 0x28);
+              xrB[25] = *(const uint64_t *)(fpB - 0x40);
+              xrB[26] = *(const uint64_t *)(fpB - 0x38);
               xrB[0] = (uint64_t)anyMetadata();
               int _fdB = decLogFd();
               if (_fdB >= 0) {
