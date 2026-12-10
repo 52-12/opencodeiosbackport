@@ -1565,3 +1565,27 @@ Device currently: touchlog104 installed.
   real init vs manual for same desc) and fix manual
   layout computation (field sizes from canonical VWTs).
 - Deep segs 1400-2950 lines; winctx still 0.
+
+## touchlog330-340 (exit hooks removed; VWT sizes)
+- 330: exit interposers restored for KPWALK trace;
+  331: full-sret zero/decLogFd retry/SA_NODEFER;
+  332: exit interposers removed permanently (never
+  fired; tiny-death regression 317-331 era).
+- 333: fabricate from commonest static pattern
+  (0xb13640) for unrecovered bogus. 334: symbolic
+  refs via mangled interposer. FABFAIL: abandon-branch
+  patterns are metas (w0=0x200), not patterns.
+- 335/336: recovery scan 4KB all-candidates, main-exe
+  only. Recovers sometimes; impl(rec) succeeds but
+  downstream wild pc=0 (wrong-leaf kp).
+- 337: SUBSCBAIL (Dictionary scan helper bail).
+- 338: per-pointer objValid (VWT sanity), drop cache.
+- 339: LOCKBOGUS skip plat+0x23bc (resumes into fault).
+- 340: manualFieldSize from [tl-8]+0x40 VWT size:
+  still garbage (2824/2840) -- pattern VWTs are
+  placeholders; correct sizes need canonical metas
+  via decoder for field types. MANUALINIT LockIsolated
+  size=88 unaffected (clamp path).
+- Dominant deaths: (a) KPWALK-2 -> wrapper release
+  silent death, (b) DSC samepc sled 0x1a47e637c after
+  walker ok=0 + bogus lock. winctx probes still 0.
