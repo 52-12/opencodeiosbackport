@@ -598,6 +598,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           }
         } else {
           xrZ[9] = (szZ == ~0ULL) ? 0 : szZ;
+          /* touchlog552: hit log (site reachability) */
+          static volatile sig_atomic_t mcHitLeft = 24;
+          if (mcHitLeft > 0) {
+            mcHitLeft--;
+            int _fdH = decLogFd();
+            if (_fdH >= 0) {
+              char _bH[200];
+              int _nH = snprintf(_bH, sizeof(_bH),
+                  "MCSZHIT552 site=%llx meta=%p sz=%llx\n",
+                  (unsigned long long)offZ, metaZ,
+                  (unsigned long long)xrZ[9]);
+              if (_nH > 0)
+                (void)write(_fdH, _bH, (size_t)_nH);
+            }
+          }
         }
         _ucZ->uc_mcontext->__ss.__pc = pcZ + 4;
         decInHandler = 0;
