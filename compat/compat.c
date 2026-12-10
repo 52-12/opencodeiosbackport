@@ -313,6 +313,16 @@ static int imgNameContains(uintptr_t addr, const char *sub) {
 static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
                                      uintptr_t numFields, void *fieldTypes,
                                      void *fieldOffsets);
+static void sbailLog399(int why, void *self, uintptr_t idx, const void *aux) {
+  static volatile sig_atomic_t sbLeft = 40;
+  if (sbLeft <= 0) return;
+  sbLeft--;
+  int fdB = decLogFd();
+  if (fdB < 0) return;
+  char bufB[224];
+  int nB = snprintf(bufB, sizeof(bufB), "SBAIL399 why=%d self=%p idx=%llu aux=%p\n", why, self, (unsigned long long)idx, aux);
+  if (nB > 0) (void)write(fdB, bufB, (size_t)nB);
+}
 static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
@@ -4043,6 +4053,21 @@ uint32_t compat_manualLayoutEx398;
 void compat_writeLayoutSret(void *sret) {
   if (!sret || !pageMapped((const char *)sret + 24))
     return;
+  {
+    static volatile sig_atomic_t swLeft = 24;
+    if (swLeft > 0) {
+      swLeft--;
+      int fdW = decLogFd();
+      if (fdW >= 0) {
+        char bufW[192];
+        int nW = snprintf(bufW, sizeof(bufW), "SRETWRITE sret=%p sz=%llx st=%llx fl=%x ex=%x\n",
+            sret, (unsigned long long)compat_manualLayoutSz398,
+            (unsigned long long)compat_manualLayoutSt398,
+            compat_manualLayoutFl398, compat_manualLayoutEx398);
+        if (nW > 0) (void)write(fdW, bufW, (size_t)nW);
+      }
+    }
+  }
   *(uint64_t *)sret = compat_manualLayoutSz398;
   *(uint64_t *)((char *)sret + 8) = compat_manualLayoutSt398;
   *(uint32_t *)((char *)sret + 16) = compat_manualLayoutFl398;
@@ -8033,6 +8058,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
   *(uint32_t *)(canon + 48) = (uint32_t)offset;
   *(uint16_t *)(canon + 52) = (uint16_t)(maxAlign - 1);
   stashManLay(canon, offset, maxAlign - 1, 0, 0, 1); /* touchlog394 */
+  { static volatile sig_atomic_t csLeft399 = 12; if (csLeft399 > 0) { csLeft399--; int fdC = decLogFd(); if (fdC >= 0) { char bufC[192]; int nC = snprintf(bufC, sizeof(bufC), "MANLAYSTASH-C canon=%p off=%llu\n", canon, (unsigned long long)offset); if (nC > 0) (void)write(fdC, bufC, (size_t)nC); } } } /* touchlog399 */
   int fd = decLogFd();
   if (fd >= 0) {
     char buf[256];
@@ -8079,14 +8105,11 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
    * cyclic deps (seg314 frame01=_swift_initStructMetadata). */
   if (!ours && self && !imgLookup((uint64_t)self))
     ours = 2;
-  if (!ours)
-    return 0;
+  if (!ours) { sbailLog399(1, self, 0, NULL); return 0; }
   unsigned char *canon = (unsigned char *)self;
-  if (!pageMapped(canon) || !pageMapped(canon - 8))
-    return 0;
+  if (!pageMapped(canon) || !pageMapped(canon - 8)) { sbailLog399(2, self, 0, NULL); return 0; }
   void *tmpl = *(void **)(canon - 8);
-  if (!tmpl || !pageMapped(tmpl) || !pageMapped((const char *)tmpl + 0x58))
-    return 0;
+  if (!tmpl || !pageMapped(tmpl) || !pageMapped((const char *)tmpl + 0x58)) { sbailLog399(3, self, 0, tmpl); return 0; }
   const void *const *fts = (const void *const *)fieldTypes;
   uint32_t *foffs = (uint32_t *)fieldOffsets;
   if (!pageMapped(fts) || !pageMapped(foffs))
