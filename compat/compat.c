@@ -6093,6 +6093,33 @@ void compat_releaseGuarded(void *p) {
             }
           }
         } else {
+          /* touchlog357: placeholder VWT destroy fn may be null/
+           * garbage -> pc=0 wild call. Skip release (leak) if the
+           * destroy witness is not mapped code. */
+          const void *isa357 =
+              (const void *)strip_pac(*(void *const *)p);
+          const void *vwt357 =
+              isa357 && pageMapped((const char *)isa357 - 8)
+                  ? (const void *)strip_pac(
+                        *(void *const *)((const char *)isa357 - 8))
+                  : NULL;
+          const void *dfn357 =
+              vwt357 && pageMapped(vwt357)
+                  ? (const void *)strip_pac(
+                        *(void *const *)((const char *)vwt357 + 8))
+                  : NULL;
+          if (!dfn357 || !pageMapped(dfn357)) {
+            static volatile sig_atomic_t relBdLeft = 16;
+            if (relBdLeft > 0) {
+              relBdLeft--;
+              int _fdRB = decLogFd();
+              if (_fdRB >= 0) {
+                const char *_mRB = "RELSKIP-BADDESTROY\n";
+                (void)write(_fdRB, _mRB, strlen(_mRB));
+              }
+            }
+            return;
+          }
           relMark(p);
           fn(p);
         }
