@@ -661,6 +661,50 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     lastPc = pc;
     lastLr = lr;
+    /* touchlog210: malloc-corruption abort rescue. abort() from
+     * free()/deallocObject on garbage pointers (wrong-offset DS
+     * entries) reaches handler as SIGABRT at libsystem_kernel
+     * abort stub (off 0x7200). FP-walk to the deallocObject
+     * epilogue return (+0x3da134 in libswiftCore) and resume
+     * there -- the free is simply skipped (leak), heap stays
+     * usable. Guarded cases still GUARDLJ-abandon above. */
+    if (sig == SIGABRT && uctx) {
+      uint64_t spcA = hStrip(pc);
+      const struct imgRange *kernA = imgLookup(spcA);
+      if (kernA && strstr(kernA->name, "libsystem_kernel") &&
+          (spcA - kernA->base) == 0x7200ULL) {
+        uint64_t fA = uc->uc_mcontext->__ss.__fp;
+        int triesA = 0;
+        while (fA && triesA++ < 48 && pageMapped((void *)fA) &&
+               pageMapped((void *)(fA + 8))) {
+          uint64_t nextA = *(const uint64_t *)fA;
+          uint64_t rA = hStrip(*(const uint64_t *)(fA + 8));
+          const struct imgRange *riA = rA ? imgLookup(rA) : NULL;
+          if (riA && strstr(riA->name, "libswiftCore") &&
+              (rA - riA->base) == 0x3da134ULL) {
+            static volatile sig_atomic_t abortLeft = 16;
+            if (abortLeft > 0) {
+              abortLeft--;
+              int _fdA = decLogFd();
+              if (_fdA >= 0) {
+                const char *_mA = "MALLOCABORTRESCUE\n";
+                (void)write(_fdA, _mA, strlen(_mA));
+              }
+            }
+            uc->uc_mcontext->__ss.__pc = rA;
+            uc->uc_mcontext->__ss.__sp = fA + 16;
+            uc->uc_mcontext->__ss.__fp = nextA;
+            uc->uc_mcontext->__ss.__lr = rA;
+            uc->uc_mcontext->__ss.__x[0] = 0;
+            decInHandler = 0;
+            return;
+          }
+          if (!nextA || nextA <= fA)
+            break;
+          fA = nextA;
+        }
+      }
+    }
     /* FP-unwind for KP walker traps/faults inside libswiftCore: return
      * from the whole walker to its external caller (x0=0) instead of
      * recursing on every trap (brk skip recurses; pc=lr loops). Outer
