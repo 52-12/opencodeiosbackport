@@ -326,6 +326,7 @@ static void sbailLog399(int why, void *self, uintptr_t idx, const void *aux) {
 static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
+uint64_t g_takeDest401, g_takeScr401, g_takeCopy401; /* touchlog401 */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
   {
@@ -1047,7 +1048,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isLdrsw9 = (off9 == 0x18e51c0ULL); /* ldrsw x8,[x0,#0x24] */
       int isRet9 = (off9 == 0x18e51f8ULL);   /* ret */
       int isMov9 = (off9 == 0x190e94cULL);   /* mov x0,x23 */
-      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9) {
+      int isTake9 = (off9 == 0x18e51acULL);  /* blr take into B1 */
+      int isMovB0 = (off9 == 0x18e51b0ULL);  /* mov x0,#0 after take */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9 || isTake9 || isMovB0) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1151,6 +1154,68 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               (uint64_t)strip_pac((void *)uc9->uc_mcontext->__ss.__lr);
         } else if (isMov9) {
           xr9[0] = xr9[23];
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (isTake9) {
+          /* touchlog401: take dest=B1 (caller stack buf sized by
+           * meta_dep VWT) src=buf27 meta=x2. If [x2vwt+0x40] exceeds
+           * available B1 space (caller_fp-0x140 - dest), redirect to
+           * scratch + copyback at 51b0. */
+          static uint64_t takeDest401, takeScr401, takeCopy401;
+          uint64_t mT = xr9[2];
+          const void *vwtT = (mT && pageMapped((const void *)(mT - 8)))
+              ? (const void *)strip_pac(*(void *const *)(mT - 8)) : NULL;
+          uint64_t szT = (vwtT && pageMapped((const char *)vwtT + 0x48))
+              ? *(const uint64_t *)((const char *)vwtT + 0x40) : 0;
+          uint64_t fpT = uc9->uc_mcontext->__ss.__fp;
+          uint64_t cfpT = (fpT && pageMapped((const void *)fpT))
+              ? *(const uint64_t *)fpT : 0;
+          uint64_t availT = szT;
+          if (cfpT && cfpT > xr9[0] + 0x140)
+            availT = (cfpT - 0x140) - xr9[0];
+          int fdT = decLogFd();
+          if (fdT >= 0) {
+            char bufT[384];
+            int nT = snprintf(bufT, sizeof(bufT),
+                "TAKE401 dest=%p meta=%p sz=%llx avail=%llx wit=%llx cfp=%llx\n",
+                (void *)xr9[0], (void *)mT, (unsigned long long)szT,
+                (unsigned long long)availT, (unsigned long long)xr9[8],
+                (unsigned long long)cfpT);
+            if (nT > 0)
+              (void)write(fdT, bufT, (size_t)nT);
+          }
+          takeDest401 = 0; takeScr401 = 0; takeCopy401 = 0;
+          if (szT > availT && availT >= 8) {
+            takeScr401 = (uint64_t)malloc(szT + 64);
+            if (takeScr401) {
+              takeDest401 = xr9[0];
+              takeCopy401 = availT;
+              xr9[0] = takeScr401;
+            }
+          }
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = (uint64_t)strip_pac((void *)xr9[8]);
+          /* stash for 51b0 via globals in outer scope: use static locals */
+          static uint64_t *pDest401 = &takeDest401;
+          (void)pDest401;
+          /* store into run-scope statics below via shad400 reuse: keep in file-statics */
+          extern uint64_t g_takeDest401, g_takeScr401, g_takeCopy401;
+          g_takeDest401 = takeDest401; g_takeScr401 = takeScr401; g_takeCopy401 = takeCopy401;
+        } else if (isMovB0) {
+          extern uint64_t g_takeDest401, g_takeScr401, g_takeCopy401;
+          if (g_takeScr401 && g_takeDest401) {
+            memcpy((void *)g_takeDest401, (const void *)g_takeScr401, (size_t)g_takeCopy401);
+            int fdT2 = decLogFd();
+            if (fdT2 >= 0) {
+              char bufT2[192];
+              int nT2 = snprintf(bufT2, sizeof(bufT2), "TAKE401CB dest=%p copy=%llx\n",
+                  (void *)g_takeDest401, (unsigned long long)g_takeCopy401);
+              if (nT2 > 0)
+                (void)write(fdT2, bufT2, (size_t)nT2);
+            }
+            free((void *)g_takeScr401);
+            g_takeDest401 = 0; g_takeScr401 = 0; g_takeCopy401 = 0;
+          }
+          xr9[0] = 0; /* mov x0,#0 */
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else {
           /* emulate blr x8 */
