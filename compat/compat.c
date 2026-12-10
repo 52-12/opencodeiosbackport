@@ -2779,6 +2779,81 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 uc->uc_mcontext->__ss.__x[0] = (uint64_t)zeroPage467;
                 uc->uc_mcontext->__ss.__pc =
                     riA->base + (varB467 ? 0x46FCULL : 0x4ADCULL);
+                /* touchlog484: closure-rerun -- closure's SetOutputValue
+                 * wrote to wrong node (ctx top garbage count=0), real
+                 * node bit4 stayed clear -> pf#1. Fix ctx top=attrID,
+                 * reconstruct closure-call regs, resume AG+0x46f0 so
+                 * closure commits the REAL value. Budget 4. */
+                int rerun484 = 0;
+                {
+                  static volatile sig_atomic_t ag484Left = 4;
+                  if (!varB467 && ag484Left > 0 && x22_467 &&
+                      pageMapped((const void *)(x22_467 + 0x30)) &&
+                      x26_467 && pageMapped((const void *)(x26_467 + 8))) {
+                    uint64_t attr484 = 0x1930;
+                    uint64_t xs484 = uc->uc_mcontext->__ss.__x[25];
+                    if (xs484 && pageMapped((const void *)xs484))
+                      attr484 =
+                          *(const uint32_t *)xs484;
+                    /* ctx top fix (keep chain link if mapped) */
+                    uint64_t ka484 =
+                        riA->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+                    uint64_t key484 = ~0ULL;
+                    if (pageMapped((const void *)ka484))
+                      key484 = *(const uint64_t *)ka484;
+                    int ctxOk484 = 0;
+                    if (key484 < 0x10000) {
+                      uint64_t tp484 = 0;
+                      __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp484));
+                      uint64_t sp484 = 0;
+                      if (tp484 &&
+                          pageMapped((const void *)(tp484 + key484 * 8)))
+                        sp484 = *(const uint64_t *)(tp484 + key484 * 8);
+                      uint64_t ctx484 = sp484 & ~1ULL;
+                      if (ctx484 &&
+                          pageMapped((const void *)(ctx484 + 0x68))) {
+                        static uint64_t agCtxArr484[8];
+                        uint64_t c10_484 =
+                            *(const uint64_t *)(ctx484 + 0x10);
+                        agCtxArr484[0] = attr484;
+                        *(uint64_t *)(ctx484 + 0x60) =
+                            (uint64_t)agCtxArr484;
+                        *(uint64_t *)(ctx484 + 0x68) = 1;
+                        if (!(c10_484 && pageMapped((const void *)c10_484)))
+                          *(uint64_t *)(ctx484 + 0x10) = 0;
+                        ctxOk484 = 1;
+                      }
+                    }
+                    if (ctxOk484) {
+                      ag484Left--;
+                      rerun484 = 1;
+                      uint64_t x0_484 = x26_467 +
+                          *(const uint32_t *)(x22_467 + 0x2c);
+                      uc->uc_mcontext->__ss.__x[0] = x0_484;
+                      uc->uc_mcontext->__ss.__x[1] = attr484;
+                      uc->uc_mcontext->__ss.__x[8] =
+                          *(const uint64_t *)(x22_467 + 0x10);
+                      uc->uc_mcontext->__ss.__x[20] =
+                          *(const uint64_t *)(x22_467 + 0x18);
+                      uc->uc_mcontext->__ss.__x[17] = 0x6990;
+                      uc->uc_mcontext->__ss.__pc = riA->base + 0x46F0ULL;
+                      int _fd484 = decLogFd();
+                      if (_fd484 >= 0) {
+                        char _b484[320];
+                        int _n484 = snprintf(_b484, sizeof(_b484),
+                            "AG484CLR left=%d x0=%llx x1=%llx x8=%llx x20=%llx node=%llx\n",
+                            (int)ag484Left,
+                            (unsigned long long)x0_484,
+                            (unsigned long long)attr484,
+                            (unsigned long long)uc->uc_mcontext->__ss.__x[8],
+                            (unsigned long long)uc->uc_mcontext->__ss.__x[20],
+                            (unsigned long long)x26_467);
+                        if (_n484 > 0)
+                          (void)write(_fd484, _b484, (size_t)_n484);
+                      }
+                    }
+                  }
+                }
                 /* touchlog472: size-guard -- seg471 silent death =
                  * SetOutputValue allocate_value malloc([meta+0x40])
                  * huge garbage -> jetsam. autda meta-8 (disc 0x2e3f),
@@ -2801,7 +2876,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                    * hit re-armed handler and LOG its identity). */
                   if (!(sz472 <= 0x10000ULL))
                     varC472 = 1;
-                  if (!varB467 && varC472 && x26_467 &&
+                  if (!varB467 && !rerun484 && varC472 && x26_467 &&
                       pageMapped((const void *)(x26_467 + 8))) {
                     uint32_t st472 = *(const uint32_t *)x26_467;
                     *(uint32_t *)x26_467 = (st472 & ~0x47u) | 0x10u;
