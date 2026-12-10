@@ -8716,24 +8716,50 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
   }
-  if (r.meta && !metaUsable(r.meta) && desc && descIsAppImage(desc)) {
+  if ((!r.meta || !metaUsable(r.meta)) && desc && descIsAppImage(desc)) {
     /* CompletionFunction-based completion (ppc path): allocate canonical
      * per pattern bounds, write headers + args, call completer. Guarded;
-     * falls through to hybrid/Any on any failure. */
+     * falls through to hybrid/Any on any failure.
+     * touchlog360: also when builder returned NULL -- pattern buffer
+     * from decoder probe instead of r.meta. */
     const void *done = NULL;
-    {
+    const void *pat360 = r.meta;
+    if (!pat360 && desc) {
+      static const int probe_off360[] = {0, 4, 8, 16, 24, 32};
+      for (size_t pi360 = 0; pi360 < sizeof(probe_off360) / sizeof(probe_off360[0]); pi360++) {
+        const char *cand360 = (const char *)desc + probe_off360[pi360];
+        size_t rl360 = typeref_record_len(cand360);
+        if (!rl360)
+          continue;
+        sigjmp_buf _jb360;
+        decPadPush(&_jb360);
+        const void *dm360 = NULL;
+        if (sigsetjmp(_jb360, 1) == 0) {
+          dm360 = resolve_record_direct(cand360, rl360);
+          decPadPop();
+        } else {
+          decPadPop();
+        }
+        if (dm360) {
+          pat360 = dm360;
+          break;
+        }
+      }
+    }
+    if (pat360) {
       sigjmp_buf _jb8;
       sigjmp_buf *_prev8 = decJmpPtr;
       decPadPush(&_jb8);
       if (sigsetjmp(_jb8, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
-        done = compat_completeGeneric(desc, args, r.meta);
+        done = compat_completeGeneric(desc, args, pat360);
         decPadPop(); /* touchlog244 */
       } else {
         decPadPop(); /* touchlog244 */
       }
     }
+    } /* touchlog360 close pat360 guard */
     if (done && metaUsable(done)) {
       int fd8 = decLogFd();
       if (fd8 >= 0) {
