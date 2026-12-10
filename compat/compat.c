@@ -2246,6 +2246,52 @@ notWalker:
           (void)0;
           /* touchlog161: stripped pc — raw PAC pc+4 sleds forever
            * (research-walk-rescue §4.3.1). */
+          /* touchlog250: same-pc loop break: >8 skips -> FP-pop to app. */
+          if (lastPcCount > 8) {
+            uint64_t fQ = uc->uc_mcontext->__ss.__fp;
+            uint64_t pfQ = 0;
+            int triesQ = 0;
+            while (fQ && triesQ++ < 48 && pageMapped((void *)fQ) &&
+                   pageMapped((void *)(fQ + 8))) {
+              uint64_t nextQ = *(const uint64_t *)fQ;
+              uint64_t rQ = hStrip(*(const uint64_t *)(fQ + 8));
+              const struct imgRange *riQ = rQ ? imgLookup(rQ) : NULL;
+              if (riQ && strstr(riQ->name, "OpenCode.app/OpenCode")) {
+                uint64_t c19Q = 0, c20Q = 0;
+                int haveQ = 0;
+                if (pfQ && pageMapped((void *)(pfQ - 0x10))) {
+                  c19Q = *(const uint64_t *)(pfQ - 8);
+                  c20Q = *(const uint64_t *)(pfQ - 0x10);
+                  haveQ = 1;
+                }
+                if (haveQ &&
+                    ((c20Q >= 0x10000ULL && !pageMapped((const void *)c20Q)) ||
+                     (c19Q >= 0x10000ULL && !pageMapped((const void *)c19Q)))) {
+                  if (!nextQ || nextQ <= fQ)
+                    break;
+                  pfQ = fQ;
+                  fQ = nextQ;
+                  continue;
+                }
+                uc->uc_mcontext->__ss.__pc = rQ;
+                uc->uc_mcontext->__ss.__sp = fQ + 16;
+                uc->uc_mcontext->__ss.__fp = nextQ;
+                uc->uc_mcontext->__ss.__lr = rQ;
+                uc->uc_mcontext->__ss.__x[0] = 0;
+                uc->uc_mcontext->__ss.__x[1] = 0xFF;
+                if (haveQ) {
+                  uc->uc_mcontext->__ss.__x[19] = c19Q;
+                  uc->uc_mcontext->__ss.__x[20] = c20Q;
+                }
+                decInHandler = 0;
+                return;
+              }
+              if (!nextQ || nextQ <= fQ)
+                break;
+              pfQ = fQ;
+              fQ = nextQ;
+            }
+          }
           uc->uc_mcontext->__ss.__pc = spc + 4;
           decInHandler = 0;
           return;
