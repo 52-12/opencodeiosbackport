@@ -6568,7 +6568,7 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
               k0 == 0x303)
             kw = k0;
         }
-        hybridizeAllocEnabled = 1;
+        hybridizeAllocEnabled = 0; /* touchlog512 R5 A/B: allocObject hybridize OFF */
         const void *hm = hybridize(meta, kw);
         hybridizeAllocEnabled = 0;
         if (hm && hm != meta && metaUsable(hm)) {
@@ -6583,7 +6583,7 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
             *hfl &= ~0x400000u;
           }
           meta = hm;
-        } else {
+        } else if (0) { /* touchlog512 R5 A/B: static hybridize fallback OFF */
           const void *hm2 = hybridizeStaticAlloc(meta, w0, size);
           if (hm2 && metaUsable(hm2))
             meta = hm2;
