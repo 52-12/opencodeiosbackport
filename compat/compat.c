@@ -3635,6 +3635,26 @@ static inline void relUntrack(const void *p) {
     __atomic_store_n(&relSet[s], 0, __ATOMIC_RELAXED);
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
+  /* touchlog269: meta=0 bursts (9x, pre-SceneWindow getKeyPath):
+   * isa-less objects poison releases. Substitute Any meta (precedent
+   * 5466/7106), log caller to identify the zero-returning accessor. */
+  if (!meta) {
+    static volatile sig_atomic_t nullMetaLeft = 16;
+    if (nullMetaLeft > 0) {
+      nullMetaLeft--;
+      int fdN = decLogFd();
+      if (fdN >= 0) {
+        char bufN[256];
+        int nN = snprintf(bufN, sizeof(bufN),
+                          "ALLOCNULLMETA size=%zu align=%zu caller=%p inKP=%d\n",
+                          size, alignMask, __builtin_return_address(0),
+                          inKeyPathHook);
+        if (nN > 0)
+          (void)write(fdN, bufN, (size_t)nN);
+      }
+    }
+    meta = anyMetadata();
+  }
   /* Pattern-buffer meta detector (touchlog158 abort forensics): a
    * canonical meta's word0 is a small Kind enum (<0x1000); a pattern
    * buffer's word0 is a template VWT pointer. Log caller + meta so the
