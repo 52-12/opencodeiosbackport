@@ -3133,6 +3133,30 @@ const void *compat_resolveTyperefHook(const char *s, size_t n) {
 const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                                                 const void *ctx,
                                                 const void *const *args) {
+  /* touchlog185 discriminator: DS-record entry log (before memo
+   * return; V1TRES budget elsewhere exhausted by TaskLocal noise). */
+  {
+    static volatile sig_atomic_t dsLeft = 8;
+    Dl_info diDS;
+    if (dsLeft > 0 && s &&
+        dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diDS) &&
+        diDS.dli_fbase &&
+        ((uintptr_t)s - (uintptr_t)diDS.dli_fbase) == 0x1bc0d70ULL) {
+      dsLeft--;
+      const void *hitDS = memoGet2(s, 1);
+      int fdDS = decLogFd();
+      if (fdDS >= 0) {
+        char bufDS[256];
+        int nDS = snprintf(bufDS, sizeof(bufDS),
+                           "V1DSENTRY hit=%p kind=%llx\n", hitDS,
+                           (hitDS && pageMapped(hitDS))
+                               ? (unsigned long long)*(const uint64_t *)hitDS
+                               : 0ULL);
+        if (nDS > 0)
+          (void)write(fdDS, bufDS, (size_t)nDS);
+      }
+    }
+  }
   /* touchlog162: canonical namespace memo (ns=1) split from decoder
    * family (research-walk-rescue §5.2); Any-fallback reject (§5.3). */
   const void *hit = memoGet2(s, 1);
@@ -3243,8 +3267,13 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         roff == 0x1bc0d70ULL; /* touchlog184: _DictionaryStorage<CacheKey,CachedValue> */
     if (want162) {
       static volatile sig_atomic_t v1tresLeft = 24;
-      if (v1tresLeft > 0) {
-        v1tresLeft--;
+      static volatile sig_atomic_t dsTresLeft = 8;
+      int tresOK = (roff == 0x1bc0d70ULL) ? (dsTresLeft > 0) : (v1tresLeft > 0);
+      if (tresOK) {
+        if (roff == 0x1bc0d70ULL)
+          dsTresLeft--;
+        else
+          v1tresLeft--;
         int fd = decLogFd();
         if (fd >= 0 && pageMapped(res)) {
           char buf[512];
