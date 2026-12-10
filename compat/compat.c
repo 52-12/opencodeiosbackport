@@ -3492,7 +3492,9 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 }
               }
             }
-            const void *dargs[4] = {ckMeta, NULL, cvMeta, NULL};
+            /* touchlog195: flat meta args (decoder precedent);
+             * paired+NULL-witness form misreads Value=NULL. */
+            const void *dargs[2] = {ckMeta, cvMeta};
             struct DSResp dr = dsGen(0, dargs, dsDesc);
             decGuardDepth--;
             decJmpPtr = _prevDS;
