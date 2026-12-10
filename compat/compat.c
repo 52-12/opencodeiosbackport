@@ -2040,7 +2040,46 @@ notWalker:
           return;
         }
       }
+      /* touchlog238: refuse pc:=lr resumes into libiOS16Compat
+       * epilogues with callee-deep sp (pair-rotated pop -> data sled,
+       * seg191/194/197). Compat-lr faults get a validated FP-pop to
+       * the app caller instead; pop failure -> die (no sled loop). */
       if (lrMapped) {
+        const struct imgRange *ilrC = imgLookup(slr);
+        if (ilrC && strstr(ilrC->name, "libiOS16Compat")) {
+          uint64_t fP = uc->uc_mcontext->__ss.__fp;
+          uint64_t pfP = 0;
+          int triesP = 0, landedP = 0;
+          while (fP && triesP++ < 48 && pageMapped((void *)fP) &&
+                 pageMapped((void *)(fP + 8))) {
+            uint64_t nextP = *(const uint64_t *)fP;
+            uint64_t rP = hStrip(*(const uint64_t *)(fP + 8));
+            const struct imgRange *riP = rP ? imgLookup(rP) : NULL;
+            if (riP && strstr(riP->name, "OpenCode.app/OpenCode")) {
+              uc->uc_mcontext->__ss.__pc = rP;
+              uc->uc_mcontext->__ss.__sp = fP + 16;
+              uc->uc_mcontext->__ss.__fp = nextP;
+              uc->uc_mcontext->__ss.__lr = rP;
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              uc->uc_mcontext->__ss.__x[1] = 0xFF;
+              if (pfP && pageMapped((void *)(pfP - 0x10))) {
+                uc->uc_mcontext->__ss.__x[19] =
+                    *(const uint64_t *)(pfP - 8);
+                uc->uc_mcontext->__ss.__x[20] =
+                    *(const uint64_t *)(pfP - 0x10);
+              }
+              decInHandler = 0;
+              landedP = 1;
+              return;
+            }
+            if (!nextP || nextP <= fP)
+              break;
+            pfP = fP;
+            fP = nextP;
+          }
+          (void)landedP;
+          goto die;
+        }
         /* Fault inside a callee (different image or wild pc): resume
          * at return address with null result. Use stripped lr (raw lr
          * is frequently PAC-signed garbage in faulting frames).
