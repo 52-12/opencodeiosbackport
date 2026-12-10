@@ -6205,18 +6205,17 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
                       &di) == 0);
   }
   if (isHeap) {
-    usable = malloc_usable_size((void *)pat);
-    if (usable < 0x60 || usable > (1u << 20)) {
-      /* Builder-pool allocations are not malloc chunks: fall back to
-       * template-field sizing instead of bailing. */
-      usable = 0x200;
-      if (szfield > 0x100 && szfield < 0x10000)
-        usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
-      if (usable > 0x4000)
-        usable = 0x4000;
-      while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
-        usable -= 0x100;
-    }
+    /* touchlog217: NEVER malloc_usable_size(pat): decoder/builder-pool
+     * buffers are interior pointers into arena chunks; calling it
+     * aborts (sig6 in hybridize, seg169 death). Page-bounded
+     * template sizing only. */
+    usable = 0x200;
+    if (szfield > 0x100 && szfield < 0x10000)
+      usable = ((size_t)szfield + 0x100 + 0xFF) & ~(size_t)0xFF;
+    if (usable > 0x4000)
+      usable = 0x4000;
+    while (usable > 0x200 && !pageMapped((const char *)pat + usable - 8))
+      usable -= 0x100;
   } else {
     usable = 0x200;
     if (szfield > 0x100 && szfield < 0x10000)
