@@ -1184,6 +1184,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
         }
+      }
+    }
     /* touchlog210: malloc-corruption abort rescue. abort() from
      * free()/deallocObject on garbage pointers (wrong-offset DS
      * entries) reaches handler as SIGABRT at libsystem_kernel
