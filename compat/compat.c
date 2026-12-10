@@ -2630,50 +2630,56 @@ static const void *hybridizeStaticAlloc(const void *pat, uint64_t w0,
     return NULL;
   if (!pageMapped(pat) || !pageMapped((const char *)pat + 0x38))
     return NULL;
+  /* touchlog216b (pattern-research.md): body = pattern canonical
+   * fields (ClassSize length); VWT cloned from [pat-8] placeholder
+   * (Bo-equivalent, size/stride NOT patched for classes); destroy
+   * verbatim from [pat-16]; layoutString NULL at [meta-24]. */
+  const void *tmplVwt =
+      strip_pac(*(void *const *)((const char *)pat - 8));
   const void *anyM = anyMetadata();
-  if (!anyM || !pageMapped((const char *)anyM - 16) ||
-      !pageMapped((const char *)anyM + 0x100))
-    return NULL;
-  const void *anyVwt =
-      strip_pac(*(void *const *)((const char *)anyM - 8));
-  if (!anyVwt || !pageMapped(anyVwt) ||
-      !pageMapped((const char *)anyVwt + 0x58))
+  if ((!tmplVwt || !pageMapped(tmplVwt) ||
+       !pageMapped((const char *)tmplVwt + 0x58)) &&
+      anyM && pageMapped((const char *)anyM - 8))
+    tmplVwt = strip_pac(*(void *const *)((const char *)anyM - 8));
+  if (!tmplVwt || !pageMapped(tmplVwt) ||
+      !pageMapped((const char *)tmplVwt + 0x58))
     return NULL;
   uint32_t szfield = *(const uint32_t *)((const char *)pat + 0x30);
+  uint32_t classSize = *(const uint32_t *)((const char *)pat + 0x38);
   uint64_t instSize = (szfield >= 16 && szfield <= 0x10000)
                           ? szfield
                           : (allocSize >= 16 ? (uint64_t)allocSize : 48);
-  unsigned char *buf = (unsigned char *)malloc(0x120);
+  size_t copyLen = (classSize >= 0x40 && classSize <= 0x1000)
+                       ? classSize
+                       : 0xC0;
+  if (!pageMapped((const char *)pat + copyLen))
+    copyLen = 0xC0;
+  unsigned char *buf = (unsigned char *)malloc(copyLen + 64);
   unsigned char *vwt = (unsigned char *)malloc(0x60);
   if (!buf || !vwt) {
     free(buf);
     free(vwt);
     return NULL;
   }
-  unsigned char *meta = buf + 16;
-  memset(buf, 0, 0x120);
-  memcpy(buf + 8, (const char *)anyM - 8, 0x108); /* clonepatch recipe */
-  *(void **)(buf + 0) =
-      (void *)strip_pac(*(void *const *)((const char *)anyM - 16));
-  memcpy(vwt, anyVwt, 0x60);
-  uint64_t payload = instSize > 16 ? instSize - 16 : 8;
-  *(uint64_t *)(vwt + 0x40) = payload;
-  *(uint64_t *)(vwt + 0x48) = (payload + 7) & ~(uint64_t)7;
-  *(uint32_t *)(vwt + 0x50) &= 0x7B00FFu;     /* valid VWT flags mask */
-  *(uint32_t *)(vwt + 0x50) &= ~0x400000u;    /* clear Incomplete */
-  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8);
-  *(uint64_t *)(meta + 0) = 0; /* Class kind (5.7 enum) */
-  *(void **)(meta + 8) = NULL; /* superclass: manual-canon precedent */
-  *(uint64_t *)(meta + 0x30) = instSize;
-  /* descriptor candidate: word at pat-0x30 (image ptr, varies/type) */
-  if (pageMapped((const char *)pat - 0x30)) {
-    const void *dcand =
-        strip_pac(*(void *const *)((const char *)pat - 0x30));
-    if (dcand && pageMapped(dcand) &&
-        pageMapped((const char *)dcand + 12) && dcand != pat)
-      *(void **)(meta + 0x40) =
-          (void *)((uintptr_t)dcand & 0x0000ffffffffffffULL);
+  unsigned char *meta = buf + 24;
+  memset(buf, 0, copyLen + 64);
+  memcpy(meta, pat, copyLen);
+  memcpy(vwt, tmplVwt, 0x60);
+  *(uint32_t *)(vwt + 0x50) &= 0x00FF00FFu; /* 5.9 flag mask */
+  *(uint32_t *)(vwt + 0x50) &= ~0x400000u;  /* clear Incomplete */
+  *(void **)(buf + 0) = NULL;               /* [meta-24] layoutString */
+  {
+    const void *dFn =
+        strip_pac(*(void *const *)((const char *)pat - 16));
+    if (!dFn || !pageMapped(dFn))
+      dFn = anyM ? strip_pac(*(void *const *)((const char *)anyM - 16))
+                 : NULL;
+    *(void **)(buf + 8) = (void *)dFn; /* [meta-16] destroy */
   }
+  *(void **)(buf + 16) = compat_signVW(vwt, buf + 16); /* [meta-8] */
+  *(uint64_t *)(meta + 0) = 0; /* Kind=Class (pattern word0=metaclass) */
+  if (!(szfield >= 16 && szfield <= 0x10000))
+    *(uint64_t *)(meta + 0x30) = instSize;
   return meta;
 }
 void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
@@ -2726,8 +2732,8 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
           if (hv && pageMapped(hv) &&
               pageMapped((const char *)hv + 0x58)) {
             uint32_t *hfl = (uint32_t *)((char *)hv + 0x50);
-            if (*hfl & ~0x7B00FFu)
-              *hfl &= 0x7B00FFu;
+            if (*hfl & ~0x00FF00FFu)
+              *hfl &= 0x00FF00FFu;
             *hfl &= ~0x400000u;
           }
           meta = hm;
