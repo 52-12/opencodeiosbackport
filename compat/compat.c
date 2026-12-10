@@ -349,7 +349,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x205664ULL || offT == 0x2236fcULL ||
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
                     offT == 0x3f2258ULL || offT == 0x3d89c0ULL ||
-                    offT == 0x3b4ae8ULL); /* touchlog287 */
+                    offT == 0x3b4ae8ULL ||
+                    (offT >= 0x3e27ccULL && offT <= 0x3e2ee0ULL) ||
+                    offT == 0x3ece7cULL); /* touchlog287/291 */
     }
     /* touchlog278: clone/insert exact sites exempt from GUARDLJ
      * abandon (else longjmp preempts exact-tier resumes). */
@@ -357,7 +359,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t offA = pcT - imgT->base;
       if (offA == 0x19bebfcULL || offA == 0x19bec00ULL ||
           offA == 0x19bec04ULL || offA == 0x19bec24ULL ||
-          offA == 0x1767e64ULL || offA == 0x19bb790ULL)
+          offA == 0x1767e64ULL || offA == 0x19bb790ULL ||
+          /* touchlog291: completer bodies -- never longjmp-abandon
+           * while core cache locks held (seg295 park RCA) */
+          offA == 0x1a1bf3cULL || offA == 0x1a1bef8ULL ||
+          offA == 0x1a1bc68ULL || offA == 0x47ef64ULL ||
+          offA == 0x21668ULL ||
+          (offA >= 0x46c00ULL && offA < 0x47000ULL))
         guardExact = 1;
     }
   }
@@ -7192,7 +7200,23 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
   }
-  if (gmFaulted && !r.meta) {
+  /* touchlog291: builder-fault negative memo -- retries re-enter
+   * the abandoned cache lock (seg295 self-await park). */
+  static struct { const void *desc, *a0, *a1; } gmBad[16];
+  static int gmBadNext;
+  const void *gmA0 = (args && pageMapped(args)) ? args[0] : NULL;
+  const void *gmA1 = (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
+  int gmBadHit = 0;
+  if (gmFaulted) {
+    int _bi = gmBadNext++ & 15;
+    gmBad[_bi].desc = desc; gmBad[_bi].a0 = gmA0; gmBad[_bi].a1 = gmA1;
+  }
+  for (int _bi = 0; _bi < 16; _bi++)
+    if (gmBad[_bi].desc == desc && gmBad[_bi].a0 == gmA0 &&
+        gmBad[_bi].a1 == gmA1)
+      gmBadHit = 1;
+  if (gmBadHit) gmFaulted = 2; /* skip req=1 retry below */
+  if (gmFaulted == 1 && !r.meta) {
     /* Builder faulted (typically null generic arg in incomplete
      * substitution). Retry with Initializer request: the correct
      * protocol answer is the real incomplete instantiation with
@@ -7213,7 +7237,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       decPadPop(); /* touchlog244 */
     }
   }
-  if (r.meta && !metaUsable(r.meta)) {
+  if (r.meta && !metaUsable(r.meta) && !gmBadHit) { /* touchlog291 */
     /* Builder returned an incomplete/pattern buffer (dependency not yet
      * resolved, e.g. PersistentReference<M> with valid M). Retry the
      * real builder â completion may succeed on a later pass once the
