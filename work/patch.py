@@ -385,6 +385,8 @@ BIN_PATCHES = [
     (0x10190B6E0, bytes.fromhex("002427d4")),  # touchlog432: populate Core.didSet blr rescue
     (0x1018F618C, bytes.fromhex("002427d4")),  # touchlog439: C2->18e508c call redirect
     (0x1018F6190, bytes.fromhex("002427d4")),  # touchlog439: C2 copyback point
+    (0x1002FB7C0, bytes.fromhex("00a824d4")),  # touchlog551: MC size-read brk #0x540 (site1)
+    (0x1002FB808, bytes.fromhex("00a824d4")),  # touchlog551: MC size-read brk #0x540 (site2)
     # touchlog520 P1-P3 G-template patch REVERTED in 522 (suspect:
     # pre-2s deaths x5 after 520; slayout verdict was optional anyway)
 ]
