@@ -7555,6 +7555,9 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
   memoPut2(s, res, 1);
   return res;
 }
+static const void *compat_completeGeneric(const void *desc,
+                                          const void *const *args,
+                                          const void *builderBuf); /* touchlog416 fwd */
 const void *swift_getTypeByMangledNameInContext2(
     const char *s, size_t n, const void *ctx, const void *const *args) {
   const void *hit = memoGet(s);
@@ -7565,6 +7568,28 @@ const void *swift_getTypeByMangledNameInContext2(
    * canonical substitution breaks EE8-family readers. Decoder results
    * are hybridized for runtime consumers. Real/table only on miss. */
   const void *dm = resolve_record_direct(s, n);
+  /* touchlog416: pattern result + generic args -> complete with
+   * substitution (field-record resolution passes self args). */
+  if (dm && args && !metaUsable(dm) && pageMapped((const void *)dm) &&
+      pageMapped((const char *)dm + 0x58)) {
+    uint64_t dv416 = (uint64_t)strip_pac(*(void *const *)((const char *)dm + 8));
+    if (dv416 && !pageMapped((const void *)dv416) &&
+        pageMapped((const void *)(dv416 & ~0x200000000ULL)))
+      dv416 &= ~0x200000000ULL;
+    if (dv416 && pageMapped((const void *)dv416)) {
+      sigjmp_buf _jb416;
+      decPadPush(&_jb416);
+      const void *canon416 = NULL;
+      if (sigsetjmp(_jb416, 1) == 0) {
+        canon416 = compat_completeGeneric((const void *)dv416, args, dm);
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+      if (canon416 && metaUsable(canon416))
+        dm = canon416;
+    }
+  }
   const void *res;
   const char *src = "?";
   if (metaLoose(dm)) {
@@ -7999,7 +8024,9 @@ static int layoutFromFieldRecord341(void *self, int isClass, unsigned idx,
     decPadPush(&_jbR);
     const void *m = NULL;
     if (sigsetjmp(_jbR, 1) == 0) {
-      m = swift_getTypeByMangledNameInContext2(nm, nlen, NULL, NULL);
+      m = swift_getTypeByMangledNameInContext2(
+          nm, nlen, desc,
+          (const void *const *)((const char *)self + (isClass ? 0x50 : 0x10))); /* touchlog416: substitute self generic args */
       decPadPop();
     } else {
       decPadPop();
