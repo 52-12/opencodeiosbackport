@@ -1342,7 +1342,55 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
-        /* touchlog283: Shared getter (FFC4) witness-copy load
+        /* touchlog337: Dictionary bitmap-scan helper (0x199c15c) faults
+     * at 199c198/19c on garbage storage ptr; handler pc+4 skip made
+     * it return stale sret -> wrapper releases garbage (seg336-370
+     * silent pc=0 deaths). Bail helper: zero sret pair (x4), pop
+     * frame (slots: x19@[fp-8], x20@[fp-0x10], x21@[fp-0x18],
+     * x22@[fp-0x20], x23@[fp-0x28], x24@[fp-0x30], x25@[fp-0x38],
+     * x26@[fp-0x40], x28@[fp-0x50]), resume wrapper at lr. */
+    if (sig == SIGSEGV && (offE == 0x199c198ULL || offE == 0x199c19cULL)) {
+      uint64_t lr337 = hStrip(lr);
+      uint64_t fp337 = uc->uc_mcontext->__ss.__fp;
+      if (lr337 && (lr337 - appE->base) == 0x199b508ULL && fp337 &&
+          pageMapped((void *)fp337) && pageMapped((void *)(fp337 - 0x50))) {
+        uint64_t sret337 = xrE[4];
+        if (sret337 && pageMapped((const void *)sret337) &&
+            pageMapped((const void *)(sret337 + 8))) {
+          *(uint64_t *)sret337 = 0;
+          *(uint64_t *)(sret337 + 8) = 0;
+        }
+        xrE[19] = *(const uint64_t *)(fp337 - 8);
+        xrE[20] = *(const uint64_t *)(fp337 - 0x10);
+        xrE[21] = *(const uint64_t *)(fp337 - 0x18);
+        xrE[22] = *(const uint64_t *)(fp337 - 0x20);
+        xrE[23] = *(const uint64_t *)(fp337 - 0x28);
+        xrE[24] = *(const uint64_t *)(fp337 - 0x30);
+        xrE[25] = *(const uint64_t *)(fp337 - 0x38);
+        xrE[26] = *(const uint64_t *)(fp337 - 0x40);
+        xrE[28] = *(const uint64_t *)(fp337 - 0x50);
+        uc->uc_mcontext->__ss.__sp = fp337 + 16;
+        uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fp337;
+        uc->uc_mcontext->__ss.__pc = lr337;
+        uc->uc_mcontext->__ss.__lr = lr337;
+        xrE[0] = 0;
+        {
+          static volatile sig_atomic_t subLeft = 16;
+          if (subLeft > 0) {
+            subLeft--;
+            int _fdSB = decLogFd();
+            if (_fdSB >= 0) {
+              const char *_mSB = "SUBSCBAIL\n";
+              (void)write(_fdSB, _mSB, strlen(_mSB));
+            }
+          }
+        }
+        decInHandler = 0;
+        decNest = 0;
+        return;
+      }
+    }
+    /* touchlog283: Shared getter (FFC4) witness-copy load
          * `ldr x9,[x1,#0x38]` with x1 = packed-counts word (not a
          * VWT*): intra pc+4 skip leaves stale x9 -> blr wild fetch
          * (seg276). Pop FFC4 frame entirely (sret already zeroed
