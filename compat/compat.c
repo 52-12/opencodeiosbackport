@@ -1207,6 +1207,14 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if ((woffA == 0x3f22e0ULL && sig == SIGTRAP) ||
               (woffA == 0x3f22e8ULL && sig == SIGSEGV) ||
               (woffA == 0x3f22f8ULL && sig == SIGSEGV)) {
+            /* touchlog266: during KP getter, abandon instead of
+             * resuming (epilogue resume re-enters completer holding
+             * lock -> self-park, seg251). Longjmp to tryWalk pad:
+             * KP -2 + memo2, no retry. */
+            if (kpGetterPhase && decJmpPtr) {
+              decInHandler = 0;
+              siglongjmp(*decJmpPtr, sig);
+            }
             uint64_t *xrA = uc->uc_mcontext->__ss.__x;
             uint64_t destA = xrA[19] ? xrA[19] : xrA[0];
             uint64_t srcA = xrA[1];
