@@ -4113,6 +4113,7 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
     boxEvent("alloc", r);
   }
   allocLogLine("allocObject", meta, size, alignMask, r);
+  lastAllocRet318 = r; /* touchlog318 discriminator */
   relUntrack(r); /* touchlog248: address reuse clears released mark */
   { /* touchlog314 discriminator: death after ALLOC? */
     static volatile sig_atomic_t allocExitLeft = 400;
@@ -5504,8 +5505,50 @@ void compat_releaseGuarded(void *p) {
     decPadPop(); /* touchlog244 */
   }
 }
+static void *lastAllocRet318;
 void *swift_retain(void *p) { return compat_retainGuarded(p); }
-void swift_release(void *p) { compat_releaseGuarded(p); }
+void swift_release(void *p) {
+  if (p && p == lastAllocRet318) {
+    static volatile sig_atomic_t relAllocLeft = 8;
+    if (relAllocLeft > 0) {
+      relAllocLeft--;
+      int _fdRA = decLogFd();
+      if (_fdRA >= 0) {
+        const char *_mRA = "RELEASE-ALLOC\n";
+        (void)write(_fdRA, _mRA, strlen(_mRA));
+        void *btRA[8];
+        int bnRA = backtrace(btRA, 8);
+        if (bnRA > 0)
+          backtrace_symbols_fd(btRA, bnRA, _fdRA);
+      }
+    }
+    lastAllocRet318 = NULL;
+  }
+  compat_releaseGuarded(p);
+}
+/* touchlog318: kill-family interposers (silent-death discriminator) */
+typedef int (*killFn)(int, int);
+typedef int (*pthreadKillFn)(void *, int);
+static killFn real_killFn;
+static pthreadKillFn real_pthreadKillFn;
+__attribute__((constructor)) static void init_killTrace(void) {
+  real_killFn = (killFn)dlsym(RTLD_NEXT, "kill");
+  real_pthreadKillFn = (pthreadKillFn)dlsym(RTLD_NEXT, "pthread_kill");
+}
+int kill(int pid, int sig) {
+  exitTrace("kill", sig);
+  (void)pid;
+  if (real_killFn)
+    return real_killFn(pid, sig);
+  return -1;
+}
+int pthread_kill(void *thread, int sig) {
+  exitTrace("pthread_kill", sig);
+  (void)thread;
+  if (real_pthreadKillFn)
+    return real_pthreadKillFn(thread, sig);
+  return -1;
+}
 int compat_objValid(const void *p) {
   if (!p)
     return 0;
