@@ -4434,7 +4434,7 @@ void *fp1ProbeMain446(void *unused) {
   getClassFn getClass = (getClassFn)dlsym(RTLD_DEFAULT, "objc_getClass");
   classNameFn className = (classNameFn)dlsym(RTLD_DEFAULT, "class_getName");
   superFn getSuper = (superFn)dlsym(RTLD_DEFAULT, "class_getSuperclass");
-  respondsFn responds = (respondsFn)dlsym(RTLD_DEFAULT, "class_respondsToSelector");
+  respondsFn responds = (respondsFn)dlsym(RTLD_DEFAULT, "class_getInstanceMethod"); /* touchlog447 */
   selFn selReg = (selFn)dlsym(RTLD_DEFAULT, "sel_registerName");
   if (!getClass || !className)
     return NULL;
