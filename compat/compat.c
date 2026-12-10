@@ -334,7 +334,38 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
       decInHandler = 0;
     }
-    siglongjmp(*decJmpPtr, sig);
+    /* touchlog241: per-pc abandon cap — recursive completer cycles
+     * (seg206 State/_SharedKeyDefault) longjmp-retry until stack
+     * exhaustion silently. After 3 abandons at same pc, fall
+     * through to normal tiers/FATAL/DIELOG instead. */
+    {
+      static uint64_t ljKeys[16];
+      static volatile int ljCounts[16];
+      static volatile int ljNext;
+      uint64_t pcA = 0;
+      if (uctx) {
+        ucontext_t *_ucA = (ucontext_t *)uctx;
+        pcA = hStrip(_ucA->uc_mcontext->__ss.__pc);
+      }
+      int slotA = -1, cntA = 0;
+      for (int i = 0; i < 16; i++) {
+        if (ljKeys[i] == pcA && pcA) {
+          slotA = i;
+          break;
+        }
+        if (slotA < 0 && !ljKeys[i])
+          slotA = i;
+      }
+      if (slotA < 0)
+        slotA = (int)((ljNext++) & 15);
+      if (ljKeys[slotA] != pcA) {
+        ljKeys[slotA] = pcA;
+        ljCounts[slotA] = 0;
+      }
+      cntA = ++ljCounts[slotA];
+      if (cntA <= 3)
+        siglongjmp(*decJmpPtr, sig);
+    }
   }
   /* touchlog237: nested fault while handling — minimal resume
    * (pc:=lr) instead of silent _exit(42) (seg196 silent death).
@@ -1451,17 +1482,35 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     uint64_t rD = hStrip(*(const uint64_t *)(fD + 8));
                     const struct imgRange *riD = rD ? imgLookup(rD) : NULL;
                     if (riD && strstr(riD->name, "OpenCode.app/OpenCode")) {
+                      /* touchlog241: validate restored x19/x20 before
+                       * landing (seg206: garbage x20 -> mid-destroy
+                       * re-fault -> completer recursion). Reject
+                       * large unmapped candidates, keep walking. */
+                      uint64_t c19 = 0, c20 = 0;
+                      int haveC = 0;
+                      if (pfD && pageMapped((void *)(pfD - 0x10))) {
+                        c19 = *(const uint64_t *)(pfD - 8);
+                        c20 = *(const uint64_t *)(pfD - 0x10);
+                        haveC = 1;
+                      }
+                      if (haveC &&
+                          ((c20 >= 0x10000ULL && !pageMapped((const void *)c20)) ||
+                           (c19 >= 0x10000ULL && !pageMapped((const void *)c19)))) {
+                        if (!nextD || nextD <= fD)
+                          break;
+                        pfD = fD;
+                        fD = nextD;
+                        continue;
+                      }
                       uc->uc_mcontext->__ss.__pc = rD;
                       uc->uc_mcontext->__ss.__sp = fD + 16;
                       uc->uc_mcontext->__ss.__fp = nextD;
                       uc->uc_mcontext->__ss.__lr = rD;
                       uc->uc_mcontext->__ss.__x[0] = 0;
                       uc->uc_mcontext->__ss.__x[1] = 0xFF;
-                      if (pfD && pageMapped((void *)(pfD - 0x10))) {
-                        uc->uc_mcontext->__ss.__x[19] =
-                            *(const uint64_t *)(pfD - 8);
-                        uc->uc_mcontext->__ss.__x[20] =
-                            *(const uint64_t *)(pfD - 0x10);
+                      if (haveC) {
+                        uc->uc_mcontext->__ss.__x[19] = c19;
+                        uc->uc_mcontext->__ss.__x[20] = c20;
                       }
                       decInHandler = 0;
                       return;
@@ -2058,17 +2107,32 @@ notWalker:
             uint64_t rP = hStrip(*(const uint64_t *)(fP + 8));
             const struct imgRange *riP = rP ? imgLookup(rP) : NULL;
             if (riP && strstr(riP->name, "OpenCode.app/OpenCode")) {
+              /* touchlog241: validate restored x19/x20 (see DEALLOCLEAK). */
+              uint64_t c19P = 0, c20P = 0;
+              int haveCP = 0;
+              if (pfP && pageMapped((void *)(pfP - 0x10))) {
+                c19P = *(const uint64_t *)(pfP - 8);
+                c20P = *(const uint64_t *)(pfP - 0x10);
+                haveCP = 1;
+              }
+              if (haveCP &&
+                  ((c20P >= 0x10000ULL && !pageMapped((const void *)c20P)) ||
+                   (c19P >= 0x10000ULL && !pageMapped((const void *)c19P)))) {
+                if (!nextP || nextP <= fP)
+                  break;
+                pfP = fP;
+                fP = nextP;
+                continue;
+              }
               uc->uc_mcontext->__ss.__pc = rP;
               uc->uc_mcontext->__ss.__sp = fP + 16;
               uc->uc_mcontext->__ss.__fp = nextP;
               uc->uc_mcontext->__ss.__lr = rP;
               uc->uc_mcontext->__ss.__x[0] = 0;
               uc->uc_mcontext->__ss.__x[1] = 0xFF;
-              if (pfP && pageMapped((void *)(pfP - 0x10))) {
-                uc->uc_mcontext->__ss.__x[19] =
-                    *(const uint64_t *)(pfP - 8);
-                uc->uc_mcontext->__ss.__x[20] =
-                    *(const uint64_t *)(pfP - 0x10);
+              if (haveCP) {
+                uc->uc_mcontext->__ss.__x[19] = c19P;
+                uc->uc_mcontext->__ss.__x[20] = c20P;
               }
               decInHandler = 0;
               landedP = 1;
