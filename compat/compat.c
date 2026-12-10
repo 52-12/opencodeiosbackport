@@ -2719,8 +2719,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             }
           }
           if (riA && strstr(riA->name, "AttributeGraph") &&
-              (rA - riA->base) == 0x4CCCULL) {
+              ((rA - riA->base) == 0x4CCCULL ||
+               (rA - riA->base) == 0x6010ULL)) {
+            /* touchlog486: 0x6010 = SetOutputValue type-mismatch pf
+             * (closure's own SOV call): fp chain has extra frame
+             * (fp_sov=[fp_pf], fp_update=[fp_sov]). */
             uint64_t ufp464 = nextA;
+            if ((rA - riA->base) == 0x6010ULL && nextA &&
+                pageMapped((const void *)nextA))
+              ufp464 = *(const uint64_t *)nextA;
             if (ufp464 && pageMapped((void *)ufp464) &&
                 pageMapped((void *)(ufp464 + 8)) &&
                 pageMapped((void *)(fA - 0x10))) {
@@ -2786,7 +2793,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                  * closure commits the REAL value. Budget 4. */
                 int rerun484 = 0;
                 {
-                  static volatile sig_atomic_t ag484Left = 4;
+                  static volatile sig_atomic_t ag484Left = 16; /* touchlog486: 4->16 */
                   if (!varB467 && ag484Left > 0 && x22_467 &&
                       pageMapped((const void *)(x22_467 + 0x30)) &&
                       x26_467 && pageMapped((const void *)(x26_467 + 8))) {

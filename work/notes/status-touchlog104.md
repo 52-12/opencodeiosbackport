@@ -2354,3 +2354,28 @@ Device currently: touchlog104 installed.
 - Next: identify attr type (name log), try no-
   sanitize + TierR path (seg468-style), frida BT
   on wedged proc via faster sequence.
+
+## touchlog482-485 addendum
+- 482 no-sanitize path: TierR fires (reset_update
+  resume), TierB fires (inputslow pf2) -> SwiftUI
+  getter fault at +0x42c7b4 (garbage slot value).
+- 483 TierB x19 restore from pf slot [fp_pf-8] +
+  bit4 preset: getter still faults (value garbage).
+- Frida live-attach WORKS (Gum patches DSC pf/SOV/
+  abort fine; our mach_vm_protect kr=2 unresolved).
+  23 SOV pairs clean, no AGpf/abort captured in
+  windows (hooks land post-pf1; death downstream).
+  Frida ctxTop key read broken -- ignore those.nd
+- Root cause of pf1 (disasm update_attribute): push
+  AG+0x3edc slot=sp+0x10|tag; abandoned inner evals
+  skip restore AG+0x3fe0 -> slot dangles at stale
+  inner ctx -> closure SOV writes wrong node.
+- 484 closure-rerun + ctx array fabrication: silent
+  death (sanitize correlation). 485 slot:=this
+  (live UpdateStack) + rerun: AGFATAL464 x4 across
+  relaunches, rerun commits (no TierB), death moves
+  to generic ABORTPOP (other attrs' pf, LR unmatched).
+- 486: AG464 tier extended to pf LR 0x6010
+  (SOV type-mismatch inside closure), rerun budget
+  4->16. Next: analyze 486 terminus; systemic
+  slot repair on abandon is the deeper fix.
