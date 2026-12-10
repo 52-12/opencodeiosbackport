@@ -524,7 +524,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       decJmpPtr = NULL;
       decGuardDepth = 0;
       decPadTop = 0;
-      if (cntA > 3) goto die; /* touchlog249 cap invalid declines */
+      /* touchlog251: decline falls through to tiers (die-at-decline
+       * killed deep launches, seg219-223). Cap still bounds
+       * invalid-pad repeats via samepc/pair budgets. */
     }
   }
   /* touchlog237: nested fault while handling — minimal resume
