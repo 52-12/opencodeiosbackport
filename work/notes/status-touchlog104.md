@@ -1500,3 +1500,26 @@ Device currently: touchlog104 installed.
   since bogus pre-empts), FP-1 window, LazyState.
 - winctx probes still 0; syslog showed UIWindowScene
   + key window in one launch (seg331).
+
+## touchlog325-334 (bogus pattern + fabrication)
+- 325: bogus-pattern detect (onceOff unmapped/bufHdr
+  insane) + caller adrp recovery. Heap patterns are
+  24B weak boxes (w0=isa kind0x400, w1=refcount=3,
+  w2=side-table ptr) misdirected via slot58 from
+  system Observation (app sites all adrp-immediate).
+- 326: scan widen 512B. 327: FP-walk recovery.
+  328: FPWALK diag (chains via blocks runtime).
+  Recovery still 0 for block-capture cases.
+- 329: unrecovered bogus -> NULL kp; walker -2s
+  survives, death right after KPWALK (seg365).
+- 330: exit interposers (never fire). 331: full-sret
+  zero on -2 + decLogFd retry + die _exit + SA_NODEFER.
+  332: exit interposers removed permanently.
+- 333: fabricate from commonest static pattern
+  (0xb13640) fallback. 334: symbolic refs via
+  mangled-name interposer. FABFAIL: KPABANDON-branch
+  patterns are actually METAS (w0=0x200 kind) --
+  fabricate inapplicable there; template fallback.
+- Deep launches (1400+ lines) now die deterministically
+  at KPWALK ok=-2 (kp=code ptr) + silent death.
+  Box-origin subagent pending. winctx still 0.
