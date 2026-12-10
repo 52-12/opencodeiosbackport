@@ -5359,13 +5359,13 @@ static void gkpSlotPut(const void *pat, uint64_t ah, const void *kp, int bad) {
  * Backward scan for adrp/add (or mov) materializing x0 within 64B
  * before lr; validate candidate header + refs. */
 static const void *kpRecoverStaticPattern(uint64_t lr) {
-  if (!lr || !pageMapped((const void *)(lr - 64)))
+  if (!lr || !pageMapped((const void *)(lr - 512)))
     return NULL;
   uint64_t pageReg[32];
   for (int i = 0; i < 32; i++)
     pageReg[i] = 0;
   const void *found = NULL;
-  for (uint64_t pc = lr - 64; pc < lr; pc += 4) {
+  for (uint64_t pc = lr - 512; pc < lr; pc += 4) {
     uint32_t ins = *(const uint32_t *)pc;
     if ((ins & 0x9F000000u) == 0x90000000u) { /* adrp Rd, imm */
       uint32_t rd = ins & 31u;
@@ -5384,11 +5384,13 @@ static const void *kpRecoverStaticPattern(uint64_t lr) {
         pageReg[rd] = pageReg[rn] + imm12;
       if (rd == 0 && pageReg[0])
         found = (const void *)pageReg[0];
-    } else if ((ins & 0xFFE0FFE0u) == 0xAA0003E0u) { /* mov x0, xN (orr) */
+    } else if ((ins & 0xFFE0FFE0u) == 0xAA000000u) { /* mov Rd, Rn (orr) */
+      uint32_t rd = ins & 31u;
       uint32_t rn = (ins >> 16) & 31u;
       if (pageReg[rn]) {
-        pageReg[0] = pageReg[rn];
-        found = (const void *)pageReg[0];
+        pageReg[rd] = pageReg[rn];
+        if (rd == 0)
+          found = (const void *)pageReg[0];
       }
     }
   }
