@@ -3239,7 +3239,8 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     int want162 =
         (as162 &&
          strcmp(as162, "s18_DictionaryStorageCys11AnyHashableVypG") == 0) ||
-        roff == 0x1cf5164ULL || roff == 0x1cf6c54ULL;
+        roff == 0x1cf5164ULL || roff == 0x1cf6c54ULL ||
+        roff == 0x1bc0d70ULL; /* touchlog184: _DictionaryStorage<CacheKey,CachedValue> */
     if (want162) {
       static volatile sig_atomic_t v1tresLeft = 24;
       if (v1tresLeft > 0) {
@@ -3248,10 +3249,21 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
         if (fd >= 0 && pageMapped(res)) {
           char buf[512];
           const uint64_t *mw = (const uint64_t *)res;
+          const void *vwtV1 = pageMapped((const char *)res - 8)
+                                  ? *(void *const *)((const char *)res - 8)
+                                  : NULL;
+          uint64_t vszV1 = 0, vstV1 = 0;
+          uint32_t vflV1 = 0;
+          if (vwtV1 && pageMapped(vwtV1) && pageMapped((const char *)vwtV1 + 0x58)) {
+            vszV1 = *(const uint64_t *)((const char *)vwtV1 + 0x40);
+            vstV1 = *(const uint64_t *)((const char *)vwtV1 + 0x48);
+            vflV1 = *(const uint32_t *)((const char *)vwtV1 + 0x50);
+          }
           int nn = snprintf(
               buf, sizeof(buf),
               "V1TRES off=%llx src=%s res=%p kind=%llx usable=%d "
-              "w30=%llx w38=%llx w40=%llx w48=%llx w50=%llx w58=%llx w60=%llx\n",
+              "w30=%llx w38=%llx w40=%llx w48=%llx w50=%llx w58=%llx w60=%llx "
+              "vwt=%p vsz=%llu vst=%llu vfl=%x\n",
               (unsigned long long)roff, src162, res,
               (unsigned long long)*(const uint64_t *)res,
               metaUsable(res) ? 1 : 0,
@@ -3261,7 +3273,9 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
               (unsigned long long)(pageMapped((const char *)res + 0x50) ? mw[9] : 0),
               (unsigned long long)(pageMapped((const char *)res + 0x58) ? mw[10] : 0),
               (unsigned long long)(pageMapped((const char *)res + 0x60) ? mw[11] : 0),
-              (unsigned long long)(pageMapped((const char *)res + 0x68) ? mw[12] : 0));
+              (unsigned long long)(pageMapped((const char *)res + 0x68) ? mw[12] : 0),
+              vwtV1, (unsigned long long)vszV1, (unsigned long long)vstV1,
+              (unsigned)vflV1);
           if (nn > 0)
             (void)write(fd, buf, (size_t)nn);
         }
