@@ -696,3 +696,41 @@ Device currently: touchlog104 installed.
   @Observable/@Shared/isolation args; deps pinned new).
   Binary-patch path remains primary; source de-risks mapping
   downstream walls (first frame, pairing, SSE, HID).
+
+## touchlog174 (Any-existential initCopy rescue — PASSED the 173 wall)
+- libswiftCore+0x3f2298 identified (IDA+capstone+5.7 source):
+  OpaqueExistentialBoxBase::initializeWithCopy for `Any`
+  (ExistentialMetadataImpl.h:83-102; copyTypeInto = [src+0x18]->
+  [dest+0x18]; autda [dynMeta-8] disc 0x2e3f; flags byte VWT+0x52
+  bit1 = IsNonInline 0x20000; inline -> VWT+0x10 initCopy blraa
+  disc 0xe3ba; outline -> word0 copy + swift_retain @0x3d8de4).
+  Siblings: destroy @0x3f2224, initWithTake memcpy @0x3f2338.
+- DynMeta=[src+0x18] garbage because clonepatched TaskLocal<Value>
+  metas (compat.c:2908 generalized trigger) route Value copies
+  through Any witnesses for non-existential Values: Event2 (brk
+  0x3f22e0, lr app+0x19a783c TaskLocal.get in func7464) dynMeta =
+  accessor return-address code ptr (uninit box+0x28 word); Event1
+  (fault 0x3f22e8, lr Concurrency+0x1ff5c) autda "succeeds" to
+  VWT=0x74 (fault 0xc6) after KPWALK ok=0.
+- Fix (compat.c handler, top of libswiftCore block): exact gates
+  pcOff 0x3f22e0/SIGTRAP + 0x3f22e8/SIGSEGV -> handler memcpy
+  ValueBuffer words 0..0x18 src->dest (pageMapped-guarded; prologue
+  already copied +0x18 meta word; no retain on untrusted word0),
+  x0=dest(x19), pc=epilogue core+0x3f2328. Log ANYINITRESCUE.
+- One launch (seg114, 395 lines): BOTH rescues fired (Ev1 meta=
+  app-static w0=meta-0x30; Ev2 meta=codeptr w0=0), execution
+  passed CachedValue init + AppView/WindowRoot/DiagnosticsEvent/
+  Interval/WindowAppFeature inits (previously unreachable), then
+  GUARDLJ (core+0x3e0a7c, guarded completer/check abandon), then
+  touchlog172 BRKHELPER fired FIRST TIME (brk core+0x3e0ff8,
+  lr core+0x3ecea0, x0=1 resume -> F3 returns Complete for meta=
+  core+0x3f40b0 static), then NEW death: SIGBUS at app+0x19bf0f0
+  `STR X22,[X19]` in sub_1019BEDAC (DictionaryStorage.resize
+  cleanup in CachedValues storage; X19=core+0x3f40b4 garbage,
+  X22=0) -> DIELOG wild/fallthrough. winctx=0 runtimer=0 still.
+- Next candidates: (a) exact SIGBUS skip at app+0x19bf0f0 STR
+  (pc+=4, X22=0 store-to-garbage; limp); (b) upstream: why
+  checkMetadataState meta=core+0x3f40b0 (VWT-as-meta?) and why
+  GUARDLJ abandonment corrupts resize self/X19; (c) clonepatch
+  VWT signing ([cm-8] verbatim signed Any VWT ptr fails autda at
+  heap clone slots) + POD-VWT for TaskLocal clones.

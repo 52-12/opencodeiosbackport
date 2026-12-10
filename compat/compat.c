@@ -563,6 +563,64 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         Dl_info dpc;
         dpc.dli_fbase = (void *)coreImg->base;
         dpc.dli_fname = (char *)coreImg->name;
+        /* touchlog174: Any-existential initializeWithCopy
+         * (func +0x3f2298, OpaqueExistentialBoxBase::initializeWithCopy
+         * for `Any`): brk #0xc472 at +0x3f22e0 = autda fail on
+         * [dynMeta-8] (disc 0x2e3f); fault at +0x3f22e8 = ldrb
+         * flags [vwt+0x52] with authenticated vwt garbage (0x74 ->
+         * fault 0xc6). dynMeta = [src+0x18] is garbage when the
+         * copied value is not an Any container (clonepatched
+         * TaskLocal<Value> metas route copies through Any witnesses
+         * for non-existential Values). Prologue already copied
+         * [src+0x18]->[dest+0x18]; complete the copy as the inline
+         * branch would (ValueBuffer words 0..0x18, no retain -- src
+         * word0 is not a trusted box ptr) and take the epilogue at
+         * +0x3f2328 (x19=dest preserved by prologue). */
+        {
+          uint64_t woffA = spc0 - (uint64_t)dpc.dli_fbase;
+          if ((woffA == 0x3f22e0ULL && sig == SIGTRAP) ||
+              (woffA == 0x3f22e8ULL && sig == SIGSEGV)) {
+            uint64_t *xrA = uc->uc_mcontext->__ss.__x;
+            uint64_t destA = xrA[19] ? xrA[19] : xrA[0];
+            uint64_t srcA = xrA[1];
+            static volatile sig_atomic_t anyInitLeft = 32;
+            if (anyInitLeft > 0) {
+              anyInitLeft--;
+              int _fdA = decLogFd();
+              if (_fdA >= 0 && destA && srcA && pageMapped((const void *)destA) &&
+                  pageMapped((const void *)srcA)) {
+                uint64_t metaA = pageMapped((const void *)(srcA + 0x18))
+                                     ? *(const uint64_t *)(srcA + 0x18)
+                                     : 0;
+                char _bA[224];
+                int _nA = snprintf(_bA, sizeof(_bA),
+                                   "ANYINITRESCUE off=%llx meta=%llx w0=%llx "
+                                   "dest=%llx src=%llx\n",
+                                   (unsigned long long)woffA,
+                                   (unsigned long long)metaA,
+                                   (unsigned long long)*(const uint64_t *)srcA,
+                                   (unsigned long long)destA,
+                                   (unsigned long long)srcA);
+                if (_nA > 0)
+                  (void)write(_fdA, _bA, (size_t)_nA);
+              }
+            }
+            if (destA && srcA && pageMapped((const void *)destA) &&
+                pageMapped((const void *)srcA)) {
+              for (int wi = 0; wi < 0x18; wi += 8) {
+                if (pageMapped((const void *)(srcA + wi)) &&
+                    pageMapped((const void *)(destA + wi)))
+                  *(volatile uint64_t *)(destA + wi) =
+                      *(volatile uint64_t *)(srcA + wi);
+              }
+              xrA[0] = destA;
+              uc->uc_mcontext->__ss.__pc =
+                  (uint64_t)dpc.dli_fbase + 0x3f2328ULL;
+              decInHandler = 0;
+              return;
+            }
+          }
+        }
         /* _convertToAnyHashable meta loads: +0x29364 `ldr x8,[x9,#-8]!`
          * (x9=x20=meta arg) and +0x29440 same shape (x9=x2=meta arg).
          * EE8-flow associated-witness failures pass meta=NULL here;
