@@ -5431,7 +5431,9 @@ static const void *kpScanForPattern(uint64_t lr) {
       if (pageReg[rn]) {
         pageReg[rd] = pageReg[rn] + imm12;
         const void *cand = (const void *)pageReg[rd];
-        if (pageMapped(cand) && pageMapped((const char *)cand + 24)) {
+        const struct imgRange *ci336 = imgLookup((uint64_t)cand);
+        if (ci336 && strstr(ci336->name, "OpenCode.app/OpenCode") &&
+            pageMapped(cand) && pageMapped((const char *)cand + 24)) { /* touchlog336: main-exe only */
           uint32_t bh = *(const uint32_t *)((const char *)cand + 20);
           if ((bh & 0x3F000000u) == 0 && (bh & 0xFFFFFFu) >= 8 &&
               (bh & 0xFFFFFFu) <= 0x10000u && pc >= foundPc) {
