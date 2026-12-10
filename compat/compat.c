@@ -7677,6 +7677,11 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       (void)write(fd, buf, (size_t)n);
   }
   regOwnedMeta(canon); /* touchlog359: checkState short-circuit */
+  /* touchlog378: ivarDestroyer slot (+0x48) null in pattern copies
+   * -> completer/destroy calls pc=0 (seg377). Fill no-op. */
+  if (pageMapped((const char *)canon + 80) &&
+      *(void **)(canon + 72) == NULL)
+    *(void **)(canon + 72) = (void *)kvNoopDestroy;
   initSkipFlag = 1;
   return 1;
 }
