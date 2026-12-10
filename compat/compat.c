@@ -1409,9 +1409,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     (void)write(_fdD, _mD, strlen(_mD));
                   }
                 }
-                uc->uc_mcontext->__ss.__pc = hStrip(lr);
-                decInHandler = 0;
-                return;
+                /* touchlog235: do NOT pc:=lr here (deep sp -> epilogue
+                 * pair-rotated pop -> sled, seg191). Fall through to
+                 * FP-unwind tier below: pops dealloc frames to app
+                 * caller (object leaked, no free). */
               }
             }
           }
@@ -4011,8 +4012,13 @@ void *compat_retainGuarded(void *p) {
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
-    if (compat_objValid(p))
-      r = real_retainFn(p);
+    if (compat_objValid(p)) {
+      /* touchlog235: reload-check (entry cbz defeated by reload at
+       * unchecked GOT load; corrupted x22 -> blr null/garbage). */
+      retainFn fn = real_retainFn;
+      if (fn)
+        r = fn(p);
+    }
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
@@ -4031,8 +4037,11 @@ void compat_releaseGuarded(void *p) {
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
-    if (compat_releaseValid(p))
-      real_releaseFn(p);
+    if (compat_releaseValid(p)) {
+      releaseFn fn = real_releaseFn;
+      if (fn)
+        fn(p);
+    }
     decGuardDepth--;
     decJmpPtr = _prev;
   } else {
