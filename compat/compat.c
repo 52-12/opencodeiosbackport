@@ -5499,9 +5499,26 @@ static const void *compat_getKeyPathCommon(const void *pattern,
         /* fall through with recovered pattern as impl input */
         pattern = rec;
       } else {
-        /* touchlog329: unrecovered bogus (block-capture) pattern:
-         * NULL kp (walker -2s; AG identity-only) beats wrong-template
-         * clone (null-call wild death seg357-360). */
+        /* touchlog333: unrecovered bogus pattern -> fabricate from
+         * commonest DrawerKeyboardMonitor static pattern (fileoff
+         * 0xb13640, root = same monitor class). NULL kp died
+         * downstream (seg365 KPWALK-2 death); wrong-leaf kp only
+         * mistracks Observation properties (limp, no crash). */
+        const void *fb333 = NULL;
+        {
+          const struct mach_header *mh = _dyld_get_image_header(0);
+          if (mh) {
+            const void *cand = (const void *)((const char *)mh + 0xb13640);
+            if (pageMapped(cand) && pageMapped((const char *)cand + 24)) {
+              uint32_t bh = *(const uint32_t *)((const char *)cand + 20);
+              if ((bh & 0x3F000000u) == 0 && (bh & 0xFFFFFFu) >= 8 &&
+                  (bh & 0xFFFFFFu) <= 0x10000u)
+                fb333 = compat_fabricateKeyPath(cand);
+            }
+          }
+        }
+        if (fb333)
+          return fb333;
         return NULL;
       }
     }
