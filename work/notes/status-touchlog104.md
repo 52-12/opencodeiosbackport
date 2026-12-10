@@ -2423,3 +2423,16 @@ Device currently: touchlog104 installed.
   storm (core+0x3e4e4c marching pc-step) -> DIELOG.
 - Next: TupleMeta fault pop tier (493); watch
   lazy.log for LazyState setter activity + winctx.
+
+## touchlog493-494 addendum
+- 493 TUPOP tier (TupleMeta garbage pop, Any return):
+  storm->single pop; wrong slot restore (pairs swapped,
+  helper frame) -> immediate DSC fault.
+- 494 TUPOP frame-walk + correct slot map: fires x6
+  same site (caller retries instantiation, Any cached)
+  -> death sig5 SIGTRAP DSC SwiftUI fallthrough.
+- lazy.log: DRV bogus x4 total; LazyState materialize
+  x1 (seg489 only). winctx still 0.
+- Segs ~1350-2700 lines/launch-pair. Next: holistic
+  downstream map subagent (TupleMeta retry loop,
+  DRV parent copy origin app+0xaba68/3f9b0 chain).
