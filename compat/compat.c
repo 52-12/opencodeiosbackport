@@ -1138,11 +1138,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             char buf9[768];
             int n9 = snprintf(buf9, sizeof(buf9),
                 "PROBE392 site=%llx x0=%p x1=%p x2=%p x2k=%llx vwt2=%p sz2=%llx fl2=%x wit2=%p "
-                "x3=%p x20=%p x8raw=%llx wit9=%s+%llx elem=%p esz=%llx\n",
+                "x3=%p x5=%p x6=%p x7=%p x20=%p x8raw=%llx wit9=%s+%llx elem=%p esz=%llx\n",
                 (unsigned long long)off9, (void *)xr9[0], (void *)xr9[1],
                 (void *)m2, (m2 && pageMapped((const void *)m2)) ? *(const uint64_t *)m2 : 0xffffULL,
                 (void *)vwt2, (unsigned long long)sz2, (unsigned)fl2, (void *)wit2,
-                (void *)xr9[3], (void *)xr9[20], (unsigned long long)xr9[8],
+                (void *)xr9[3], (void *)xr9[5], (void *)xr9[6], (void *)xr9[7],
+                (void *)xr9[20], (unsigned long long)xr9[8],
                 wi9 ? wi9->name : "?", wi9 ? (unsigned long long)(wit9 - wi9->base) : 0ULL,
                 (void *)elem9, (unsigned long long)esz9);
             if (n9 > 0)
