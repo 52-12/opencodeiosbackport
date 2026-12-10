@@ -250,7 +250,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * recurse reset->longjmp. */
   int guardExact = 0;
   if (decGuardDepth > 0 && decJmpPtr && uctx &&
-      (sig == SIGTRAP || sig == SIGSEGV)) {
+      (sig == SIGTRAP || sig == SIGSEGV || sig == SIGBUS)) {
     ucontext_t *_ucT = (ucontext_t *)uctx;
     uint64_t pcT = hStrip(_ucT->uc_mcontext->__ss.__pc);
     /* touchlog220: pc=0 destroy call (lr=core+0x3da134) exempt.
@@ -286,7 +286,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x39aa04ULL || offT == 0x20f3ccULL ||
                     offT == 0x205664ULL || offT == 0x2236fcULL ||
                     offT == 0x223714ULL || offT == 0x3da11cULL ||
-                    offT == 0x3f2258ULL);
+                    offT == 0x3f2258ULL || offT == 0x3d89c0ULL);
     }
   }
   /* touchlog232: faults while a KP computed getter is in flight must
@@ -295,7 +295,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * Exempt -> rescue tiers/generic resume returns into getter so
    * the unlock path executes. kpGetterPhase is thread-local. */
   if (!guardExact && kpGetterPhase &&
-      (sig == SIGSEGV || sig == SIGTRAP)) {
+      (sig == SIGSEGV || sig == SIGTRAP || sig == SIGBUS)) {
     /* kpGetterPhase fwd-defined at top */
     guardExact = 1;
   }
@@ -316,7 +316,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           char _b[256];
           int _n = snprintf(_b, sizeof(_b),
                             "GUARDLJ sig=%d pc=%p lr=%p x0=%p x1=%p x2=%p "
-                            "sp=%p fp=%p fault=%p\n",
+                            "sp=%p fp=%p fault=%p ph=%d\n",
                             sig, (void *)_uc->uc_mcontext->__ss.__pc,
                             (void *)_uc->uc_mcontext->__ss.__lr,
                             (void *)_uc->uc_mcontext->__ss.__x[0],
@@ -324,7 +324,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                             (void *)_uc->uc_mcontext->__ss.__x[2],
                             (void *)_uc->uc_mcontext->__ss.__sp,
                             (void *)_uc->uc_mcontext->__ss.__fp,
-                            info ? info->si_addr : NULL);
+                            info ? info->si_addr : NULL,
+                            (int)kpGetterPhase);
           if (_n > 0)
             (void)write(_fd, _b, (size_t)_n);
         }
@@ -1396,8 +1397,19 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               uint64_t x16 = uc->uc_mcontext->__ss.__x[16];
               if (!x16 || x16 < 0x10000ULL ||
                   !pageMapped((const void *)(x16 - 0x10))) {
-                uc->uc_mcontext->__ss.__pc =
-                    (uint64_t)dpc.dli_fbase + 0x3da134ULL;
+                /* touchlog234: leak (return from dealloc) instead of
+                 * resuming epilogue free (double-free abort chain,
+                 * seg187 death). */
+                static volatile sig_atomic_t dlLeft = 24;
+                if (dlLeft > 0) {
+                  dlLeft--;
+                  int _fdD = decLogFd();
+                  if (_fdD >= 0) {
+                    const char *_mD = "DEALLOCLEAK\n";
+                    (void)write(_fdD, _mD, strlen(_mD));
+                  }
+                }
+                uc->uc_mcontext->__ss.__pc = hStrip(lr);
                 decInHandler = 0;
                 return;
               }
