@@ -1805,7 +1805,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         /* touchlog367: F3 epilogue SEGV (garbage saved regs from
          * substituted frames): pop F3 frame to caller. */
         if (sig == SIGSEGV) {
-          uint64_t woffE = spc0 - (uint64_t)dpc.dli_fbase;
+          Dl_info dpc372; uint64_t base372 = dladdr((void*)pc, &dpc372) ? (uint64_t)dpc372.dli_fbase : 0; uint64_t spc0 = hStrip(pc); uint64_t woffE = spc0 - base372;
           if (woffE >= 0x3ecea4ULL && woffE < 0x3ed000ULL) {
             uint64_t fp367 = uc->uc_mcontext->__ss.__fp;
             if (fp367 && pageMapped((void *)fp367) &&
@@ -1841,9 +1841,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         /* touchlog367: helper autda SEGV sites (brk+4): same rescue
          * as BRKHELP2 (resume at F3 lr with x0=1). */
         if (sig == SIGSEGV) {
-          uint64_t woffH = spc0 - (uint64_t)dpc.dli_fbase;
+          Dl_info dpc373; uint64_t base373 = dladdr((void*)pc, &dpc373) ? (uint64_t)dpc373.dli_fbase : 0; uint64_t spc0b = hStrip(pc); uint64_t woffH = spc0b - base373;
           uint64_t slrH = hStrip(lr);
-          uint64_t baseH = (uint64_t)dpc.dli_fbase;
+          uint64_t baseH = base373;
           if ((woffH == 0x3e0f5cULL || woffH == 0x3e0ff8ULL ||
                woffH == 0x3e0ffcULL) &&
               slrH == baseH + 0x3ecea0ULL) {
