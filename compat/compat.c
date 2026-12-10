@@ -11833,6 +11833,30 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   return r;
 }
 
+/* touchlog555: safe qword probe for overlay DRV guard diagnostics */
+uint64_t compat_probeQword(const void *base, int64_t off, uint64_t *deref0,
+                           uint64_t *vwtSize) {
+  *deref0 = ~0ULL;
+  *vwtSize = ~0ULL;
+  if (!base)
+    return ~0ULL;
+  const char *p = (const char *)base + off;
+  if (!pageMapped(p))
+    return ~0ULL;
+  uint64_t w = *(const uint64_t *)p;
+  uint64_t wp = (uint64_t)(uintptr_t)strip_pac((const void *)(uintptr_t)w);
+  if (wp >= 0x10000ULL && pageMapped((const void *)(uintptr_t)wp)) {
+    *deref0 = *(const uint64_t *)(uintptr_t)wp;
+    if (pageMapped((const void *)(uintptr_t)(wp - 8))) {
+      uint64_t v = (uint64_t)(uintptr_t)strip_pac(
+          *(const void *const *)(uintptr_t)(wp - 8));
+      if (v && pageMapped((const void *)(v + 0x40)))
+        *vwtSize = *(const uint64_t *)(v + 0x40);
+    }
+  }
+  return w;
+}
+
 /* touchlog540: ModifiedContent VMa wrapper (GOT-rebound in patch.py).
  * Real DSC accessor may return size-0 template meta when supplied
  * parent args are pattern copies; complete it here with caller args

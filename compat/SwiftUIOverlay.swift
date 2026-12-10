@@ -40,6 +40,11 @@
 
 import Foundation
 
+@_silgen_name("compat_probeQword")
+func compat_probeQword(_ base: UnsafeRawPointer, _ off: Int64,
+                       _ d0: UnsafeMutablePointer<UInt64>,
+                       _ vs: UnsafeMutablePointer<UInt64>) -> UInt64
+
 private func _lazyLog(_ s: String) {
     let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("lazy.log")
     let data = Data((s + "\n").utf8)
@@ -109,8 +114,10 @@ public struct DebugReplaceableView: View {
             withUnsafePointer(to: self) { base in
                 let rawPtr = UnsafeRawPointer(base)
                 for off in stride(from: -64, through: 56, by: 8) {
-                    let w = rawPtr.loadUnaligned(fromByteOffset: off, as: UInt.self)
-                    neigh += String(w, radix: 16) + " "
+                    var d0: UInt64 = 0
+                    var vs: UInt64 = 0
+                    let w = compat_probeQword(rawPtr, Int64(off), &d0, &vs)
+                    neigh += String(w, radix: 16) + "/" + String(d0, radix: 16) + "/" + String(vs, radix: 16) + " "
                 }
             }
             _lazyLog("[DRV] bogus storage word=\(String(raw, radix: 16)) neigh=\(neigh) stack=\(top)")
