@@ -6444,6 +6444,11 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
       break;
     }
   }
+  /* touchlog308: heap struct pattern copies (not in any image)
+   * manual-init too -- real initStructMetadata spins awaiting
+   * cyclic deps (seg314 frame01=_swift_initStructMetadata). */
+  if (!ours && self && !imgLookup((uint64_t)self))
+    ours = 2;
   if (!ours)
     return 0;
   unsigned char *canon = (unsigned char *)self;
