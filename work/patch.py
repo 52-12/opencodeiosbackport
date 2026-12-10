@@ -356,6 +356,15 @@ BIN_PATCHES = [
     (0x1019BB940, bytes.fromhex("1f2003d5")),
     (0x1019BB950, bytes.fromhex("1f2003d5")),
     (0x1019BBF60, bytes.fromhex("1f2003d5")),
+    # touchlog392: brk probes at 190e558/18e508c entries + blr copy
+    # sites (initWithCopy witnesses). compat.c PROBE392 tier logs
+    # VWT size/witness and emulates stp/blr.
+    (0x10190E558, bytes.fromhex("002427d4")),
+    (0x10190E608, bytes.fromhex("002427d4")),
+    (0x10190E61C, bytes.fromhex("002427d4")),
+    (0x1018E508C, bytes.fromhex("002427d4")),
+    (0x1018E513C, bytes.fromhex("002427d4")),
+    (0x1018E5150, bytes.fromhex("002427d4")),
 ]
 
 def patch_macho(path, force_weak, overlays):

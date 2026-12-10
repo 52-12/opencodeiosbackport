@@ -1019,6 +1019,72 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       return;
     }
   }
+  /* touchlog392: probes at 190e558 / 18e508c entries + blr copy sites
+   * (BIN_PATCH brk). Log VWT size vs witness, emulate stp/blr. */
+  if (sig == SIGTRAP && uctx) {
+    ucontext_t *uc9 = (ucontext_t *)uctx;
+    uint64_t pc9 = hStrip(uc9->uc_mcontext->__ss.__pc);
+    const struct imgRange *pcImg9 = imgLookup(pc9);
+    if (pcImg9 && strstr(pcImg9->name, "OpenCode.app/OpenCode")) {
+      uint64_t off9 = pc9 - pcImg9->base;
+      int isEntry9 = (off9 == 0x190e558ULL || off9 == 0x18e508cULL);
+      int isBlr9 = (off9 == 0x190e608ULL || off9 == 0x190e61cULL ||
+                    off9 == 0x18e513cULL || off9 == 0x18e5150ULL);
+      if (isEntry9 || isBlr9) {
+        uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
+        static volatile sig_atomic_t pr392Left = 80;
+        if (pr392Left > 0) {
+          pr392Left--;
+          int fd9 = decLogFd();
+          if (fd9 >= 0) {
+            uint64_t m2 = xr9[2];
+            const void *vwt2 = (m2 && pageMapped((const void *)(m2 - 8)))
+                ? (const void *)strip_pac(*(void *const *)(m2 - 8)) : NULL;
+            uint64_t sz2 = (vwt2 && pageMapped((const char *)vwt2 + 0x58))
+                ? *(const uint64_t *)((const char *)vwt2 + 0x40) : 0xffffffffffffffffULL;
+            uint64_t fl2 = (vwt2 && pageMapped((const char *)vwt2 + 0x58))
+                ? *(const uint32_t *)((const char *)vwt2 + 0x50) : 0xffffffffu;
+            uint64_t wit2 = (vwt2 && pageMapped((const char *)vwt2 + 0x58))
+                ? (uint64_t)strip_pac(*(void *const *)((const char *)vwt2 + 0x10)) : 0;
+            uint64_t wit9 = (uint64_t)strip_pac((void *)xr9[8]);
+            const struct imgRange *wi9 = wit9 ? imgLookup(wit9) : NULL;
+            uint64_t elem9 = (isEntry9 && xr9[20] && pageMapped((const void *)(xr9[20] + 0x58)))
+                ? *(const uint64_t *)(xr9[20] + 0x50) : 0;
+            const void *evwt9 = (elem9 && pageMapped((const void *)(elem9 - 8)))
+                ? (const void *)strip_pac(*(void *const *)(elem9 - 8)) : NULL;
+            uint64_t esz9 = (evwt9 && pageMapped((const char *)evwt9 + 0x58))
+                ? *(const uint64_t *)((const char *)evwt9 + 0x40) : 0xffffffffffffffffULL;
+            char buf9[768];
+            int n9 = snprintf(buf9, sizeof(buf9),
+                "PROBE392 site=%llx x0=%p x1=%p x2=%p x2k=%llx vwt2=%p sz2=%llx fl2=%x wit2=%p "
+                "x3=%p x20=%p x8raw=%llx wit9=%s+%llx elem=%p esz=%llx\n",
+                (unsigned long long)off9, (void *)xr9[0], (void *)xr9[1],
+                (void *)m2, (m2 && pageMapped((const void *)m2)) ? *(const uint64_t *)m2 : 0xffffULL,
+                (void *)vwt2, (unsigned long long)sz2, (unsigned)fl2, (void *)wit2,
+                (void *)xr9[3], (void *)xr9[20], (unsigned long long)xr9[8],
+                wi9 ? wi9->name : "?", wi9 ? (unsigned long long)(wit9 - wi9->base) : 0ULL,
+                (void *)elem9, (unsigned long long)esz9);
+            if (n9 > 0)
+              (void)write(fd9, buf9, (size_t)n9);
+          }
+        }
+        if (isEntry9) {
+          /* emulate stp x28,x27,[sp,#-0x60]! */
+          uint64_t nsp9 = uc9->uc_mcontext->__ss.__sp - 0x60;
+          *(uint64_t *)(nsp9) = xr9[28];
+          *(uint64_t *)(nsp9 + 8) = xr9[27];
+          uc9->uc_mcontext->__ss.__sp = nsp9;
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else {
+          /* emulate blr x8 */
+          uc9->uc_mcontext->__ss.__lr = pc9 + 4;
+          uc9->uc_mcontext->__ss.__pc = (uint64_t)strip_pac((void *)xr9[8]);
+        }
+        decInHandler = 0;
+        return;
+      }
+    }
+  }
   /* touchlog183: BEDAC entry probe (BIN_PATCH brk at app+0x19bedac,
    * DictionaryStorage resize for CachedValues). Log swiftself x20,
    * *x20 (storage ptr), args; emulate overwritten
