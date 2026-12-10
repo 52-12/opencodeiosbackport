@@ -1103,6 +1103,57 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         return;
       }
     }
+    /* touchlog272: Dictionary clone/insert exact sites (seg258 RCA).
+     * Generic pc:=lr resumes poison caller x19/x20 (code-as-storage):
+     * clone loop loads [x20=0,#0x30..], insert stores [x19=codeptr].
+     * Clone bail -> epilogue 0x19bec28 (dict var untouched, old storage
+     * retained -- valid limp). Insert: restore x19/x20 from frame. */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcE = hStrip(pc);
+      const struct imgRange *appE = imgLookup(spcE);
+      if (appE && strstr(appE->name, "OpenCode.app/OpenCode")) {
+        uint64_t offE = spcE - appE->base;
+        uint64_t *xrE = uc->uc_mcontext->__ss.__x;
+        uint64_t x19E = xrE[19];
+        const struct imgRange *r19E = x19E ? imgLookup(x19E) : NULL;
+        int x19BadE = (x19E == 0) || !pageMapped((const void *)x19E) ||
+                      (r19E && strstr(r19E->name, "OpenCode.app/OpenCode"));
+        if ((offE == 0x19bebfcULL || offE == 0x19bec00ULL ||
+             offE == 0x19bec04ULL || offE == 0x19bec24ULL) &&
+            (xrE[20] == 0 || x19BadE)) {
+          static volatile sig_atomic_t cloneLeft = 16;
+          if (cloneLeft > 0) {
+            cloneLeft--;
+            int _fdE = decLogFd();
+            if (_fdE >= 0) {
+              const char *_mE = "CLONEBAIL\n";
+              (void)write(_fdE, _mE, strlen(_mE));
+            }
+          }
+          uint64_t epiE = appE->base + 0x19bec28ULL;
+          uc->uc_mcontext->__ss.__pc = epiE;
+          uc->uc_mcontext->__ss.__lr = epiE;
+          decInHandler = 0;
+          return;
+        }
+        if (offE == 0x19bb790ULL && r19E &&
+            strstr(r19E->name, "OpenCode.app/OpenCode")) {
+          uint64_t fpE = uc->uc_mcontext->__ss.__fp;
+          if (fpE && pageMapped((void *)fpE) && pageMapped((void *)(fpE - 0x10))) {
+            uint64_t c19E = *(const uint64_t *)(fpE - 8);
+            uint64_t c20E = *(const uint64_t *)(fpE - 0x10);
+            const struct imgRange *rcE = c19E ? imgLookup(c19E) : NULL;
+            if (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) {
+              xrE[19] = c19E;
+              xrE[20] = c20E;
+            }
+          }
+          uc->uc_mcontext->__ss.__pc = hStrip(lr);
+          decInHandler = 0;
+          return;
+        }
+      }
+    }
     /* touchlog210: malloc-corruption abort rescue. abort() from
      * free()/deallocObject on garbage pointers (wrong-offset DS
      * entries) reaches handler as SIGABRT at libsystem_kernel
@@ -2719,6 +2770,24 @@ notWalker:
          * the ucontext makes a following plain `ret` fetch-fault and
          * sled (425C->4360 walk deaths). Callee epilogues reload x30
          * from their own frame, so stripping is safe there. */
+        /* touchlog272: restore caller-saved x19/x20 from callee frame
+         * (saved-lr match + candidate not app-TEXT) -- keeping callee
+         * values poisoned clone/insert callers (seg258). */
+        {
+          uint64_t fpG = uc->uc_mcontext->__ss.__fp;
+          if (fpG && pageMapped((void *)fpG) && pageMapped((void *)(fpG + 8)) &&
+              hStrip(*(const uint64_t *)(fpG + 8)) == slr &&
+              pageMapped((void *)(fpG - 0x10))) {
+            uint64_t c19G = *(const uint64_t *)(fpG - 8);
+            uint64_t c20G = *(const uint64_t *)(fpG - 0x10);
+            const struct imgRange *rG = c19G ? imgLookup(c19G) : NULL;
+            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
+              uc->uc_mcontext->__ss.__x[19] = c19G;
+            rG = c20G ? imgLookup(c20G) : NULL;
+            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
+              uc->uc_mcontext->__ss.__x[20] = c20G;
+          }
+        }
         uc->uc_mcontext->__ss.__pc = slr;
         uc->uc_mcontext->__ss.__lr = slr;
         uc->uc_mcontext->__ss.__x[0] = 0;
