@@ -1086,7 +1086,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * (BIN_PATCH brk). Log VWT size vs witness, emulate stp/blr. */
   /* touchlog400: lr/fp shadow for 18e508c ret (frame smashed by deep
    * completer-subtree overflow -> lr=0 at ret). */
-  static struct { uint64_t sp, lr, fp, r[10]; } shad400[16];
+  static struct { uint64_t sp, lr, fp, r[10], snapBase; void *snap; } shad400[16];
   static int shad400N;
   if (sig == SIGTRAP && uctx) {
     ucontext_t *uc9 = (ucontext_t *)uctx;
@@ -1164,6 +1164,21 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               shad400[slot400].fp = uc9->uc_mcontext->__ss.__fp;
               for (int ri = 0; ri < 10; ri++)
                 shad400[slot400].r[ri] = xr9[19 + ri];
+              /* touchlog423: snapshot caller fixed-locals+saved-regs
+               * [fp-0x140, fp+0x10) to undo subtree stack corruption */
+              free(shad400[slot400].snap);
+              shad400[slot400].snap = NULL;
+              shad400[slot400].snapBase = 0;
+              uint64_t cfp423 = uc9->uc_mcontext->__ss.__fp;
+              if (cfp423 && pageMapped((const void *)(cfp423 - 0x140)) &&
+                  pageMapped((const void *)(cfp423 + 8))) {
+                void *sn423 = malloc(0x150);
+                if (sn423) {
+                  memcpy(sn423, (const void *)(cfp423 - 0x140), 0x150);
+                  shad400[slot400].snap = sn423;
+                  shad400[slot400].snapBase = cfp423 - 0x140;
+                }
+              }
             }
           }
           /* emulate stp x28,x27,[sp,#-0x60]! */
@@ -1215,6 +1230,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (f400 >= 0) {
               for (int ri = 0; ri < 10; ri++)
                 xr9[19 + ri] = shad400[f400].r[ri];
+              /* touchlog423: restore caller frame snapshot */
+              if (shad400[f400].snap && shad400[f400].snapBase &&
+                  pageMapped((const void *)shad400[f400].snapBase) &&
+                  pageMapped((const void *)(shad400[f400].snapBase + 0x148)))
+                memcpy((void *)shad400[f400].snapBase, shad400[f400].snap, 0x150);
               if (!uc9->uc_mcontext->__ss.__lr) {
                 uc9->uc_mcontext->__ss.__lr = shad400[f400].lr;
                 uc9->uc_mcontext->__ss.__fp = shad400[f400].fp;
