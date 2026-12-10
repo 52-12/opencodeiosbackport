@@ -2586,3 +2586,22 @@ Device currently: touchlog104 installed.
   Garbage is downstream (Dependency clones/ModifiedContent).
 - Subagent auditing ModifiedContent<DRV> layout path.
 - Window rate ~25% (SharedKey carousel race).
+
+## touchlog531-550 addendum
+- 531/532 WAF probes: compat value-case completion never
+  reached for WindowAppFeature (real completer path).
+- 533/534 MC Any/size0 rejections: never fired.
+- 535 ACCBAIL: DSC MC accessor never via call_accessor.
+- 539 MCSZ probe: never fired (DSC-internal instantiation
+  bypasses GM interposer post-builder path).
+- 540-541 MC VMa GOT rebind: dyld load death (pre-ctor).
+- 542/549 rebind removed: launches restored.
+- 544 HVTREE in-process: hosting subs=0 confirmed.
+- 547 GOT dladdr block: no log (removed 548).
+- 550 runtime GOT patch WORKS (GOT550 orig=0x1a3b57fb8)
+  but wrapper never entered in windowed launches:
+  root MC metas via DSC-internal accessor, not app GOT.
+- Disk was 100% full mid-540s (12GB uploads) - cleaned.
+- Next: BRK-patch app size-read sites (0x2fb7c0) w/
+  handler size correction; DSC helper 0x70568 unreachable.
+- Window rate ~25% (carousel race), bogus +1/windowed.
