@@ -385,7 +385,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     if (imgP && imgNameContains(pcP, "libsystem_platform")) {
       uint64_t offP = pcP - imgP->base;
       if ((offP >= 0x6068ULL && offP <= 0x6320ULL) || offP == 0x8c8ULL ||
-          offP == 0x8ccULL || (offP >= 0x18e8ULL && offP <= 0x194cULL)) {
+          offP == 0x8ccULL || (offP >= 0x18e8ULL && offP <= 0x1948ULL)) {
         int _fdP = decLogFd();
         if (_fdP >= 0) {
           char _bP[256];
@@ -403,6 +403,66 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                              (unsigned long long)lkP);
           if (_nP > 0)
             (void)write(_fdP, _bP, (size_t)_nP);
+        }
+        /* touchlog289: recursive-lock diag stub (off 0x608c, lr
+         * plat+0x898): lock word held by SELF across an abandoned
+         * completer. Force-acquire: CAS word -> desired owner
+         * (x19 & ~x23) if still self-owned or free, ulock_wake,
+         * resume wrapper retry head plat+0x7cc (its CAS->success
+         * epilogue then runs legitimately). Bounded budget;
+         * anything else falls to die below. Lock addr = x20 at
+         * fault (stub ldp restored it); NEVER x0 (owner code). */
+        if (offP == 0x608cULL &&
+            hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr) ==
+                imgP->base + 0x898ULL) {
+          static volatile sig_atomic_t platUnlockLeft = 24;
+          if (platUnlockLeft > 0) {
+            uint64_t *xrP = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x;
+            uint32_t *addrP = (uint32_t *)(uintptr_t)xrP[20];
+            uint32_t selfP = (uint32_t)xrP[19];
+            uint32_t desiredP = selfP & ~(uint32_t)xrP[23];
+            if (addrP && pageMapped(addrP)) {
+              int doneP = 0;
+              uint32_t oldP = 0;
+              for (int tryP = 0; tryP < 16 && !doneP; tryP++) {
+                uint32_t wP = __atomic_load_n(addrP, __ATOMIC_ACQUIRE);
+                if (wP == 0) {
+                  doneP = __atomic_compare_exchange_n(
+                      addrP, &wP, desiredP, 0, __ATOMIC_ACQ_REL,
+                      __ATOMIC_ACQUIRE);
+                  oldP = wP;
+                } else if (((wP | 1u) == (selfP | 1u))) {
+                  uint32_t expP = wP;
+                  doneP = __atomic_compare_exchange_n(
+                      addrP, &expP, desiredP, 0, __ATOMIC_ACQ_REL,
+                      __ATOMIC_ACQUIRE);
+                  oldP = expP;
+                } else {
+                  break; /* word now owned by someone else */
+                }
+              }
+              if (doneP || __atomic_load_n(addrP, __ATOMIC_ACQUIRE) == desiredP) {
+                platUnlockLeft--;
+                if (compat_ulockWakeFn)
+                  compat_ulockWakeFn(0x01000001u, addrP, 0);
+                int _fdU = decLogFd();
+                if (_fdU >= 0) {
+                  char _bU[256];
+                  int _nU = snprintf(
+                      _bU, sizeof(_bU),
+                      "PLATUNLOCK addr=%p old=%llx desired=%llx left=%d\n",
+                      (void *)addrP, (unsigned long long)oldP,
+                      (unsigned long long)desiredP, (int)platUnlockLeft);
+                  if (_nU > 0)
+                    (void)write(_fdU, _bU, (size_t)_nU);
+                }
+                ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc =
+                    imgP->base + 0x7ccULL;
+                decInHandler = 0;
+                return;
+              }
+            }
+          }
         }
         goto die;
       }
