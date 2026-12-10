@@ -957,6 +957,35 @@ Device currently: touchlog104 installed.
   garbage (x0 = log-text fragments), KP getAt valSz=8. Analysis
   subagent running. winctx still 0.
 - Runner green every touchlog (manual dispatch only).
+
+## touchlog220-224 (deep init; KP computed getter + lock spin)
+- 220: heap hybridize() layout fixed to buf+24 (destroy verbatim
+  [pat-16]/template-VWT fallback; was [meta-16]=NULL -> pc=0
+  destroy calls). PC0RESCUE handler backstop (sig11 pc=0 ->
+  pc:=lr) + guardExact exemptions (pc0 + STRNULL sites).
+  seg173: app ALIVE frontmost ~15-30s (black screen), PATMETA34.
+- 221: KP computed getter flattened {base++args} struct as x0.
+  Still faults (memoized cached-bad).
+- 222: BV ABI per source Getter=(CurValue,args,Int): x0/x1 =
+  CurValue words by value, x2=args, x3=size. seg175: process
+  alive spinning (52 SAMP stacks, bgbeat), home screen visible.
+- 223: BV x4=valueMeta, x5=valueVWT (getter forwards x3/x4 to
+  impl D470 as Metadata/Witness-ish stack args). Still faults.
+- 224: PC0RESCUE generalized to any mapped lr (app-side null
+  fn calls during init, seg176 flavor C). seg177: 1644 lines,
+  PATMETA34, then lock-spin (os_unfair_lock ulock loop in
+  platform+0x898/0x23bc frames <- dispatch <- app Shared getter
+  sub_101A0FFC4/+0x1a14ee8 SharedKey): GUARDLJ abandon inside
+  NSLock-held region (objc lock at a11+16 / LDP [x25,#0x18])
+  leaves lock held forever. Root fix = computed getter ABI
+  (walker call-site hunt subagent running; real walker impl at
+  core+0x24e2d4, getter load body+12).
+- Getter ground truth: sub_10199B3A4 entry `ldp x9,x10,[x0]`
+  unpacks [x0+0..56] (storage-object fields via x0=object word
+  by value), forwards x1..x4 to sub_10199D470.
+- Death flavors race per launch: A BOX/UTF8, C recorder libobjc
+  garbage receiver (same selector x1=0x19be5eca2), KP tail,
+  lock spin. All downstream of GUARDLJ abandons in init/KP.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 
