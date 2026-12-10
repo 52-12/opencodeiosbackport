@@ -1310,3 +1310,23 @@ Device currently: touchlog104 installed.
   subscript KP now -2 (zeroed) not ok=1. seg252 deep reached
   Shared getter wild fault; seg253 mid core+140a5c.
   Wedges converted to clean DIELOGs; deep rate ~1/3.
+
+## touchlog267-284 (pads/KP cache/clone-insert/FFC4)
+- 267: pad overflow 256 + completer dep capture + in-flight.
+- 268: guarded+cached getKeyPath (SceneWindow abandon). 269:
+  allocObject meta=0 -> Any. 270: identity pad pop (deep-rate
+  regression fix, verified A/B vs 267). 271: abandon returns
+  template kp clone not NULL.
+- 272-275: clone-bail epilogue + insert exact sites (generic
+  restore wrong-slot, gated off in getter 278) + destroy-tail
+  BIN_PATCHES (b->epilogue, nop bls 718/81c/940/950/f60).
+- 276-282: INSERTPOP validated pop to insert caller (slot is
+  tail-called; mid-insert resume corrupts epilogue sp).
+- 283/284: FFC4 Shared-getter: TierG pop + intra-skip stale
+  blr x9 (seg276 RCA) -> FFC4SKIP resume at destroy tail
+  (pcOff+0x14), frame intact. Verified: seg281 FFC4SKIPx2+
+  INSERTPOP deep alive; seg283 deep alive bgbeat-only (main
+  parked post-pop, lock suspect). winctx still 0.
+- Remaining: main-thread park after INSERTPOP/FFC4SKIP-class
+  rescues (once-token/lock held), State completer cycle,
+  SceneWindow fabrication (template clone unverified deep).
