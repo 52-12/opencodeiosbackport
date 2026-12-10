@@ -2079,3 +2079,21 @@ Device currently: touchlog104 installed.
   Root chain: heap corruption -> malloc abort -> pop.
 - Segs 423-426: 1300-1500 lines. winctx still 0.
 - Next: R2 174c redirect, R3 C2 dest redirect.
+
+## touchlog426-428 addendum
+- 426 populate (190b57c) entry probe: entered via
+  ABORTPOPRESCUE with x7=0 (witness lost) ->
+  [x22+0x30] fault at 190b6d4. Malloc abort in A
+  conforms path (objc) -> abort-pop resumes populate
+  with garbage regs.
+- 427 R2 174c disp guard + scratch redirect: never fired
+  (C2/174c not reached in sampled launches).
+- 428 PROBE392 logs x5-x7: populate x7=0 confirmed
+  (B allocObject result lost via abort-pop path).
+- Segs 423-428: 1300-2700 lines/launch (variance).
+  Deaths rotate among substituted-layout garbage reads
+  in copy witnesses/completer/destroy machinery.
+  winctx probes still 0; no window reached yet.
+- Next: heap-corruption source in A/B path (objc abort),
+  FP-1 delegateClass probe when init completes,
+  LazyState tick-box, pairing verification.
