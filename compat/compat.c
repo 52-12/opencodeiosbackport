@@ -3827,19 +3827,20 @@ static const void *strip_pac(const void *p) {
  * because the arm64 (non-e) target assembler rejects the mnemonic;
  * the device CPU is arm64e and executes it. IA-key data signing
  * (pacda) matches autda used by libswiftCore VWT loads. */
+/* touchlog390: top-level asm pacda (inline-asm reg alloc was NOPing) */
+__asm__(".text\n"
+        ".globl compat_pacda390\n"
+        "compat_pacda390:\n"
+        "\tmov x8, x0\n"
+        "\tmov x9, x1\n"
+        "\t.inst 0xDAC10928\n"
+        "\tmov x0, x8\n"
+        "\tret\n");
+extern uint64_t compat_pacda390(uint64_t, uint64_t);
 static void *compat_signVWd(void *p, void *slot, uint64_t disc) {
 #if defined(__aarch64__)
-  /* touchlog388: register-asm vars were broken by inlining (PACCHK
-   * seg387: signed==plain). Explicit mov + clobbers instead. */
-  uint64_t r388;
-  asm volatile("mov x8, %1\n"
-               "mov x9, %2\n"
-               ".inst 0xDAC10928\n"
-               "mov %0, x8"
-               : "=r"(r388)
-               : "r"((uint64_t)p), "r"((uint64_t)slot | (disc << 48))
-               : "x8", "x9", "memory");
-  return (void *)r388;
+  return (void *)compat_pacda390((uint64_t)p,
+                                 (uint64_t)slot | (disc << 48));
 #else
   (void)slot;
   (void)disc;
