@@ -5229,6 +5229,7 @@ static GkpSlot gkpCache[64];
 /* touchlog322: fabrication-lite. Template-clone kp caused null-call
  * wild deaths downstream (wrong root/leaf in isa+0x80/0x88, seg357).
  * Clone template object + cloned ISA with pattern-resolved root/leaf. */
+static const void *gkpTemplate; /* touchlog322 fwd (def below) */
 static const void *kpResolveRef322(const void *fieldAddr) {
   if (!fieldAddr || !pageMapped(fieldAddr))
     return NULL;
