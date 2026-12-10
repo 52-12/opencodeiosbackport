@@ -4935,14 +4935,32 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
     return;
   if (id == 2 && compat_tryManualStructInit(self, a1, a2, a3, a4))
     return;
-  /* touchlog309: desc-keyed class-init guard. LockIsolated spins
+  /* touchlog309/310: desc-keyed class-init guard. LockIsolated spins
    * in real initClassMetadata2 awaiting in-flight generic deps;
-   * fresh canon per retry defeats (id,self) key (seg312 RCA). */
-  if (id == 1 && self && pageMapped(self) &&
-      pageMapped((const char *)self + 0x40) && *(const uint64_t *)self == 0) {
-    const void *dsp309 =
-        (const void *)kpStrip(*(void *const *)((const char *)self + 0x40));
-    if (dsp309 && pageMapped(dsp309) && descIsAppImage(dsp309)) {
+   * fresh canon per retry defeats (id,self) key (seg312 RCA).
+   * Desc candidates: +0x40 (manual canon stamp), -0x30 (pattern
+   * layout), validated by name-rel sanity. */
+  if (id == 1 && self && pageMapped(self)) {
+    const void *dsp309 = NULL;
+    const void *cand309[2] = {
+        pageMapped((const char *)self + 0x40)
+            ? (const void *)kpStrip(*(void *const *)((const char *)self + 0x40))
+            : NULL,
+        pageMapped((const char *)self - 0x30)
+            ? (const void *)kpStrip(*(void *const *)((const char *)self - 0x30))
+            : NULL};
+    for (int ci = 0; ci < 2 && !dsp309; ci++) {
+      const void *cand = cand309[ci];
+      if (!cand || !pageMapped(cand) || !pageMapped((const char *)cand + 12) ||
+          !descIsAppImage(cand))
+        continue;
+      int32_t rel309 = *(const int32_t *)((const char *)cand + 8);
+      const char *ns309 = (const char *)cand + 8 + rel309;
+      if (pageMapped(ns309) && ns309[0] >= 32 && ns309[0] < 127) {
+        dsp309 = cand;
+      }
+    }
+    if (dsp309) {
       static volatile sig_atomic_t initDescLeft = 8;
       if (initDescLeft > 0) {
         initDescLeft--;
@@ -4952,7 +4970,9 @@ void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
           int _nID = snprintf(_bID, sizeof(_bID),
                               "INITDESC self=%p dsp=%p super=%p inflight=%d\n",
                               self, dsp309,
-                              *(void **)((const char *)self + 8),
+                              pageMapped((const char *)self + 16)
+                                  ? *(void **)((const char *)self + 8)
+                                  : NULL,
                               gmDescInFlight(dsp309));
           if (_nID > 0)
             (void)write(_fdID, _bID, (size_t)_nID);
