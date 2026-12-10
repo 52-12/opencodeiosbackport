@@ -4417,9 +4417,62 @@ __attribute__((constructor)) static void init_decGuard(void) {
   }
   imgRangesInit();               /* signal-safe image lookup table */
   (void)decLogFd();              /* pre-open log fd outside signal context */
-  imgMapDump();                  /* touchlog159: IMGMAP lines for offline
+  imgMapDump();
+  { pthread_t th446; if (pthread_create(&th446, NULL, fp1ProbeMain446, NULL) == 0) pthread_detach(th446); } /* touchlog446 */                  /* touchlog159: IMGMAP lines for offline
                                     address resolution */
 }
+
+/* touchlog446: FP-1 scene-delegate probe (poll thread). */
+void *fp1ProbeMain446(void *unused) {
+  (void)unused;
+  typedef void *(*getClassFn)(const char *);
+  typedef const char *(*classNameFn)(void *);
+  typedef void *(*superFn)(void *);
+  typedef int (*respondsFn)(void *, void *);
+  typedef void *(*selFn)(const char *);
+  getClassFn getClass = (getClassFn)dlsym(RTLD_DEFAULT, "objc_getClass");
+  classNameFn className = (classNameFn)dlsym(RTLD_DEFAULT, "class_getName");
+  superFn getSuper = (superFn)dlsym(RTLD_DEFAULT, "class_getSuperclass");
+  respondsFn responds = (respondsFn)dlsym(RTLD_DEFAULT, "class_respondsToSelector");
+  selFn selReg = (selFn)dlsym(RTLD_DEFAULT, "sel_registerName");
+  if (!getClass || !className)
+    return NULL;
+  const char *cands446[] = {
+      "SystemSceneDelegate", "OpenCode.SystemSceneDelegate",
+      "_TtC7OpenCode19SystemSceneDelegate",
+      "NotificationAppDelegate", "OpenCode.NotificationAppDelegate",
+      "_TtC7OpenCode25NotificationAppDelegate", NULL};
+  void *selWill = selReg ? selReg("scene:willConnectToSession:options:") : NULL;
+  void *selCfg = selReg ? selReg("application:configurationForConnectingScene:options:") : NULL;
+  for (int iter446 = 0; iter446 < 120; iter446++) {
+    int found446 = 0;
+    for (int ci = 0; cands446[ci]; ci++) {
+      void *cls = getClass(cands446[ci]);
+      if (!cls)
+        continue;
+      found446 = 1;
+      void *sup = getSuper ? getSuper(cls) : NULL;
+      const char *supNm = sup ? className(sup) : "?";
+      int rWill = (responds && selWill) ? responds(cls, selWill) : -1;
+      int rCfg = (responds && selCfg) ? responds(cls, selCfg) : -1;
+      int fd446 = decLogFd();
+      if (fd446 >= 0) {
+        char buf446[384];
+        int n446 = snprintf(buf446, sizeof(buf446),
+            "FP1PROBE446 cand=%s class=%p super=%s willConnect=%d cfgConnect=%d iter=%d\n",
+            cands446[ci], cls, supNm ? supNm : "?", rWill, rCfg, iter446);
+        if (n446 > 0)
+          (void)write(fd446, buf446, (size_t)n446);
+      }
+    }
+    if (found446)
+      break;
+    struct timespec ts446 = {0, 250000000L};
+    nanosleep(&ts446, NULL);
+  }
+  return NULL;
+}
+
 static os_log_t compat_log;
 __attribute__((constructor)) static void init_compat_log(void) {
   compat_log = os_log_create("ai.opencode.compat", "typeref");
