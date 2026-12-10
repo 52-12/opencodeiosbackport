@@ -1989,3 +1989,41 @@ Device currently: touchlog104 installed.
 - Next: _SharedKeyDefault completer cycle break,
   FP-1 delegateClass probe, LazyState tick-box,
   pairing (withValue GOT verify, AsyncStream).
+
+## touchlog341-422 summary
+- Layout: field-record resolution primary; LockIsolated/
+  State complete reliably. MANUALINIT-S sizes sane.
+- Pops verified firing (LOCKBOGUS/SCanBAIL/SCANBAIL/
+  SUBSCBAIL/SELFLOOPPOP/F3POP+x19-x22 restore).
+- Silent deaths: pad truncation, stale decInHandler
+  cleared, chkstk clamped, objValid per-pointer.
+- Helper SEGV: resume-at-lr x0=1 (382, f3frames).
+- PAC: signVWd identity (plain stores; real signing
+  regresses plain-load readers, 390/391).
+- INIT_TRAMP sret TypeLayout write (398).
+- Completer overwrites VWT size (288->64): restoreManLay
+  stash/restore at completer-return/checkState/GM exits/
+  copy-helper entries (394/402/408). Hex: 0x120=288.
+- Copy probes (392/393 brk): SCR403 buf27 redirect,
+  SCR422 bufA redirect, TAKE401 B1 take redirect,
+  SHADRESTORE400/407 full x19-x28 shadow at rets.
+- ASSOC NULL -> usable meta substitution (404).
+- CONFFALSE fixed (415): TrollStore bit33-flip on chained
+  desc slots; confDescFix415 retry -> CONFHIT
+  ObservableState witness (38 records, tkind0).
+- _SharedKeyDefault completer cycle: GMREENTER ->
+  SELFLOOPPOP loop at G=AgentImageGallery.body
+  (876b0c, MainActor assert; pop resumes mid-sequence).
+  Fixes: SELFLOOPPOP G-range exclusion, guard memo
+  (desc,a0,a1) key, decoder-complete-first in guard,
+  depth-cap hybrid Complete (419-421). Loop budgets:
+  total-entry 200k (417), SELFLOOPPOP per-target 40 (418).
+- Field substitution (416): mangled interposer completes
+  pattern results with caller generic args; sizes grew
+  (128/160/192) but _DKWR field1 still 32 (DSC meta).
+- Seg405-422: 1100-2700 lines/launch (variance), past
+  190e6b8 subtree; deaths rotate: C2 completer-subtree
+  overflow corrupts caller locals -> 190e558 entry
+  garbage args. winctx probes still 0.
+- Next: C2 (18f57d0) KeyPath-write mapping (subagent),
+  FP-1 delegateClass probe, LazyState tick-box.
