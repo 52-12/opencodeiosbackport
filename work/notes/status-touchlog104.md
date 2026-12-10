@@ -2285,3 +2285,21 @@ Device currently: touchlog104 installed.
 - Segs 459-463: 1300-1700 lines. winctx still 0.
 - AG-abort subagent running. Next: AG abort-site rescue
   (resume past AG update call cleanly) or die-at-abort.
+
+## touchlog459-465 addendum
+- 459 LazyState R2-A tick-box overlay (device swiftc).
+- 460 seg: overlay loads, LazyState unreached, sig6.
+- AG subagent (agabort.md): fatal = initial-value
+  invariant in UpdateStack::update (AG+0x4ad4 cbnz
+  [meta+0x40] -> fatal @4cc8); tiers A/B/C/D.
+- 461 ABORTPOP walk 256. 462 resume diagnostics:
+  x25 garbage from full x19-x28 restore.
+- 463 restore x19/x20 only. 464 AGFATAL464 tier A:
+  resume AG+0x4AD8 (SetOutputValue path) % sp=U-0x70.
+- 465 keep abort-time x19/x20 (slots are locals):
+  seg465 AGFATAL x2 fires, app stays ALIVE wedged
+  (bgbeat beats, no logs, home screen - AG spin).
+- Segs 459-465: 1300-2700 lines. winctx still 0.
+- Next: AG cycle/spin root (attribute cycle from
+  substituted values), tier B (+0x5138), LazyState
+  verify once init reaches it.
