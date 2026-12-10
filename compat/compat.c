@@ -2620,74 +2620,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
     }
-    /* touchlog490: swift_retain/release garbage-arg skip. Copy
-     * helpers (18e508c chain) retain garbage ref words (0x10/0x43)
-     * from substituted-layout copies -> fault inside retain cluster
-     * (core 0x3d8980..0x3d9400). Resume at lr (retain returns obj in
-     * x0; leak is fine). Budget 128. */
-    if (sig == SIGSEGV && uctx && pc != 0) {
-      uint64_t spcS490 = hStrip(pc);
-      const struct imgRange *coreS = imgLookup(spcS490);
-      if (coreS && strstr(coreS->name, "libswiftCore")) {
-        uint64_t offS = spcS490 - coreS->base;
-        if (offS >= 0x3d8980ULL && offS < 0x3d9400ULL) {
-          uint64_t *xrS = uc->uc_mcontext->__ss.__x;
-          uint64_t aS = xrS[0];
-          if (aS != 0 && !pageMapped((const void *)aS)) {
-            static volatile sig_atomic_t retSkipLeft = 128;
-            if (retSkipLeft > 0) {
-              retSkipLeft--;
-              if (retSkipLeft >= 120) {
-                int _fdS = decLogFd();
-                if (_fdS >= 0) {
-                  char _bS[256];
-                  int _nS = snprintf(_bS, sizeof(_bS),
-                      "RETSKIP490 off=%llx arg=%llx lr=%llx left=%d\n",
-                      (unsigned long long)offS,
-                      (unsigned long long)aS,
-                      (unsigned long long)hStrip(uc->uc_mcontext->__ss.__lr),
-                      (int)retSkipLeft);
-                  if (_nS > 0)
-                    (void)write(_fdS, _bS, (size_t)_nS);
-                }
-              }
-              /* touchlog491: substitute fabricated singleton storage
-               * as retain arg (resuming bridgeObjectRetain with the
-               * garbage arg goes wild -- seg490). isa from overlay
-               * StorageBase VMa accessor via dlsym. */
-              {
-                static uint64_t fakeStorage491[4];
-                static int fakeTried491 = 0;
-                if (!fakeTried491) {
-                  fakeTried491 = 1;
-                  extern void *dlsym(void *, const char *);
-                  const char *cands491[] = {
-                      "_$s7SwiftUI31DebugReplaceableViewStorageBaseCVMa",
-                      "$s7SwiftUI31DebugReplaceableViewStorageBaseCVMa",
-                      "_$s7SwiftUI31DebugReplaceableViewStorageBaseCMa",
-                      NULL};
-                  for (int ci491 = 0; cands491[ci491]; ci491++) {
-                    void *acc491 = dlsym((void *)-2, cands491[ci491]);
-                    if (acc491) {
-                      void *(*accFn491)(void) = (void *(*)(void))acc491;
-                      fakeStorage491[0] = (uint64_t)accFn491();
-                      break;
-                    }
-                  }
-                }
-                if (fakeStorage491[0])
-                  xrS[0] = (uint64_t)fakeStorage491;
-              }
-              uc->uc_mcontext->__ss.__pc =
-                  hStrip(uc->uc_mcontext->__ss.__lr);
-              decInHandler = 0;
-              decNest = 0;
-              return;
-            }
-          }
-        }
-      }
-    }
+    /* touchlog490/491 RETSKIP REMOVED in 492: resuming
+     * bridgeObjectRetain mid-function goes wild (seg490/491 shorter
+     * than 489). Generic tiers + DRV body guard (489) reach further. */
     /* touchlog488: DRV storage-garbage probe (swift_retain fault in
      * overlay body / copyPOD): dump candidate self buffers + FP chain
      * to name the generic parent copying garbage word0. */
