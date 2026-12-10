@@ -480,6 +480,40 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
     }
   }
+  /* touchlog516: dict-cluster exact-site skips (seg514b/515 chains):
+   * 0x19bb700 str x8,[x22] x22=0 (BEDAC-caller cleanup dest null);
+   * 0x22bb8 witness thunk ldr x1,[x0,#0x18] x0 small garbage. */
+  if (sig == SIGSEGV && uctx) {
+    ucontext_t *_ucD = (ucontext_t *)uctx;
+    uint64_t pcD = hStrip(_ucD->uc_mcontext->__ss.__pc);
+    const struct imgRange *appD = imgLookup(pcD);
+    if (appD && strstr(appD->name, "OpenCode.app/OpenCode")) {
+      uint64_t offD = pcD - appD->base;
+      uint64_t *xrD516 = _ucD->uc_mcontext->__ss.__x;
+      if (offD == 0x19bb700ULL && xrD516[22] == 0) {
+        static volatile sig_atomic_t d700Left = 64;
+        if (d700Left > 0) {
+          d700Left--;
+          _ucD->uc_mcontext->__ss.__pc = appD->base + 0x19bb704ULL;
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+      }
+      if (offD == 0x22bb8ULL && xrD516[0] < 0x10000ULL) {
+        static volatile sig_atomic_t d22Left = 64;
+        if (d22Left > 0) {
+          d22Left--;
+          _ucD->uc_mcontext->__ss.__x[0] = 0;
+          _ucD->uc_mcontext->__ss.__pc =
+              hStrip(_ucD->uc_mcontext->__ss.__lr);
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+      }
+    }
+  }
   /* touchlog478: AG pf-entry brk trap -- log pf#2 caller/thread, skip
    * pacibsp (pf is noreturn; abort handles the rest). */
   if (sig == SIGTRAP && uctx && gPfAddr478) {
