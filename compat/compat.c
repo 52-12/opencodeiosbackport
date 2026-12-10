@@ -161,7 +161,7 @@ struct imgRange {
   uintptr_t segSize;  /* mach-header segment span; log-only, end stays
                          the next-base lookup bound */
 };
-static struct imgRange imgRanges[160];
+static struct imgRange imgRanges[1200]; /* touchlog456: was 160, DSC SwiftUI excluded */
 static int imgRangesN;
 /* Segment span of an image from its mach header (vmaddr-relative, so
  * slide/shared-cache independent): max(vmaddr+vmsize) - min(vmaddr)
@@ -200,7 +200,7 @@ static uintptr_t imgSegSize(const void *hdr) {
 static void imgRangesInit(void) {
   uint32_t n = _dyld_image_count();
   int cnt = 0;
-  for (uint32_t i = 0; i < n && cnt < 160; i++) {
+  for (uint32_t i = 0; i < n && cnt < 1200; i++) {
     const void *h = _dyld_get_image_header(i);
     const char *nm = _dyld_get_image_name(i);
     if (!h || !nm)
@@ -285,8 +285,8 @@ __attribute__((noinline)) static const struct imgRange *imgLookup(
   int n = imgRangesN;
   if (n < 0)
     n = 0;
-  if (n > 160)
-    n = 160;
+  if (n > 1200)
+    n = 1200;
   for (int i = 0; i < n; i++) {
     if (addr >= imgRanges[i].base && addr < imgRanges[i].end)
       return &imgRanges[i];
@@ -793,7 +793,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             (void)write(_fd453, _b453, (size_t)_n453);
         }
       }
-      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = im453->base + 0xFC8600ULL;
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc = im453->base + 0xFC8528ULL /* touchlog456: nil slow-path */;
       ((ucontext_t *)uctx)->uc_mcontext->__ss.__x[0] = 0;
       decInHandler = 0;
       decNest = 0;
