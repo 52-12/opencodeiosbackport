@@ -35,6 +35,40 @@
  * longjmp into a dead frame (SIGBUS in setjmp). */
 static __thread sigjmp_buf *decJmpPtr;
 static __thread int decGuardDepth;
+/* touchlog244: generation-tagged landing-pad stack. Sites push pads;
+ * handler walks from top, validates buf decode, truncates to first
+ * valid ancestor before longjmp — repairs frames bypassed by
+ * ancestor longjmps / tier resumes (dangling decJmpPtr class). */
+typedef struct {
+  sigjmp_buf *buf;
+  uint64_t sp;
+  uint64_t fp;
+  sigjmp_buf *prevJmp;
+  int prevDepth;
+} DecPad;
+static __thread DecPad decPads[64];
+static __thread int decPadTop;
+static inline void decPadPush(sigjmp_buf *jb) {
+  uint64_t sp = 0, fp = 0;
+  asm volatile("mov %0, sp" : "=r"(sp));
+  asm volatile("mov %0, x29" : "=r"(fp));
+  if (decPadTop < 64) {
+    decPads[decPadTop].buf = jb;
+    decPads[decPadTop].sp = sp;
+    decPads[decPadTop].fp = fp;
+    decPads[decPadTop].prevJmp = decJmpPtr;
+    decPads[decPadTop].prevDepth = decGuardDepth;
+    decPadTop++;
+  }
+  decJmpPtr = jb;
+}
+static inline void decPadPop(void) {
+  if (decPadTop > 0) {
+    decPadTop--;
+    decJmpPtr = decPads[decPadTop].prevJmp;
+    decGuardDepth = decPads[decPadTop].prevDepth;
+  }
+}
 static __thread volatile sig_atomic_t decInHandler; /* touchlog237 TLS */
 static __thread int decNest;                        /* nested-handler depth */
 /* swift_once token tracking for abandoned-lock reset (see reset fn). */
@@ -363,6 +397,42 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         ljCounts[slotA] = 0;
       }
       cntA = ++ljCounts[slotA];
+      /* touchlog244: pad-stack walk — truncate to first valid
+       * ancestor pad (dead/younger pads discarded), then longjmp. */
+      if (decPadTop > 0 && cntA <= 3) {
+        uint64_t faultSp = 0;
+        if (uctx) {
+          ucontext_t *_ucS = (ucontext_t *)uctx;
+          faultSp = _ucS->uc_mcontext->__ss.__sp;
+        }
+        uint64_t tpidrS = 0;
+        {
+          register uint64_t rTS asm("x16");
+          asm volatile("mrs %0, tpidrro_el0" : "=r"(rTS));
+          tpidrS = rTS;
+        }
+        uint64_t keyS = *(const uint64_t *)(tpidrS + 0x38);
+        for (int pi = decPadTop - 1; pi >= 0; pi--) {
+          const uint64_t *bufW = (const uint64_t *)decPads[pi].buf;
+          if (!bufW || decPads[pi].sp < faultSp)
+            continue;
+          if (!pageMapped(bufW) || !pageMapped(bufW + 0x18))
+            continue;
+          uint64_t spd = (bufW[0x60 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+          uint64_t lrd = (bufW[0x58 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+          uint64_t fpd = (bufW[0x50 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+          uint32_t sm = *(const uint32_t *)((const char *)bufW + 0xb8);
+          if (sm <= 1 && (spd & 7) == 0 && pageMapped((const void *)spd) &&
+              pageMapped((const void *)fpd) &&
+              imgNameContains(lrd, "libiOS16Compat")) {
+            decPadTop = pi + 1;
+            decGuardDepth = decPads[pi].prevDepth + 1;
+            decJmpPtr = decPads[pi].buf;
+            siglongjmp(*decPads[pi].buf, sig);
+          }
+        }
+        decPadTop = 0; /* no valid pad: truncate all, legacy below */
+      }
       /* touchlog242: validate landing pad before longjmp (dangling
        * decJmpPtr -> _longjmp fault at platform+0x1930, seg202-207).
        * Decode buf sp/lr (xor tpidrro key, mask PAC) and require
@@ -403,6 +473,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
        * re-entered by later faults (dangling-pad audit). */
       decJmpPtr = NULL;
       decGuardDepth = 0;
+      decPadTop = 0;
     }
   }
   /* touchlog237: nested fault while handling — minimal resume
@@ -2734,21 +2805,19 @@ static const void *patchTupleVWT(const char *s, const void *m) {
      * every subsequent field access by 8 and corrupting the heap. */
     sigjmp_buf _jb;
     sigjmp_buf *_prev = decJmpPtr;
-    decJmpPtr = &_jb;
+    decPadPush(&_jb);
     if (sigsetjmp(_jb, 1) == 0) {
       onceGuardDepth = onceTokDepth;
       decGuardDepth++;
       *(int32_t *)((char *)m + 28) = 8;
-      decGuardDepth--;
-      decJmpPtr = _prev;
+      decPadPop(); /* touchlog244 */
       FILE *_f = decLogFile();
       if (_f) {
         fprintf(_f, "patchMutexCell meta=%p word28=8\n", m);
         fflush(_f);
       }
     } else {
-      decGuardDepth--;
-      decJmpPtr = _prev;
+      decPadPop(); /* touchlog244 */
     }
     return m;
   }
@@ -2756,7 +2825,7 @@ static const void *patchTupleVWT(const char *s, const void *m) {
     return m;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
@@ -2765,11 +2834,9 @@ static const void *patchTupleVWT(const char *s, const void *m) {
       vwt[6] = (void *)safeGetEnumTagSinglePayload;   /* +0x30 */
       vwt[7] = (void *)safeStoreEnumTagSinglePayload; /* +0x38 */
     }
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   return m;
 }
@@ -3789,7 +3856,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
   }
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   int ok = 0;
   int ljSig = 0;
   int savedOnceDepth = onceTokDepth;
@@ -3803,14 +3870,12 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
     decGuardDepth++;
     ok = compat_kpWalk(out, root, kp);
     kpGetterPhase = 0; /* touchlog240: clear on success (stale=1 loop) */
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedGuardDepth;
     onceArmed = savedArmed;
   } else {
     ljSig = sjv;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedGuardDepth;
     onceArmed = savedArmed;
     /* Fault landed here. If a getter was in flight it may hold a
@@ -4213,7 +4278,7 @@ void *compat_retainGuarded(void *p) {
     return p;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   void *r = p;
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
@@ -4225,11 +4290,9 @@ void *compat_retainGuarded(void *p) {
       if (fn)
         r = fn(p);
     }
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   return r;
 }
@@ -4239,7 +4302,7 @@ void compat_releaseGuarded(void *p) {
     return;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
@@ -4248,11 +4311,9 @@ void compat_releaseGuarded(void *p) {
       if (fn)
         fn(p);
     }
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
 }
 void *swift_retain(void *p) { return compat_retainGuarded(p); }
@@ -4382,18 +4443,16 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     int savedOGDv1 = onceGuardDepth;
     sigjmp_buf _jb;
     sigjmp_buf *_prev = decJmpPtr;
-    decJmpPtr = &_jb;
+    decPadPush(&_jb);
     const void *m = NULL;
     if (sigsetjmp(_jb, 1) == 0) {
       onceGuardDepth = onceTokDepth;
       decGuardDepth++;
       m = callRealInContext(s, n, strip_pac(ctx), args);
-      decGuardDepth--;
-      decJmpPtr = _prev;
+      decPadPop(); /* touchlog244 */
       onceGuardDepth = savedOGDv1;
     } else {
-      decGuardDepth--;
-      decJmpPtr = _prev;
+      decPadPop(); /* touchlog244 */
       onceGuardDepth = savedOGDv1;
     }
     /* touchlog162 §5.3: with a table entry, accept real only if
@@ -4479,7 +4538,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
           int savedOGDds = onceGuardDepth;
           sigjmp_buf _jbDS;
           sigjmp_buf *_prevDS = decJmpPtr;
-          decJmpPtr = &_jbDS;
+          decPadPush(&_jbDS);
           if (sigsetjmp(_jbDS, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
@@ -4690,8 +4749,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 regOwnedMeta(meta2);
               }
             }
-            decGuardDepth--;
-            decJmpPtr = _prevDS;
+            decPadPop(); /* touchlog244 */
             onceGuardDepth = savedOGDds;
             /* dsInst set by manual construction above (touchlog198) */
             {
@@ -4712,8 +4770,7 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
               }
             }
           } else {
-            decGuardDepth--;
-            decJmpPtr = _prevDS;
+            decPadPop(); /* touchlog244 */
             onceGuardDepth = savedOGDds;
             static volatile sig_atomic_t dsLogLeft2 = 8;
             if (dsLogLeft2 > 0) {
@@ -5746,17 +5803,15 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
   int savedOGDcs = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     r = real_checkStateFn(req, meta);
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDcs;
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDcs;
     if (doLog) {
       int fd = decLogFd();
@@ -5909,7 +5964,7 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
           int savedOGDsc = onceGuardDepth;
           sigjmp_buf _jbCV;
           sigjmp_buf *_prevCV = decJmpPtr;
-          decJmpPtr = &_jbCV;
+          decPadPush(&_jbCV);
           if (sigsetjmp(_jbCV, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
@@ -5920,7 +5975,7 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
           } else {
             decGuardDepth--;
           }
-          decJmpPtr = _prevCV;
+          decPadPop(); /* touchlog244 common restore */
           onceGuardDepth = savedOGDsc;
           if (!fixedCV)
             free(cloned);
@@ -6021,18 +6076,16 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       int savedOGDpm = onceGuardDepth;
       sigjmp_buf _jb2;
       sigjmp_buf *_prev2 = decJmpPtr;
-      decJmpPtr = &_jb2;
+      decPadPush(&_jb2);
       const void *dm = NULL;
       if (sigsetjmp(_jb2, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         dm = resolve_record_direct(cand, rl);
-        decGuardDepth--;
-        decJmpPtr = _prev2;
+        decPadPop(); /* touchlog244 */
         onceGuardDepth = savedOGDpm;
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev2;
+        decPadPop(); /* touchlog244 */
         onceGuardDepth = savedOGDpm;
       }
       if (dm && metaLoose(dm)) {
@@ -6043,17 +6096,15 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           int savedOGDcm = onceGuardDepth;
           sigjmp_buf _jb9;
           sigjmp_buf *_prev9 = decJmpPtr;
-          decJmpPtr = &_jb9;
+          decPadPush(&_jb9);
           if (sigsetjmp(_jb9, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
             done = compat_completeGeneric(desc, args, dm);
-            decGuardDepth--;
-            decJmpPtr = _prev9;
+            decPadPop(); /* touchlog244 */
             onceGuardDepth = savedOGDcm;
           } else {
-            decGuardDepth--;
-            decJmpPtr = _prev9;
+            decPadPop(); /* touchlog244 */
             onceGuardDepth = savedOGDcm;
           }
         }
@@ -6129,7 +6180,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   int savedOGDgm = onceGuardDepth;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   int gmFaultSig = 0;
   int gmFaulted = 0;
   int sjvGm = sigsetjmp(_jb, 1);
@@ -6137,14 +6188,12 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     r = real_genericMetaFn(req, args, desc);
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDgm;
   } else {
     gmFaultSig = sjvGm;
     gmFaulted = 1;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDgm;
     static volatile sig_atomic_t gmFaultLeft = 40;
     if (gmFaultLeft > 0) {
@@ -6183,20 +6232,18 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * state=Incomplete so accessors defer, not Any+Complete. */
     sigjmp_buf _jb4;
     sigjmp_buf *_prev4 = decJmpPtr;
-    decJmpPtr = &_jb4;
+    decPadPush(&_jb4);
     if (sigsetjmp(_jb4, 1) == 0) {
       onceGuardDepth = onceTokDepth;
       decGuardDepth++;
       r = real_genericMetaFn(1, args, desc);
-      decGuardDepth--;
-      decJmpPtr = _prev4;
+      decPadPop(); /* touchlog244 */
       if (r.meta) {
         r.state = 1; /* Incomplete */
         return r;
       }
     } else {
-      decGuardDepth--;
-      decJmpPtr = _prev4;
+      decPadPop(); /* touchlog244 */
     }
   }
   if (r.meta && !metaUsable(r.meta)) {
@@ -6208,14 +6255,13 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
          attempt++) {
       sigjmp_buf _jb6;
       sigjmp_buf *_prev6 = decJmpPtr;
-      decJmpPtr = &_jb6;
+      decPadPush(&_jb6);
       struct MetaResp r2 = {NULL, 1};
       if (sigsetjmp(_jb6, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         r2 = real_genericMetaFn(req, args, desc);
-        decGuardDepth--;
-        decJmpPtr = _prev6;
+        decPadPop(); /* touchlog244 */
         if (r2.meta) {
           int fd6 = decLogFd();
           if (fd6 >= 0) {
@@ -6255,8 +6301,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           r = r2;
         }
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev6;
+        decPadPop(); /* touchlog244 */
         break;
       }
     }
@@ -6269,16 +6314,14 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     {
       sigjmp_buf _jb8;
       sigjmp_buf *_prev8 = decJmpPtr;
-      decJmpPtr = &_jb8;
+      decPadPush(&_jb8);
       if (sigsetjmp(_jb8, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         done = compat_completeGeneric(desc, args, r.meta);
-        decGuardDepth--;
-        decJmpPtr = _prev8;
+        decPadPop(); /* touchlog244 */
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev8;
+        decPadPop(); /* touchlog244 */
       }
     }
     if (done && metaUsable(done)) {
@@ -6305,17 +6348,15 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     if (strstr(nm, "PersistentReference")) {
       sigjmp_buf _jb7;
       sigjmp_buf *_prev7 = decJmpPtr;
-      decJmpPtr = &_jb7;
+      decPadPush(&_jb7);
       const void *h = NULL;
       if (sigsetjmp(_jb7, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         h = hybridize(r.meta, 0); /* class Kind = 0 */
-        decGuardDepth--;
-        decJmpPtr = _prev7;
+        decPadPop(); /* touchlog244 */
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev7;
+        decPadPop(); /* touchlog244 */
       }
       int fd7 = decLogFd();
       if (fd7 >= 0) {
@@ -6391,16 +6432,14 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           continue;
         sigjmp_buf _jb3;
         sigjmp_buf *_prev3 = decJmpPtr;
-        decJmpPtr = &_jb3;
+        decPadPush(&_jb3);
         if (sigsetjmp(_jb3, 1) == 0) {
           onceGuardDepth = onceTokDepth;
           decGuardDepth++;
           dm = resolve_record_direct(cand, rl);
-          decGuardDepth--;
-          decJmpPtr = _prev3;
+          decPadPop(); /* touchlog244 */
         } else {
-          decGuardDepth--;
-          decJmpPtr = _prev3;
+          decPadPop(); /* touchlog244 */
         }
         if (dm && metaUsable(dm)) {
           r.meta = dm;
@@ -6484,10 +6523,9 @@ static const void *call_accessor(const void *desc, const void *const *args,
   int savedDGDca = decGuardDepth; /* touchlog243 saved-depth abandon */
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) != 0) {
-    decGuardDepth = savedDGDca;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDca;
     FILE *_f = decLogFile();
     if (_f) {
@@ -6500,8 +6538,7 @@ static const void *call_accessor(const void *desc, const void *const *args,
   onceGuardDepth = onceTokDepth;
   decGuardDepth++;
   r = acc(0, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-  decGuardDepth--;
-  decJmpPtr = _prev;
+  decPadPop(); /* touchlog244 */
   onceGuardDepth = savedOGDca;
   {
     FILE *_f = decLogFile();
@@ -6533,18 +6570,16 @@ static const void *optPattern(void) {
        * failing the decode. */
       sigjmp_buf _jb;
       sigjmp_buf *_prev = decJmpPtr;
-      decJmpPtr = &_jb;
+      decPadPush(&_jb);
       if (sigsetjmp(_jb, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         struct MetaResp r =
             acc(0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-        decGuardDepth--;
-        decJmpPtr = _prev;
+        decPadPop(); /* touchlog244 */
         pat = r.meta;
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev;
+        decPadPop(); /* touchlog244 */
       }
     }
     {
@@ -6572,18 +6607,16 @@ static const void *guarded_generic_meta(const void *pat,
   int savedDGDgg = decGuardDepth; /* touchlog243 saved-depth abandon */
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) != 0) {
-    decGuardDepth = savedDGDgg;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
     onceGuardDepth = savedOGDgg;
     return NULL;
   }
   onceGuardDepth = onceTokDepth;
   decGuardDepth++;
   struct MetaResp r = real_genericMetaFn(0, args, pat);
-  decGuardDepth--;
-  decJmpPtr = _prev;
+  decPadPop(); /* touchlog244 */
   onceGuardDepth = savedOGDgg;
   return r.meta;
 }
@@ -6902,17 +6935,15 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       const void *mm = NULL;
       sigjmp_buf _jb;
       sigjmp_buf *_prev = decJmpPtr;
-      decJmpPtr = &_jb;
+      decPadPush(&_jb);
       if (sigsetjmp(_jb, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         struct MetaResp r = real_metatypeFn(m);
-        decGuardDepth--;
-        decJmpPtr = _prev;
+        decPadPop(); /* touchlog244 */
         mm = r.meta;
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev;
+        decPadPop(); /* touchlog244 */
       }
       if (!mm)
         return NULL;
@@ -6941,16 +6972,14 @@ static const void *resolve_record_direct(const char *s, size_t n) {
           const void *done = NULL;
           sigjmp_buf _jbC;
           sigjmp_buf *_prevC = decJmpPtr;
-          decJmpPtr = &_jbC;
+          decPadPush(&_jbC);
           if (sigsetjmp(_jbC, 1) == 0) {
             onceGuardDepth = onceTokDepth;
             decGuardDepth++;
             done = compat_completeGeneric(saved.p, NULL, m);
-            decGuardDepth--;
-            decJmpPtr = _prevC;
+            decPadPop(); /* touchlog244 */
           } else {
-            decGuardDepth--;
-            decJmpPtr = _prevC;
+            decPadPop(); /* touchlog244 */
           }
           if (done && metaUsable(done))
             m = done;
@@ -7077,7 +7106,7 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
   struct MetaResp v = {NULL, 1};
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
@@ -7086,11 +7115,9 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
      * Complete request form used by EE8 calls). Cache key stays req. */
     uintptr_t realReq = (req == 0x13F) ? 0xFF : req;
     v = real_assocWitnessFn(realReq, a1, a2, a3, a4);
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   if (!v.meta) {
     /* Diagnostic + do not cache NULL: a transient/incomplete-meta NULL
@@ -7173,16 +7200,14 @@ const void *swift_getAssociatedConformanceWitness(const void *a1,
   const void *v = NULL;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_assocConfFn ? real_assocConfFn(a1, a2, a3, a4, a5) : NULL;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   if (!v) {
     static volatile sig_atomic_t confNullLeft = 60;
@@ -7280,18 +7305,16 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
   const void *v = NULL;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   int faulted = 0;
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_witnessTableFn ? real_witnessTableFn(conf, type, args) : NULL;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
     faulted = 1;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   if (!v) {
     static volatile sig_atomic_t wtNullLeft = 40;
@@ -7445,16 +7468,14 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
   const void *v = NULL;
   sigjmp_buf _jb;
   sigjmp_buf *_prev = decJmpPtr;
-  decJmpPtr = &_jb;
+  decPadPush(&_jb);
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
     v = real_conformsFn ? real_conformsFn(type, proto) : NULL;
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   } else {
-    decGuardDepth--;
-    decJmpPtr = _prev;
+    decPadPop(); /* touchlog244 */
   }
   if (!v && type && proto) {
     /* Own-scan fallback (dyld short-circuit workaround). */
@@ -7480,18 +7501,16 @@ const void *swift_conformsToProtocol(const void *type, const void *proto) {
       int kind = 0;
       sigjmp_buf _jb5;
       sigjmp_buf *_prev5 = decJmpPtr;
-      decJmpPtr = &_jb5;
+      decPadPush(&_jb5);
       if (sigsetjmp(_jb5, 1) == 0) {
         onceGuardDepth = onceTokDepth;
         decGuardDepth++;
         found = confScan(type, proto, &kind);
         if (found && kind == 1 && real_witnessTableFn)
           ftab = real_witnessTableFn(found, type, NULL);
-        decGuardDepth--;
-        decJmpPtr = _prev5;
+        decPadPop(); /* touchlog244 */
       } else {
-        decGuardDepth--;
-        decJmpPtr = _prev5;
+        decPadPop(); /* touchlog244 */
       }
       if (ftab) {
         static volatile sig_atomic_t confHitLeft = 24;
