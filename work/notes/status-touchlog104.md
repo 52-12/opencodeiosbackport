@@ -2134,3 +2134,15 @@ Device currently: touchlog104 installed.
   436 removed. Segs 433-436: 1500-3100 lines variance.
 - Deaths: Combine sink garbage witness blrs post-populate.
 - Next: SELFLOOPPOP hops, R3 C2 dest redirect.
+
+## touchlog437-438 addendum
+- 437 SELFLOOPPOP hops 12->48. 438 any-image TEXT
+  resume target (Combine/dispatch chains).
+- Segs 437-438: ~1500 lines, same Combine death:
+  pc==lr heap-garbage blr in Combine sink chain
+  post-populate; FP chain broken (walk breaks).
+- Trajectory: 1200 (381) -> 2700 (406) -> 3050 (431)
+  lines/launch peaks; variance 1100-3100.
+- Next levers: R3 C2 dest-redirect (18f618c),
+  Combine subscriber-box layout, FP-1 probe,
+  LazyState tick-box, pairing verification.
