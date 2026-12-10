@@ -10361,6 +10361,31 @@ struct MetaResp swift_getAssociatedTypeWitness(uintptr_t req, const void *a1,
           backtrace_symbols_fd(btbuf, bn, fd);
       }
     }
+    /* touchlog404: NULL assoc meta -> app derefs [meta-8] (fault -8,
+     * seg403). Substitute usable conforming meta (a2) else Any. */
+    {
+      const void *sub404 = NULL;
+      if (a2 && metaUsable(a2))
+        sub404 = a2;
+      else if (cachedAnyMeta)
+        sub404 = cachedAnyMeta;
+      if (sub404) {
+        static volatile sig_atomic_t asubLeft = 40;
+        if (asubLeft > 0) {
+          asubLeft--;
+          int fdS = decLogFd();
+          if (fdS >= 0) {
+            char bufS[192];
+            int nS = snprintf(bufS, sizeof(bufS), "ASSOCSUB a2=%p sub=%p\n", a2, sub404);
+            if (nS > 0)
+              (void)write(fdS, bufS, (size_t)nS);
+          }
+        }
+        v.meta = (void *)sub404;
+        v.state = 0;
+        return v;
+      }
+    }
     return v;
   }
   if (req == 0x13F) {
