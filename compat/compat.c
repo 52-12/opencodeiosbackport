@@ -564,7 +564,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
      * garbage from destroy-tail wrappers, seg377): FP-pop to
      * first app frame with mapped saved-lr; generic pc:=lr
      * would loop samepc to death. */
-    if (uctx && (sig == SIGSEGV || sig == SIGBUS) &&
+    if (uctx && (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL ||
+                 sig == SIGTRAP) && /* touchlog441: +ILL/TRAP garbage-code */
         hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc) ==
             hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr)) {
       ucontext_t *uc = (ucontext_t *)uctx;
