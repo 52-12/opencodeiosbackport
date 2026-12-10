@@ -384,13 +384,8 @@ BIN_PATCHES = [
     (0x10190B6E0, bytes.fromhex("002427d4")),  # touchlog432: populate Core.didSet blr rescue
     (0x1018F618C, bytes.fromhex("002427d4")),  # touchlog439: C2->18e508c call redirect
     (0x1018F6190, bytes.fromhex("002427d4")),  # touchlog439: C2 copyback point
-    # touchlog520 (slayout.md P1-P3): WindowAppFeature<tau> template
-    # VWT size/stride 0 -> 0xb08 (S 0xa08 + 2xDependency 0x80), flags
-    # clear Incomplete. Uncompleted pattern readers see concrete size;
-    # completed clones overwrite. Single-tau (AppFeature) evidence.
-    (0x101EE9E90, bytes.fromhex("080b000000000000")),
-    (0x101EE9E98, bytes.fromhex("080b000000000000")),
-    (0x101EE9EA0, bytes.fromhex("07000300ffffff7f")),
+    # touchlog520 P1-P3 G-template patch REVERTED in 522 (suspect:
+    # pre-2s deaths x5 after 520; slayout verdict was optional anyway)
 ]
 
 def patch_macho(path, force_weak, overlays):
