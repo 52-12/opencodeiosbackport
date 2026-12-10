@@ -1259,3 +1259,12 @@ Device currently: touchlog104 installed.
   (2396 lines); death pairbudget loop at core+0x3a5f1c/
   5fd8/6060 x76ea. Dealloc-loop subagent running.
 - CRLF accident (252) normalized; compat.c now UTF-8/LF.
+
+## touchlog258 (helper generalized rescue)
+- seg232 loop root: isCanonicalStaticallySpecializedGeneric-\
+  Metadata helper faults on garbage x0 (stale stack word from
+  TierG pops); handler pc+4 skips -> A/B 2-cycle -> pairbudget.
+- 258: HELPERBADRESCUE (x0 unmapped nonzero at helper sites
+  f1c/fd8/ffc/1060 -> x0=1 canonical lie, pc:=lr); GEN278
+  substitute-Any-retry at +0x39f278; BRKHELP2 gates +3e1030/
+  +3ed354. seg233 deep died wild pc=0x3 (witness fn=3).
