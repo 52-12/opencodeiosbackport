@@ -1589,3 +1589,23 @@ Device currently: touchlog104 installed.
 - Dominant deaths: (a) KPWALK-2 -> wrapper release
   silent death, (b) DSC samepc sled 0x1a47e637c after
   walker ok=0 + bogus lock. winctx probes still 0.
+
+## touchlog341-352 (field layout + pops)
+- 341: tlSanity (TypeLayout* semantics) + arg reverse-
+  match recovery. 342: field-record (C) resolution.
+  343: complete resolved meta before size read.
+  344: FIELDRESOLVE-S. 345: src0 image restriction.
+  Result: all MANUALINIT-S sizes sane (src=2), big
+  sizes gone except fallback path.
+- 346: FIELDRECFAIL stages (recSize=12 legit).
+  347: recSize bound 12. 348: C-resolution first.
+- 349: LOCKBOGUS FP-pop past DSC caller (works).
+- 350: SCANBAIL pop past Dictionary-scan inline copy
+  at app+0x19bf180 (works, seg377 3210 lines).
+- 351/352: SELFLOOPPOP for pc==lr DSC garbage fetch
+  (seg377 death), moved before intra tiers. Fires x1
+  seg378, death moved to pc=0 wild later (1129 lines).
+- Pattern: every rescue moves death later/narrower.
+  Remaining: substituted-object layout mismatches in
+  Observation registrar contexts (lock/kp fields),
+  FP-1 window, LazyState. winctx still 0.
