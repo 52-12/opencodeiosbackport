@@ -1236,9 +1236,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
               ? *(const uint64_t *)((const char *)vwtC + 0x40) : 0;
           g_scrDest403 = xr9[0]; g_scrBuf403 = 0; g_scrCopy403 = 0;
           if (szC && szC <= 0x10000) {
-            g_scrBuf403 = (uint64_t)malloc(1024);
+            g_scrBuf403 = (uint64_t)malloc(16384); /* touchlog405: witness extent may exceed 1K */
             if (g_scrBuf403) {
-              g_scrCopy403 = szC < 1024 ? szC : 1024;
+              g_scrCopy403 = szC < 16384 ? szC : 16384;
               xr9[0] = g_scrBuf403;
             }
           }
