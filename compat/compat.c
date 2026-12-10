@@ -2802,24 +2802,9 @@ notWalker:
          * the ucontext makes a following plain `ret` fetch-fault and
          * sled (425C->4360 walk deaths). Callee epilogues reload x30
          * from their own frame, so stripping is safe there. */
-        /* touchlog272: restore caller-saved x19/x20 from callee frame
-         * (saved-lr match + candidate not app-TEXT) -- keeping callee
-         * values poisoned clone/insert callers (seg258). */
-        {
-          uint64_t fpG = uc->uc_mcontext->__ss.__fp;
-          if (fpG && pageMapped((void *)fpG) && pageMapped((void *)(fpG + 8)) &&
-              hStrip(*(const uint64_t *)(fpG + 8)) == slr &&
-              pageMapped((void *)(fpG - 0x10))) {
-            uint64_t c19G = *(const uint64_t *)(fpG - 8);
-            uint64_t c20G = *(const uint64_t *)(fpG - 0x10);
-            const struct imgRange *rG = c19G ? imgLookup(c19G) : NULL;
-            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
-              uc->uc_mcontext->__ss.__x[19] = c19G;
-            rG = c20G ? imgLookup(c20G) : NULL;
-            if (!rG || !strstr(rG->name, "OpenCode.app/OpenCode"))
-              uc->uc_mcontext->__ss.__x[20] = c20G;
-          }
-        }
+        /* touchlog277: generic-tail x19/x20 restore reverted --
+         * wrong-slot corruption on multi-pair prologues (Shared
+         * getter deaths seg271/272). Exact sites only. */
         uc->uc_mcontext->__ss.__pc = slr;
         uc->uc_mcontext->__ss.__lr = slr;
         uc->uc_mcontext->__ss.__x[0] = 0;
