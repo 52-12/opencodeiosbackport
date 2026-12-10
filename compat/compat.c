@@ -35,7 +35,8 @@
  * longjmp into a dead frame (SIGBUS in setjmp). */
 static __thread sigjmp_buf *decJmpPtr;
 static __thread int decGuardDepth;
-static volatile sig_atomic_t decInHandler;
+static __thread volatile sig_atomic_t decInHandler; /* touchlog237 TLS */
+static __thread int decNest;                        /* nested-handler depth */
 /* swift_once token tracking for abandoned-lock reset (see reset fn). */
 static __thread void *onceTokStack[32];
 static __thread int onceTokDepth;
@@ -270,7 +271,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         hStrip(_ucT->uc_mcontext->__ss.__lr) == pcT - 0x77cULL)
       guardExact = 1;
     const struct imgRange *imgT = imgLookup(pcT);
-    if (imgT && strstr(imgT->name, "libswiftCore")) {
+    if (imgT && imgNameContains(pcT, "libswiftCore")) {
       uint64_t offT = pcT - imgT->base;
       guardExact = (offT == 0x3f22e0ULL || offT == 0x3f22e8ULL ||
                     offT == 0x3f22f8ULL || offT == 0x3f2274ULL ||
@@ -335,9 +336,30 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     }
     siglongjmp(*decJmpPtr, sig);
   }
-  if (decInHandler)
+  /* touchlog237: nested fault while handling — minimal resume
+   * (pc:=lr) instead of silent _exit(42) (seg196 silent death).
+   * Outer handler keeps decInHandler=1; depth-capped. */
+  if (decInHandler) {
+    if (++decNest <= 8 && uctx) {
+      ucontext_t *_ucN = (ucontext_t *)uctx;
+      uint64_t npc = hStrip(_ucN->uc_mcontext->__ss.__lr);
+      uint64_t opc = hStrip(_ucN->uc_mcontext->__ss.__pc);
+      if (npc && npc != opc && imgLookup(npc)) {
+        _ucN->uc_mcontext->__ss.__pc = npc;
+        return;
+      }
+    }
+    {
+      int _fdN = decLogFd();
+      if (_fdN >= 0) {
+        const char *_mN = "NESTEDDIE\n";
+        (void)write(_fdN, _mN, strlen(_mN));
+      }
+    }
     _exit(42);
+  }
   decInHandler = 1;
+  decNest = 0;
   /* sub_101A159C4 entry probe (BIN_PATCH brk #0x1594, touchlog113):
    * log entry args on null-interest + FP chain, emulate the overwritten
    * SUB SP,SP,#0x140, resume. Runs before generic FATAL logging. */
@@ -449,8 +471,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         }
       }
       uint64_t sp1 = uc1->uc_mcontext->__ss.__sp - 0x60;
-      *(uint64_t *)sp1 = xr1[28];
-      *(uint64_t *)(sp1 + 8) = xr1[27];
+      if (pageMapped((const void *)sp1) &&
+          pageMapped((const void *)(sp1 + 8))) {
+        *(uint64_t *)sp1 = xr1[28];
+        *(uint64_t *)(sp1 + 8) = xr1[27];
+      }
       uc1->uc_mcontext->__ss.__sp = sp1;
       uc1->uc_mcontext->__ss.__pc = pc1 + 4;
       decInHandler = 0;
@@ -1851,7 +1876,9 @@ notWalker:
                           vszT = 64;
                       }
                     }
-                    memset((void *)(objT + voffT), 0, (size_t)vszT);
+                    if (pageMapped((const void *)(objT + voffT)) &&
+                        pageMapped((const void *)(objT + voffT + vszT - 1)))
+                      memset((void *)(objT + voffT), 0, (size_t)vszT);
                   }
                 }
               }
@@ -3677,7 +3704,7 @@ static volatile sig_atomic_t sampInHandler;
 static void sampHandler(int sig, siginfo_t *info, void *uctx) {
   (void)sig;
   (void)info;
-  if (sampInHandler)
+  if (sampInHandler || decInHandler)
     return;
   sampInHandler = 1;
   int fd = decLogFd();
