@@ -570,7 +570,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t fp351 = uc->uc_mcontext->__ss.__fp;
       uint64_t pf351 = 0;
       int hops351 = 0;
-      while (fp351 && hops351++ < 12 && pageMapped((void *)fp351) &&
+      while (fp351 && hops351++ < 48 && pageMapped((void *)fp351) && /* touchlog437: 12->48 (Combine chains) */
              pageMapped((void *)(fp351 + 8))) {
         uint64_t nxt351 = *(const uint64_t *)fp351;
         uint64_t r351 = hStrip(*(const uint64_t *)(fp351 + 8));
