@@ -2161,3 +2161,19 @@ Device currently: touchlog104 installed.
   (samepc budget, DSC dispatch loop @1a4adf5d4).
 - Segs 439-441: 1484-2086 lines, high variance.
   winctx still 0. Next: dispatch samepc loop root.
+
+## touchlog439-444 addendum
+- 439 R3 C2REDIR never fired (C2 unreached in samples).
+- 440 STACKSCAN440 broken-FP stack-scan rescue: fired
+  x10 seg440, x5 seg444; stale-resume chaos follows.
+- 441 SELFLOOPPOP +SIGILL/SIGTRAP. 442 same-image DSC
+  trigger (missed: imgLookup ranges). 443 scan widened
+  0x4000 any-TEXT (still gated inside pop condition).
+- 444 trigger on pc/lr proximity alone: STACKSCAN fires,
+  divert to abort death (seg444 ABSCAN/sig6).
+- Segs 439-444: 1300-2100 lines variance. Deaths:
+  Combine garbage blr, DSC dispatch samepc loop
+  (1a4adf5d4, tagged work-item ptr 0x200000000000000),
+  abort-pop chains. winctx still 0, no window yet.
+- Next: dispatch tagged-ptr work item, FP-1 probe,
+  LazyState tick-box, pairing verification.
