@@ -5226,6 +5226,95 @@ static volatile sig_atomic_t gkpLogLeft = 80;
  * Successes never re-enter completer; abandons negative-cached. */
 typedef struct { const void *pat; const void *kp; uint64_t ah; int bad; } GkpSlot;
 static GkpSlot gkpCache[64];
+/* touchlog322: fabrication-lite. Template-clone kp caused null-call
+ * wild deaths downstream (wrong root/leaf in isa+0x80/0x88, seg357).
+ * Clone template object + cloned ISA with pattern-resolved root/leaf. */
+static const void *kpResolveRef322(const void *fieldAddr) {
+  if (!fieldAddr || !pageMapped(fieldAddr))
+    return NULL;
+  int32_t rel = *(const int32_t *)fieldAddr;
+  if (!rel)
+    return NULL;
+  const char *cand = (const char *)fieldAddr + rel;
+  if (((uintptr_t)cand & 1ULL) == 0) {
+    const void *m = (const void *)strip_pac(cand);
+    if (m && pageMapped(m) && pageMapped((const char *)m + 8) &&
+        *(const uint64_t *)m < 0x1000ULL)
+      return m;
+    return NULL;
+  }
+  const char *rec = cand - 1;
+  size_t an = 0;
+  if (!pageMapped(rec) || !typeref_lookup(rec, &an))
+    return NULL;
+  size_t rl = typeref_record_len(rec);
+  if (!rl)
+    return NULL;
+  sigjmp_buf _jbF;
+  decPadPush(&_jbF);
+  const void *dm = NULL;
+  if (sigsetjmp(_jbF, 1) == 0) {
+    dm = resolve_record_direct(rec, rl);
+    decPadPop();
+  } else {
+    decPadPop();
+  }
+  return dm;
+}
+static const void *compat_fabricateKeyPath(const void *pattern) {
+  if (!gkpTemplate || !pattern || !pageMapped(pattern))
+    return NULL;
+  const void *rootM = kpResolveRef322((const char *)pattern + 8);
+  const void *leafM = kpResolveRef322((const char *)pattern + 12);
+  if (!rootM || !leafM)
+    return NULL;
+  const void *tmplObj = gkpTemplate;
+  if (!pageMapped(tmplObj))
+    return NULL;
+  const void *tmplIsa = (const void *)strip_pac(*(void *const *)tmplObj);
+  if (!tmplIsa || !pageMapped(tmplIsa) ||
+      !pageMapped((const char *)tmplIsa + 0x90))
+    return NULL;
+  unsigned char *isaBuf = (unsigned char *)malloc(0xa8 + 8);
+  if (!isaBuf)
+    return NULL;
+  unsigned char *isaClone = isaBuf + 8;
+  memcpy(isaClone, tmplIsa, 0xa8);
+  *(void **)(isaClone - 8) =
+      (void *)strip_pac(*(void *const *)((const char *)tmplIsa - 8));
+  *(void **)(isaClone + 0x80) = (void *)rootM;
+  *(void **)(isaClone + 0x88) = (void *)leafM;
+  uint32_t hdr = *(const uint32_t *)((const char *)tmplObj + 24);
+  size_t total = 24 + (hdr & 0xFFFFFFu);
+  if (total < 32 || total > 4096) {
+    free(isaBuf);
+    return NULL;
+  }
+  void *obj = real_allocObjFn ? real_allocObjFn(isaClone, total, 7)
+                              : malloc(total);
+  if (!obj) {
+    free(isaBuf);
+    return NULL;
+  }
+  memcpy(obj, tmplObj, total);
+  *(void **)obj = compat_signVW(isaClone, obj);
+  {
+    static volatile sig_atomic_t fabLeft = 16;
+    if (fabLeft > 0) {
+      fabLeft--;
+      int _fdF = decLogFd();
+      if (_fdF >= 0) {
+        char _bF[224];
+        int _nF = snprintf(_bF, sizeof(_bF),
+                           "KPFABRICATE pat=%p root=%p leaf=%p obj=%p\n",
+                           pattern, rootM, leafM, obj);
+        if (_nF > 0)
+          (void)write(_fdF, _bF, (size_t)_nF);
+      }
+    }
+  }
+  return obj;
+}
 static const void *gkpTemplate; /* touchlog271: first successful kp */
 static const void *gkpSlotGet(const void *pat, uint64_t ah, int *bad) {
   for (int i = 0; i < 64; i++)
@@ -5260,7 +5349,12 @@ static const void *compat_getKeyPathCommon(const void *pattern,
   /* touchlog271: negative-cache hit returns template clone (first
    * successful kp) instead of NULL -- NULL kp poisoned AG into
    * DEALLOCLEAK loops (seg262). Walker will -2 on root mismatch. */
-  if (bad) return gkpTemplate ? compat_retainGuarded((void *)gkpTemplate) : NULL;
+  if (bad) { /* touchlog322 */
+    const void *fab = compat_fabricateKeyPath(pattern);
+    if (fab)
+      return fab;
+    return gkpTemplate ? compat_retainGuarded((void *)gkpTemplate) : NULL;
+  }
   sigjmp_buf _jbg;
   decPadPush(&_jbg);
   const void *r = NULL;
@@ -5287,6 +5381,11 @@ static const void *compat_getKeyPathCommon(const void *pattern,
                            pattern, (int)onceOff);
         if (nA2 > 0) (void)write(fdA2, bA2, (size_t)nA2);
       }
+    }
+    { /* touchlog322 */
+      const void *fab = compat_fabricateKeyPath(pattern);
+      if (fab)
+        return fab;
     }
     return gkpTemplate ? compat_retainGuarded((void *)gkpTemplate) : NULL; /* touchlog271 */
   }
