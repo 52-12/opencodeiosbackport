@@ -110,6 +110,10 @@ static void compat_resetOnceTokens(void);
 #include <fcntl.h>
 static int decLogFd(void) {
   static int fd = -1;
+  /* touchlog474: validate cached fd (resumed AG code may have closed
+   * it -- seg471-473 zero handler logs post-resume despite SIGABRT). */
+  if (fd >= 0 && fcntl(fd, F_GETFD) < 0)
+    fd = -1;
   if (fd < 0) { /* touchlog331: retry (dropped tried-once latch) */
     char p[512];
     const char *td = getenv("TMPDIR");
@@ -2767,8 +2771,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     if (vwt472 && pageMapped((const void *)(vwt472 + 0x40)))
                       sz472 = *(const uint64_t *)(vwt472 + 0x40);
                   }
-                  if (!(sz472 <= 0x10000ULL))
-                    varC472 = 1;
+                  /* touchlog474: force Variant C -- seg473 proved
+                   * SetOutputValue pf#2 -> abort-tail SIGABRT silent
+                   * death even with sane size/ctx. Skip the call. */
+                  varC472 = 1;
+                  (void)sz472;
                   if (!varB467 && varC472 && x26_467 &&
                       pageMapped((const void *)(x26_467 + 8))) {
                     uint32_t st472 = *(const uint32_t *)x26_467;
