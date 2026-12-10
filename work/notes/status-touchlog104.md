@@ -757,3 +757,21 @@ Device currently: touchlog104 installed.
   [meta+0x40] always fails there.
 - 176: generalize STR-skip to BEDAC range [0x19bedac,0x19bf11c]
   gated on store base (x19/x25) inside libswiftCore image.
+
+## touchlog176 (generalized STRSKIP fired; frame corruption deeper)
+- One launch (650 lines): ANYINIT x2 fire; STRSKIP fired at
+  app+0x19bf0f0 (x19=core+0x3f40b4 x25=core+0x399ec4 x22=0), then
+  BEDAC epilogue wild-died pc=0 (saved fp/lr slots garbage;
+  fp at STR fault = stale F3 fp 0x...3b0, not BEDAC frame fp).
+- Root refinement: BRKHELPER gate (SIGTRAP block ~779) is
+  PREEMPTED by FP-unwind loop (~641) for SIGTRAP in libswiftCore:
+  loop pops to first non-core frame (compat interposer) with
+  x0=0, sp=fp+16 -- abandons F3+helper frames, lands mid-
+  interposer with wrong sp; MetaResp {x0=0,x1=stale} propagates;
+  later BEDAC fp-relative slots (v44@bp-F0, epilogue saves) hold
+  core return addresses -> STR faults at varying pcs.
+- 177 fix: move BRKHELPER (x0=1 resume at lr) + BRKF3 (pc=
+  +0x3ecea4,x1=0) gates to top of libswiftCore handler block
+  (before FP-unwind), mirroring ANYINIT placement. Leaf-helper
+  resume preserves stack/fp exactly; F3 epilogue returns
+  {meta,Complete} cleanly to interposer/completer.

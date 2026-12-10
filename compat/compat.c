@@ -842,35 +842,45 @@ notWalker:
         uint64_t spW = uc->uc_mcontext->__ss.__sp;
         uint64_t fpW = uc->uc_mcontext->__ss.__fp;
         const struct imgRange *pcImgW = imgLookup(spc);
-        /* touchlog175: exact SIGBUS skip for DictionaryStorage
-         * resize cleanup store at app+0x19bf0f0 (`STR X22,[X19]`,
-         * *self = newStorage in sub_1019BEDAC): X19 (saved self ptr
-         * from stack slot) is garbage (core static addr) after
-         * GUARDLJ-abandoned completer/check chain + BRKHELPER
-         * Complete resume; X22 (resize result) is 0. Skipping the
-         * store limps forward with stale self field -- reveals the
-         * next wall instead of wild-die. Exact pc/sig gate only. */
-        if (sig == SIGBUS && pcImgW &&
-            strstr(pcImgW->name, "OpenCode.app/OpenCode") &&
-            (spc - pcImgW->base) == 0x19bf0f0ULL) {
-          if (witLogLeft > 0) {
-            witLogLeft--;
-            int _fd = decLogFd();
-            if (_fd >= 0) {
-              char _b[192];
-              int _n = snprintf(_b, sizeof(_b),
-                                "STRSKIP off=19bf0f0 x19=%llx x22=%llx\n",
-                                (unsigned long long)uc->uc_mcontext->__ss
-                                    .__x[19],
-                                (unsigned long long)uc->uc_mcontext->__ss
-                                    .__x[22]);
-              if (_n > 0)
-                (void)write(_fd, _b, (size_t)_n);
+        /* touchlog175/176: SIGBUS/SIGSEGV store skip in
+         * DictionaryStorage resize (sub_1019BEDAC, app
+         * [0x19bedac,0x19bf11c]): cleanup STRs (`STR X22,[X19]`
+         * @+0xbf0f0, `STR X8,[X25]` @+0xbf0b8) fault with store
+         * base (saved self/bitmap ptr from stack slots) holding
+         * libswiftCore code/static addresses after GUARDLJ-
+         * abandoned completer/check chain. Skip only stores whose
+         * base reg (x19/x25) points inside libswiftCore image;
+         * limps forward with stale storage fields. */
+        if ((sig == SIGBUS || sig == SIGSEGV) && pcImgW &&
+            strstr(pcImgW->name, "OpenCode.app/OpenCode")) {
+          uint64_t pcOffS = spc - pcImgW->base;
+          if (pcOffS >= 0x19bedacULL && pcOffS <= 0x19bf11cULL) {
+            uint64_t b19 = uc->uc_mcontext->__ss.__x[19];
+            uint64_t b25 = uc->uc_mcontext->__ss.__x[25];
+            const struct imgRange *r19 = imgLookup(hStrip(b19));
+            const struct imgRange *r25 = imgLookup(hStrip(b25));
+            if ((r19 && strstr(r19->name, "libswiftCore")) ||
+                (r25 && strstr(r25->name, "libswiftCore"))) {
+              if (witLogLeft > 0) {
+                witLogLeft--;
+                int _fd = decLogFd();
+                if (_fd >= 0) {
+                  char _b[224];
+                  int _n = snprintf(
+                      _b, sizeof(_b),
+                      "STRSKIP off=%llx x19=%llx x25=%llx x22=%llx\n",
+                      (unsigned long long)pcOffS,
+                      (unsigned long long)b19, (unsigned long long)b25,
+                      (unsigned long long)uc->uc_mcontext->__ss.__x[22]);
+                  if (_n > 0)
+                    (void)write(_fd, _b, (size_t)_n);
+                }
+              }
+              uc->uc_mcontext->__ss.__pc = spc + 4;
+              decInHandler = 0;
+              return;
             }
           }
-          uc->uc_mcontext->__ss.__pc = spc + 4;
-          decInHandler = 0;
-          return;
         }
         /* TaskLocal init VWT retry (touchlog165, research-tasklocal-
          * fault §4.2): fault in libswift_Concurrency init at +0x1F914
