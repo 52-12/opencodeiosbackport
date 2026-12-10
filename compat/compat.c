@@ -206,6 +206,10 @@ static void imgRangesInit(void) {
     uintptr_t segEnd = imgRanges[i].segSize
                            ? imgRanges[i].base + imgRanges[i].segSize
                            : next;
+    /* touchlog256: clamp fallback span (segSize==0 -> next-base
+     * claims whole DSC gap, misattributing fetch faults). */
+    if (!imgRanges[i].segSize && next > imgRanges[i].base + 0x1000000ULL)
+      next = imgRanges[i].base + 0x1000000ULL;
     imgRanges[i].end = segEnd < next ? segEnd : next;
   }
   imgRangesN = cnt;
@@ -2033,6 +2037,7 @@ notWalker:
             }
           }
           if ((lrOffW == 0x1a101e0ULL || lrOffW == 0x1a1044cULL) &&
+              uc->uc_mcontext->__ss.__x[22] != 0 && /* touchlog256: witness reg */
               fpW == spW + 0x10 && pageMapped((void *)(fpW + 8)) &&
               hStrip(*(const uint64_t *)(fpW + 8)) == slrW) {
             uint64_t prevW = *(const uint64_t *)fpW;
@@ -2324,6 +2329,41 @@ notWalker:
               pfQ = fQ;
               fQ = nextQ;
             }
+          }
+                    /* touchlog256: fetch fault (fault==pc) must not pc+4
+           * sled (DSC gap data pages pass pageMapped via inflated
+           * ranges). FP-pop to app frame or die. */
+          if (info && hStrip((uint64_t)(uintptr_t)info->si_addr) == spc) {
+            uint64_t fQ2 = uc->uc_mcontext->__ss.__fp;
+            uint64_t pfQ2 = 0;
+            int triesQ2 = 0, landedQ2 = 0;
+            while (fQ2 && triesQ2++ < 48 && pageMapped((void *)fQ2) &&
+                   pageMapped((void *)(fQ2 + 8))) {
+              uint64_t nextQ2 = *(const uint64_t *)fQ2;
+              uint64_t rQ2 = hStrip(*(const uint64_t *)(fQ2 + 8));
+              const struct imgRange *riQ2 = rQ2 ? imgLookup(rQ2) : NULL;
+              if (riQ2 && strstr(riQ2->name, "OpenCode.app/OpenCode")) {
+                uc->uc_mcontext->__ss.__pc = rQ2;
+                uc->uc_mcontext->__ss.__sp = fQ2 + 16;
+                uc->uc_mcontext->__ss.__fp = nextQ2;
+                uc->uc_mcontext->__ss.__lr = rQ2;
+                uc->uc_mcontext->__ss.__x[0] = 0;
+                uc->uc_mcontext->__ss.__x[1] = 0xFF;
+                if (pfQ2 && pageMapped((void *)(pfQ2 - 0x10))) {
+                  uc->uc_mcontext->__ss.__x[19] = *(const uint64_t *)(pfQ2 - 8);
+                  uc->uc_mcontext->__ss.__x[20] = *(const uint64_t *)(pfQ2 - 0x10);
+                }
+                decInHandler = 0;
+                landedQ2 = 1;
+                return;
+              }
+              if (!nextQ2 || nextQ2 <= fQ2)
+                break;
+              pfQ2 = fQ2;
+              fQ2 = nextQ2;
+            }
+            (void)landedQ2;
+            goto die;
           }
           uc->uc_mcontext->__ss.__pc = spc + 4;
           decInHandler = 0;
