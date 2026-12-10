@@ -2623,6 +2623,56 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* touchlog490/491 RETSKIP REMOVED in 492: resuming
      * bridgeObjectRetain mid-function goes wild (seg490/491 shorter
      * than 489). Generic tiers + DRV body guard (489) reach further. */
+    /* touchlog493: swift_getTupleTypeMetadata garbage-args pop.
+     * Faults inside tuple instantiation (core 0x3e45a8..0x3e5300)
+     * with PAC-garbage element args -> marching pc-step storm ->
+     * DIELOG (seg489/492). Pop TupleMeta frame, return Any meta. */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcT = hStrip(pc);
+      const struct imgRange *coreT = imgLookup(spcT);
+      if (coreT && strstr(coreT->name, "libswiftCore")) {
+        uint64_t offT = spcT - coreT->base;
+        if (offT >= 0x3e45a8ULL && offT < 0x3e5300ULL) {
+          static volatile sig_atomic_t tupLeft = 32;
+          if (tupLeft > 0) {
+            uint64_t fpT = uc->uc_mcontext->__ss.__fp;
+            if (fpT && pageMapped((const void *)fpT) &&
+                pageMapped((const void *)(fpT + 8)) &&
+                pageMapped((const void *)(fpT - 0x50))) {
+              uint64_t lrT = hStrip(*(const uint64_t *)(fpT + 8));
+              const struct imgRange *lrImgT = lrT ? imgLookup(lrT) : NULL;
+              if (lrImgT) {
+                tupLeft--;
+                uint64_t *xrT = uc->uc_mcontext->__ss.__x;
+                for (int riT = 0; riT < 10; riT++)
+                  xrT[19 + riT] =
+                      *(const uint64_t *)(fpT - 8 - riT * 8);
+                xrT[0] = (uint64_t)anyMetadata();
+                if (tupLeft >= 24) {
+                  int _fdT = decLogFd();
+                  if (_fdT >= 0) {
+                    char _bT[256];
+                    int _nT = snprintf(_bT, sizeof(_bT),
+                        "TUPOP493 off=%llx lr=%llx left=%d\n",
+                        (unsigned long long)offT,
+                        (unsigned long long)lrT, (int)tupLeft);
+                    if (_nT > 0)
+                      (void)write(_fdT, _bT, (size_t)_nT);
+                  }
+                }
+                uc->uc_mcontext->__ss.__pc = lrT;
+                uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fpT;
+                uc->uc_mcontext->__ss.__sp = fpT + 0x10;
+                uc->uc_mcontext->__ss.__lr = lrT;
+                decInHandler = 0;
+                decNest = 0;
+                return;
+              }
+            }
+          }
+        }
+      }
+    }
     /* touchlog488: DRV storage-garbage probe (swift_retain fault in
      * overlay body / copyPOD): dump candidate self buffers + FP chain
      * to name the generic parent copying garbage word0. */
