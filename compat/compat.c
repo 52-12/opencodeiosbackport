@@ -6335,8 +6335,16 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
       int _fd = decLogFd();
       if (_fd >= 0) {
         char _b[192];
-        int _n = snprintf(_b, sizeof(_b), "MANUALBAIL not-ours self=%p\n",
-                          self);
+        int _n = snprintf(_b, sizeof(_b),
+                          "MANUALBAIL not-ours self=%p super=%p w0=%llx nf=%lu\n",
+                          self,
+                          (self && pageMapped((const char *)self + 16))
+                              ? *(void **)((const char *)self + 8)
+                              : NULL,
+                          (self && pageMapped(self))
+                              ? (unsigned long long)*(const uint64_t *)self
+                              : 0ULL,
+                          (unsigned long)numFields);
         if (_n > 0)
           (void)write(_fd, _b, (size_t)_n);
       }
