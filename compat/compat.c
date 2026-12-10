@@ -1136,6 +1136,39 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
+        /* touchlog274: insert-slot bitmap store with codeptr storage:
+         * bail to insert return (lr) restoring insert x19/x20 from
+         * the insert frame two fp hops up (slot<-growfn<-insert). */
+        if (offE == 0x1767e64ULL && xrE[8] && imgLookup(xrE[8]) &&
+            strstr(imgLookup(xrE[8])->name, "OpenCode.app/OpenCode")) {
+          uint64_t fE2 = uc->uc_mcontext->__ss.__fp;
+          uint64_t fE1 = 0, fE0 = 0;
+          if (fE2 && pageMapped((void *)fE2)) fE1 = *(const uint64_t *)fE2;
+          if (fE1 && pageMapped((void *)fE1)) fE0 = *(const uint64_t *)fE1;
+          if (fE0 && pageMapped((void *)(fE0 - 0x10))) {
+            uint64_t c19E = *(const uint64_t *)(fE0 - 8);
+            uint64_t c20E = *(const uint64_t *)(fE0 - 0x10);
+            const struct imgRange *rcE = c19E ? imgLookup(c19E) : NULL;
+            if (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) {
+              xrE[19] = c19E;
+              xrE[20] = c20E;
+            }
+          }
+          {
+            static volatile sig_atomic_t insLeft = 8;
+            if (insLeft > 0) {
+              insLeft--;
+              int _fdI = decLogFd();
+              if (_fdI >= 0) {
+                const char *_mI = "INSERTFIX\n";
+                (void)write(_fdI, _mI, strlen(_mI));
+              }
+            }
+          }
+          uc->uc_mcontext->__ss.__pc = hStrip(lr);
+          decInHandler = 0;
+          return;
+        }
         if (offE == 0x19bb790ULL && r19E &&
             strstr(r19E->name, "OpenCode.app/OpenCode")) {
           uint64_t fpE = uc->uc_mcontext->__ss.__fp;
