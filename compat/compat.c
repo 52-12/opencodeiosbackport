@@ -1885,6 +1885,27 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                   }
                 }
               }
+              /* touchlog382: F3POP direct pop corrupts caller saved-reg
+               * slots (seg381: pc=0 immediately after F3DIAG). Leaf-helper
+               * resume at F3 lr with x0=1 (BRKHELP2 design, touchlog177):
+               * F3 epilogue restores its own frame, stack untouched. */
+              {
+                static volatile sig_atomic_t f3hLeft = 24;
+                if (f3hLeft > 0) {
+                  f3hLeft--;
+                  int _fdH = decLogFd();
+                  if (_fdH >= 0) {
+                    const char *_mH = "F3HELPERRESUME\n";
+                    (void)write(_fdH, _mH, strlen(_mH));
+                  }
+                }
+              }
+              uc->uc_mcontext->__ss.__x[0] = 1;
+              uc->uc_mcontext->__ss.__pc = slrH;
+              uc->uc_mcontext->__ss.__lr = slrH;
+              decInHandler = 0;
+              decNest = 0;
+              return;
               if (r368 && pageMapped((const void *)r368)) {
                 uc->uc_mcontext->__ss.__pc = r368;
                 uc->uc_mcontext->__ss.__sp = fp368 + 16;
