@@ -3357,10 +3357,22 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
     }
   }
   if (!res) {
-    const void *dm = resolve_record_direct(s, n);
-    if (dm) {
-      res = dm;
-      src162 = "decoder";
+    /* touchlog193: for the DS record, skip the decoder attempt --
+     * its call_accessor instantiation locks the runtime generic-
+     * metadata swift_once token (abandoned mid-callout), trapping
+     * the DSINST dsGen attempt with dispatch_once SIGABRT. DSINST
+     * below becomes the first instantiation touch. */
+    Dl_info diDS0;
+    uintptr_t roffDS0 = 0;
+    if (dladdr((const void *)((uintptr_t)s & 0x0000ffffffffffffULL), &diDS0) &&
+        diDS0.dli_fbase)
+      roffDS0 = ((uintptr_t)s & 0x0000ffffffffffffULL) - (uintptr_t)diDS0.dli_fbase;
+    if (roffDS0 != 0x1cf6c0aULL) {
+      const void *dm = resolve_record_direct(s, n);
+      if (dm) {
+        res = dm;
+        src162 = "decoder";
+      }
     }
   }
   /* touchlog188: _DictionaryStorage<CacheKey,CachedValue> proper
