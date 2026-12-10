@@ -9621,7 +9621,15 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
       }
     }
     logPRMeta(desc, r.meta, "real");
-    return r;
+      /* touchlog408: restore VWT layout post-completer + arg metas */
+  restoreManLay(r.meta);
+  if (args && pageMapped(args)) {
+    for (int ai408 = 0; ai408 < 4; ai408++) {
+      if (pageMapped((const char *)args + ai408 * 8))
+        restoreManLay(args[ai408]);
+    }
+  }
+  return r;
   }
   size_t an = 0;
   const char *as = desc ? typeref_lookup((const char *)desc, &an) : NULL;
@@ -9629,7 +9637,15 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
     r.meta = lookup_ascii(as, an, NULL, args);
     r.state = 0; /* Complete */
     logPRMeta(desc, r.meta, "table");
-    return r;
+      /* touchlog408: restore VWT layout post-completer + arg metas */
+  restoreManLay(r.meta);
+  if (args && pageMapped(args)) {
+    for (int ai408 = 0; ai408 < 4; ai408++) {
+      if (pageMapped((const char *)args + ai408 * 8))
+        restoreManLay(args[ai408]);
+    }
+  }
+  return r;
   }
   if (r.meta && !metaUsable(r.meta)) {
     /* Real builder handed back a pattern/incomplete buffer (Kind word is
@@ -9677,6 +9693,14 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
   if (!r.meta)
     r.meta = anyMetadata(); /* never hand NULL metadata to callers */
   logPRMeta(desc, r.meta, r.meta == anyMetadata() ? "any" : "real-unusable");
+    /* touchlog408: restore VWT layout post-completer + arg metas */
+  restoreManLay(r.meta);
+  if (args && pageMapped(args)) {
+    for (int ai408 = 0; ai408 < 4; ai408++) {
+      if (pageMapped((const char *)args + ai408 * 8))
+        restoreManLay(args[ai408]);
+    }
+  }
   return r;
 }
 
