@@ -119,6 +119,7 @@ static int decStashN;
 static const void *decStashDesc;
 static __thread int kpGetterPhase; /* def moved up for handler (232) */
 static __thread int inKeyPathHook; /* touchlog264: getKeyPath hook phase */
+static __thread int kpHookArmed; /* touchlog268: guard pad belongs to getKeyPath */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -1165,6 +1166,12 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           /* touchlog265: abort inside getKeyPath hook/completer:
            * popping skips completer unlock -> self-deadlock wedge
            * (seg248/249). Die cleanly instead (diagnosable). */
+          if (inKeyPathHook && kpHookArmed && decJmpPtr) {
+            /* touchlog268: abandon to getKeyPath guard (returns NULL +
+             * negative-cached) instead of app-epilogue pop wedge/die. */
+            decInHandler = 0;
+            siglongjmp(*decJmpPtr, sig);
+          }
           if (inKeyPathHook)
             goto die;
           uc->uc_mcontext->__ss.__pc = fbPcA;
@@ -4643,8 +4650,87 @@ __attribute__((constructor)) static void init_getKeyPathLog(void) {
     real_getKeyPathFn = (getKeyPathFn)dlsym(RTLD_NEXT, "_swift_getKeyPath");
 }
 static volatile sig_atomic_t gkpLogLeft = 80;
+/* touchlog268: per-pattern getKeyPath cache (report scenewindow-kp §6a).
+ * Successes never re-enter completer; abandons negative-cached. */
+typedef struct { const void *pat; const void *kp; uint64_t ah; int bad; } GkpSlot;
+static GkpSlot gkpCache[64];
+static const void *gkpSlotGet(const void *pat, uint64_t ah, int *bad) {
+  for (int i = 0; i < 64; i++)
+    if (gkpCache[i].pat == pat && gkpCache[i].ah == ah) {
+      *bad = gkpCache[i].bad;
+      return gkpCache[i].kp;
+    }
+  *bad = 0;
+  return NULL;
+}
+static void gkpSlotPut(const void *pat, uint64_t ah, const void *kp, int bad) {
+  for (int i = 0; i < 64; i++)
+    if (!gkpCache[i].pat) {
+      gkpCache[i].pat = pat; gkpCache[i].kp = kp; gkpCache[i].ah = ah; gkpCache[i].bad = bad;
+      return;
+    }
+}
+static const void *compat_getKeyPathCommon(const void *pattern,
+                                           const void *arguments,
+                                           getKeyPathFn impl) {
+  if (!impl) return NULL;
+  if (!pattern || !pageMapped(pattern)) return impl(pattern, arguments);
+  const int32_t onceOff = *(const int32_t *)pattern;
+  uint64_t ah = 0;
+  if (onceOff == 0 && arguments && pageMapped(arguments)) {
+    const uint64_t *a = (const uint64_t *)arguments;
+    ah = a[0] * 0x9e3779b97f4a7c15ULL ^ a[1];
+  }
+  int bad = 0;
+  const void *hit = gkpSlotGet(pattern, ah, &bad);
+  if (hit) return compat_retainGuarded((void *)hit);
+  if (bad) return NULL; /* negative cache: fabricator lands later (§5B) */
+  sigjmp_buf _jbg;
+  decPadPush(&_jbg);
+  const void *r = NULL;
+  int lj = 0;
+  kpHookArmed = 1;
+  inKeyPathHook++;
+  if (sigsetjmp(_jbg, 1) == 0) {
+    r = impl(pattern, arguments);
+  } else {
+    lj = 1;
+  }
+  inKeyPathHook--;
+  kpHookArmed = 0;
+  decPadPop();
+  if (lj) {
+    gkpSlotPut(pattern, ah, NULL, 1);
+    static volatile sig_atomic_t kpAbLeft = 16;
+    if (kpAbLeft > 0) {
+      kpAbLeft--;
+      int fdA2 = decLogFd();
+      if (fdA2 >= 0) {
+        char bA2[128];
+        int nA2 = snprintf(bA2, sizeof(bA2), "KPABANDON pat=%p onceOff=%d\n",
+                           pattern, (int)onceOff);
+        if (nA2 > 0) (void)write(fdA2, bA2, (size_t)nA2);
+      }
+    }
+    return NULL;
+  }
+  if (r) {
+    gkpSlotPut(pattern, ah, compat_retainGuarded((void *)r), 0);
+    if (onceOff != 0) {
+      void **var = (void **)((const char *)pattern + onceOff);
+      if (pageMapped(var) && !*var) {
+        void *want = compat_retainGuarded((void *)r);
+        void *exp = NULL;
+        if (!__atomic_compare_exchange_n(var, &exp, want, 0, __ATOMIC_RELEASE,
+                                         __ATOMIC_RELAXED))
+          compat_releaseGuarded(want);
+      }
+    }
+  }
+  return r;
+}
 const void *swift_getKeyPath(const void *pattern, const void *arguments) {
-  const void *r = real_getKeyPathFn(pattern, arguments);
+  const void *r = compat_getKeyPathCommon(pattern, arguments, real_getKeyPathFn);
   if (gkpLogLeft > 0) {
     gkpLogLeft--;
     int fd = decLogFd();
@@ -4688,10 +4774,7 @@ const void *swift57hook_getKeyPath(const void *pattern,
         (void)write(fd, buf, (size_t)n);
     }
   }
-  inKeyPathHook++; /* touchlog264 phase flag */
-  const void *rHk = originalImpl(pattern, arguments);
-  inKeyPathHook--;
-  return rHk;
+  return compat_getKeyPathCommon(pattern, arguments, originalImpl); /* touchlog268 */
 }
 #include <mach-o/loader.h>
 /* Manual section finder: getsectiondata() faults in libmacho when
