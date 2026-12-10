@@ -5469,9 +5469,16 @@ static const void *kpResolveRef322(const void *fieldAddr) {
   const char *cand = (const char *)fieldAddr + rel;
   if (((uintptr_t)cand & 1ULL) == 0) {
     const void *m = (const void *)strip_pac(cand);
-    if (m && pageMapped(m) && pageMapped((const char *)m + 8) &&
-        *(const uint64_t *)m < 0x1000ULL)
-      return m;
+    /* touchlog354: canonical meta word0 packs kind in high bits;
+     * validate via VWT size sanity instead of kind<0x1000. */
+    if (m && pageMapped(m) && pageMapped((const char *)m - 8)) {
+      const void *vwt354 =
+          (const void *)strip_pac(*(void *const *)((const char *)m - 8));
+      if (vwt354 && pageMapped(vwt354) &&
+          pageMapped((const char *)vwt354 + 0x58) &&
+          *(const uint64_t *)((const char *)vwt354 + 0x40) <= 0x100000ULL)
+        return m;
+    }
     return NULL;
   }
   const char *rec = cand - 1;
