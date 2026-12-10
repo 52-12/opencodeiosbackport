@@ -1192,35 +1192,44 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             fp1 = *(const uint64_t *)fp0;
           if (fp1 && pageMapped((void *)fp1) && pageMapped((void *)(fp1 + 8)))
             fp2 = *(const uint64_t *)fp1;
+          /* touchlog282: validated FP-pop to insert's caller
+           * (skip insert+grow frames; insert abandoned, limp).
+           * fp2 = insert frame (2-hop: slot->grow->insert);
+           * caller resume: pc=[fp2+8], sp=fp2+16, fp=[fp2],
+           * x19/x20 = insert saved slots (caller-live values). */
           int walkOk = 0;
-          /* touchlog280: insert live x19=&dict var = entry x20 arg,
-           * saved at [fp2-0x10] (stp x20,x19 -- slots hold CALLER
-           * regs). Live x20 at 19bb78c = sp+8 (temp slot). */
+          uint64_t callPc = 0;
           if (fp2 && pageMapped((void *)(fp2 - 0x10)) &&
-              hStrip(*(const uint64_t *)(fp1 + 8)) == slrE) {
-            uint64_t c19E = *(const uint64_t *)(fp2 - 0x10);
-            const struct imgRange *rcE = c19E ? imgLookup(c19E) : NULL;
-            if (c19E && pageMapped((const void *)c19E) &&
+              pageMapped((void *)(fp2 + 8))) {
+            uint64_t cand = *(const uint64_t *)(fp2 - 0x10);
+            const struct imgRange *rcE = cand ? imgLookup(cand) : NULL;
+            callPc = hStrip(*(const uint64_t *)(fp2 + 8));
+            const struct imgRange *riE = callPc ? imgLookup(callPc) : NULL;
+            if (cand && pageMapped((const void *)cand) &&
                 (!rcE || !strstr(rcE->name, "OpenCode.app/OpenCode")) &&
-                c19E > fp2 - 0x20000ULL && c19E < fp2 + 0x20000ULL)
+                cand > fp2 - 0x20000ULL && cand < fp2 + 0x20000ULL &&
+                riE && strstr(riE->name, "OpenCode.app/OpenCode"))
               walkOk = 1;
           }
           if (walkOk) {
-            xrE[19] = *(const uint64_t *)(fp2 - 0x10);
-            xrE[20] = fp2 - 0x48; /* insert sp+8 */
-            uc->uc_mcontext->__ss.__sp = fp2 - 0x50;
-            uc->uc_mcontext->__ss.__fp = fp2;
-            static volatile sig_atomic_t insLeft = 8;
-            if (insLeft > 0) {
-              insLeft--;
-              int _fdI = decLogFd();
-              if (_fdI >= 0) {
-                const char *_mI = "INSERTFIX\n";
-                (void)write(_fdI, _mI, strlen(_mI));
+            xrE[19] = *(const uint64_t *)(fp2 - 8);
+            xrE[20] = *(const uint64_t *)(fp2 - 0x10);
+            uc->uc_mcontext->__ss.__sp = fp2 + 16;
+            uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fp2;
+            uc->uc_mcontext->__ss.__pc = callPc;
+            uc->uc_mcontext->__ss.__lr = callPc;
+            uc->uc_mcontext->__ss.__x[0] = 0;
+            {
+              static volatile sig_atomic_t insLeft = 8;
+              if (insLeft > 0) {
+                insLeft--;
+                int _fdI = decLogFd();
+                if (_fdI >= 0) {
+                  const char *_mI = "INSERTPOP\n";
+                  (void)write(_fdI, _mI, strlen(_mI));
+                }
               }
             }
-            uc->uc_mcontext->__ss.__pc = slrE;
-            uc->uc_mcontext->__ss.__lr = slrE;
             decInHandler = 0;
             return;
           }
