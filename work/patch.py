@@ -376,6 +376,7 @@ BIN_PATCHES = [
     (0x10190E6B4, bytes.fromhex("002427d4")),  # touchlog406: 190e558 ret shadow probe
     (0x10190E620, bytes.fromhex("002427d4")),  # touchlog422: bufA copyback point
     (0x1018F57D0, bytes.fromhex("002427d4")),  # touchlog424: C2 completer entry probe
+    (0x1000B7BB4, bytes.fromhex("002427d4")),  # touchlog425: State-copy witness ldur rescue
 ]
 
 def patch_macho(path, force_weak, overlays):
