@@ -11872,9 +11872,9 @@ static uint64_t mcVwtSize540(const void *meta) {
     return ~0ULL;
   return *(const uint64_t *)(v + 0x40);
 }
-__attribute__((used)) static struct MetaResp compat_mcVMa540(
-    uintptr_t req, const void *const *args)
-    __asm__("_$s7SwiftUI15ModifiedContentVMa");
+/* touchlog553: asm export REMOVED (dyld load/window suspect) */
+static struct MetaResp compat_mcVMa540(uintptr_t req,
+                                       const void *const *args);
 static struct MetaResp compat_mcVMa540(uintptr_t req,
                                        const void *const *args) {
   static __thread int inMC540;
