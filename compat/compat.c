@@ -5541,8 +5541,25 @@ static const void *kpResolveRef322(const void *fieldAddr) {
 static const void *compat_fabricateKeyPath(const void *pattern) {
   if (!gkpTemplate || !pattern || !pageMapped(pattern))
     return NULL;
-  const void *rootM = kpResolveRef322((const char *)pattern + 8);
-  const void *leafM = kpResolveRef322((const char *)pattern + 12);
+  const void *rootM = NULL, *leafM = NULL;
+  /* touchlog355: KPABANDON-branch "patterns" are often METAS
+   * (w0 kind word small): root/leaf = generic args at +0x10/+0x18. */
+  if (pageMapped(pattern) && pageMapped((const char *)pattern + 0x20) &&
+      *(const uint64_t *)pattern < 0x100000ULL) {
+    const void *r355 = (const void *)strip_pac(
+        *(void *const *)((const char *)pattern + 0x10));
+    const void *l355 = (const void *)strip_pac(
+        *(void *const *)((const char *)pattern + 0x18));
+    if (r355 && pageMapped(r355) && pageMapped((const char *)r355 - 8) &&
+        l355 && pageMapped(l355) && pageMapped((const char *)l355 - 8)) {
+      rootM = r355;
+      leafM = l355;
+    }
+  }
+  if (!rootM)
+    rootM = kpResolveRef322((const char *)pattern + 8);
+  if (!leafM)
+    leafM = kpResolveRef322((const char *)pattern + 12);
   if (!rootM || !leafM) { /* touchlog323 discriminator */
     static volatile sig_atomic_t fabFailLeft = 8;
     if (fabFailLeft > 0) {
