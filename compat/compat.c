@@ -3014,6 +3014,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         int triesA = 0;
         uint64_t fbPcA = 0, fbNextA = 0, fbFA = 0;
         uint64_t pfA431 = 0, fbPf431 = 0; /* touchlog431: callee frame for saved-reg restore */
+        int seenUIKit525 = 0; /* touchlog525: SEPOST sendEvent-chain gate */
         while (fA && triesA++ < 256 && pageMapped((void *)fA) && /* touchlog461: 48->256 (deep AG chains) */
                pageMapped((void *)(fA + 8))) {
           uint64_t nextA = *(const uint64_t *)fA;
@@ -3081,7 +3082,9 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * island bl). B frame = nextA; slots: x19@fp-8 x20@fp-0x10
            * x22@fp-0x18 x23@fp-0x20 x24@fp-0x28 x25@fp-0x30 (subset
            * prologue, x21/x26-x28 untouched by B). */
-          if (riA && strstr(riA->name, "SwiftUI") &&
+          if (riA && strstr(riA->name, "UIKitCore"))
+            seenUIKit525 = 1;
+          if (seenUIKit525 && riA && strstr(riA->name, "SwiftUI") &&
               (rA - riA->base) == 0x1d1014ULL) {
             /* touchlog524: require sendEvent-chain successor frame
              * (SwiftUI+0x13216c at [nextA+8]) -- init-time B-frame
