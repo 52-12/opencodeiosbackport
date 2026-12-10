@@ -1086,7 +1086,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             int n9b = snprintf(buf9b, sizeof(buf9b),
                 "PROBE393 ldrsw meta=%p k=%llx [+0x24]=%llx x20dest=%p off=%lld tgt=%p\n",
                 (void *)xr9[0], *(const uint64_t *)xr9[0],
-                (unsigned long long)*(const uint32_t *)(xr9[0] + 0x24)),
+                (unsigned long long)*(const uint32_t *)(xr9[0] + 0x24),
                 (void *)xr9[20],
                 (long long)(int32_t)*(const uint32_t *)(xr9[0] + 0x24)),
                 (void *)(xr9[20] + (int64_t)(int32_t)*(const uint32_t *)(xr9[0] + 0x24))));
