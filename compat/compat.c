@@ -251,14 +251,15 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           char _b[256];
           int _n = snprintf(_b, sizeof(_b),
                             "GUARDLJ sig=%d pc=%p lr=%p x0=%p x1=%p x2=%p "
-                            "sp=%p fp=%p\n",
+                            "sp=%p fp=%p fault=%p\n",
                             sig, (void *)_uc->uc_mcontext->__ss.__pc,
                             (void *)_uc->uc_mcontext->__ss.__lr,
                             (void *)_uc->uc_mcontext->__ss.__x[0],
                             (void *)_uc->uc_mcontext->__ss.__x[1],
                             (void *)_uc->uc_mcontext->__ss.__x[2],
                             (void *)_uc->uc_mcontext->__ss.__sp,
-                            (void *)_uc->uc_mcontext->__ss.__fp);
+                            (void *)_uc->uc_mcontext->__ss.__fp,
+                            info ? info->si_addr : NULL);
           if (_n > 0)
             (void)write(_fd, _b, (size_t)_n);
         }
@@ -3408,6 +3409,21 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                   /* already correct size: ensure signed slot */
                   *(void **)((char *)cvMeta - 8) =
                       compat_signVW((void *)cvVwt, (char *)cvMeta - 8);
+                }
+              }
+            }
+            {
+              static volatile sig_atomic_t dsStepLeft = 8;
+              if (dsStepLeft > 0) {
+                dsStepLeft--;
+                int fdSt = decLogFd();
+                if (fdSt >= 0) {
+                  char bufSt[256];
+                  int nSt = snprintf(bufSt, sizeof(bufSt),
+                                     "DSINSTSTEP cv=%p ck=%p sp=%llx\n", cvMeta,
+                                     ckMeta, (unsigned long long)spDS);
+                  if (nSt > 0)
+                    (void)write(fdSt, bufSt, (size_t)nSt);
                 }
               }
             }
