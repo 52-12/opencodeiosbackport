@@ -1476,3 +1476,27 @@ Device currently: touchlog104 installed.
   Template-clone kp -> pc=0 wild death at app+0x490e80.
   Heap pattern decode subagent running.
 - winctx probes still 0 (syslog showed scene+key window).
+
+## touchlog322-329 (fabrication attempts)
+- 322: fabrication-lite (clone template kp + cloned isa,
+  root/leaf from pattern rel32 refs). 323/324: FABFAIL
+  dumps: heap patterns are 24B weak-ref boxes (w0=isa
+  meta 0x400, w1=refcount 3, w2=side-table ptr) --
+  NOT patterns. Real getKeyPath faults at oncePtr load.
+- 325: bogus-pattern detect (onceOff unmapped / bufHdr
+  insane) + caller adrp recovery. 326: widen 512B.
+  327: FP-walk to app frame. 328: FPWALK diag: chains
+  compat hook -> blocks/runtime -> app; recovery still
+  0 (block-capture calls: DrawerKeyboardMonitor).
+- 329: unrecovered bogus -> NULL kp. Walker -2 survives
+  (seg365 KPWALK ok=-2 with box-as-kp), death right
+  after (silent, delta0). Template-clone path (genuine
+  pattern abandons) still wild-dies pc=0 downstream.
+- Remaining queue: bogus-kp family root cause (why app
+  passes boxes as patterns -- likely upstream accessor
+  substitution returning box for pattern), genuine
+  fabrication for static patterns (root/leaf resolve
+  works there in principle, untested KPABANDON=m?0
+  since bogus pre-empts), FP-1 window, LazyState.
+- winctx probes still 0; syslog showed UIWindowScene
+  + key window in one launch (seg331).
