@@ -517,7 +517,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog526: dict-cluster entry guard. Fault ldr x8,[x0,#0x28]
    * @app+0x19a7274 (init-thunk entry; cbz x8 -> ret at +0x2c, frame
    * pushed only after check). Garbage x0 -> resume at ret, x0=0. */
-  if (sig == SIGSEGV && uctx) {
+  if (0 && sig == SIGSEGV && uctx) { /* touchlog530: 526 entry guard OFF (window-rate regression suspect) */
     ucontext_t *_ucE = (ucontext_t *)uctx;
     uint64_t pcE = hStrip(_ucE->uc_mcontext->__ss.__pc);
     const struct imgRange *appE526 = imgLookup(pcE);
