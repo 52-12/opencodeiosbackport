@@ -1423,3 +1423,23 @@ Device currently: touchlog104 installed.
   HOOKSEC death). Post-COMPLETE silent death is next.
   Suspects: nested-handler _exit(42) with log write
   faulting, or watchdog. winctx still 0.
+
+## touchlog312-320 (silent death hunt)
+- 312: decPadPop clears decInHandler + stale-flag check
+  in nested block. 313: NESTRES discriminator (0 hits).
+- 314: ALLOCEXIT/GMRET markers: death is after
+  ALLOCEXIT returns to app (LockIsolated completer).
+- 315/316: CHKSTKCLAMP tier (never fired non-Frida).
+- 317: _exit/exit interposers -- never fired; 318:
+  kill interposers + RELEASE-ALLOC (349: dyld
+  regression 3/3 tiny deaths); 319: kill removed;
+  320: exit interposers removed. Seg355 (320):
+  RELEASE-ALLOC fires, 2nd LockIsolated cycle ALLOCs
+  then silent death (no FATAL/NESTEDDIE/EXITHOOK).
+- Frida seg332 caught chkstk fault (1MB frame from
+  garbage meta size) once, then death. Handler audit:
+  only nested-resume return lacks decInHandler clear
+  (intentional). Subagent analyzing post-ALLOCEXIT
+  app completer path (0x192d028) + handler audit.
+- winctx still 0 (syslog seg331 showed UIWindowScene
+  + key window created during a launch!).
