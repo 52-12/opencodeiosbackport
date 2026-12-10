@@ -734,3 +734,26 @@ Device currently: touchlog104 installed.
   GUARDLJ abandonment corrupts resize self/X19; (c) clonepatch
   VWT signing ([cm-8] verbatim signed Any VWT ptr fails autda at
   heap clone slots) + POD-VWT for TaskLocal clones.
+
+## touchlog175 (STR-skip + guard logging; whack-a-mole flavor)
+- Added: exact SIGBUS skip at app+0x19bf0f0 (`STR X22,[X19]` in
+  DictionaryStorage resize cleanup sub_1019BEDAC), GUARDLJ log
+  x0/x1/x2, BRKHELPER log x0 (meta).
+- One launch (669 lines): ANYINIT rescues fire again; STRSKIP did
+  NOT fire — flavor shifted to STR at app+0x19bf0b8 (`STR X8,[X25]`,
+  lr=core+0x3ecea0 stale, X25=core+0x399ec4, fault sig10). Handler
+  walk-tier rescued bf0b8 somehow, then F3 brk core+0x3ecef4 ->
+  BRKF3 rescue -> epilogue returns meta=core+0x3f40b0 -> wild PAC
+  jump pc=0x20d5... DIELOG fallthrough sig10.
+- GUARDLJ logs show guarded faults also at F2298 nullpath
+  core+0x3f22f8 (destroy sibling, x2=app meta) and helper entry
+  core+0x3e0f1c (x0=0) — guard abandonment is heavy traffic in
+  this region; BEDAC X19/X25 slots end up holding core code/return
+  addresses (corruption upstream of the STRs, likely FP-unwind
+  pops with x0=0/stale MetaResp + longjmp stack effects).
+- CheckMetadataState meta=core+0x3f40b0 (in __text range, no
+  export) repeatedly: VWT-as-meta or pattern-as-meta from
+  completer/genericMeta chain; helper autda disc 0xae86 on
+  [meta+0x40] always fails there.
+- 176: generalize STR-skip to BEDAC range [0x19bedac,0x19bf11c]
+  gated on store base (x19/x25) inside libswiftCore image.

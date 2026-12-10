@@ -213,9 +213,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         if (_fd >= 0) {
           ucontext_t *_uc = (ucontext_t *)uctx;
           char _b[256];
-          int _n = snprintf(_b, sizeof(_b), "GUARDLJ sig=%d pc=%p lr=%p\n",
+          int _n = snprintf(_b, sizeof(_b),
+                            "GUARDLJ sig=%d pc=%p lr=%p x0=%p x1=%p x2=%p\n",
                             sig, (void *)_uc->uc_mcontext->__ss.__pc,
-                            (void *)_uc->uc_mcontext->__ss.__lr);
+                            (void *)_uc->uc_mcontext->__ss.__lr,
+                            (void *)_uc->uc_mcontext->__ss.__x[0],
+                            (void *)_uc->uc_mcontext->__ss.__x[1],
+                            (void *)_uc->uc_mcontext->__ss.__x[2]);
           if (_n > 0)
             (void)write(_fd, _b, (size_t)_n);
         }
@@ -783,9 +787,12 @@ notWalker:
               brkCoreLeft--;
               int _fd = decLogFd();
               if (_fd >= 0) {
-                char _b[160];
-                int _n = snprintf(_b, sizeof(_b), "WITRESCUE tier=BRKHELPER off=%llx\n",
-                                  (unsigned long long)offC);
+                char _b[224];
+                int _n = snprintf(_b, sizeof(_b),
+                                  "WITRESCUE tier=BRKHELPER off=%llx x0=%llx\n",
+                                  (unsigned long long)offC,
+                                  (unsigned long long)uc->uc_mcontext->__ss
+                                      .__x[0]);
                 if (_n > 0)
                   (void)write(_fd, _b, (size_t)_n);
               }
@@ -835,6 +842,36 @@ notWalker:
         uint64_t spW = uc->uc_mcontext->__ss.__sp;
         uint64_t fpW = uc->uc_mcontext->__ss.__fp;
         const struct imgRange *pcImgW = imgLookup(spc);
+        /* touchlog175: exact SIGBUS skip for DictionaryStorage
+         * resize cleanup store at app+0x19bf0f0 (`STR X22,[X19]`,
+         * *self = newStorage in sub_1019BEDAC): X19 (saved self ptr
+         * from stack slot) is garbage (core static addr) after
+         * GUARDLJ-abandoned completer/check chain + BRKHELPER
+         * Complete resume; X22 (resize result) is 0. Skipping the
+         * store limps forward with stale self field -- reveals the
+         * next wall instead of wild-die. Exact pc/sig gate only. */
+        if (sig == SIGBUS && pcImgW &&
+            strstr(pcImgW->name, "OpenCode.app/OpenCode") &&
+            (spc - pcImgW->base) == 0x19bf0f0ULL) {
+          if (witLogLeft > 0) {
+            witLogLeft--;
+            int _fd = decLogFd();
+            if (_fd >= 0) {
+              char _b[192];
+              int _n = snprintf(_b, sizeof(_b),
+                                "STRSKIP off=19bf0f0 x19=%llx x22=%llx\n",
+                                (unsigned long long)uc->uc_mcontext->__ss
+                                    .__x[19],
+                                (unsigned long long)uc->uc_mcontext->__ss
+                                    .__x[22]);
+              if (_n > 0)
+                (void)write(_fd, _b, (size_t)_n);
+            }
+          }
+          uc->uc_mcontext->__ss.__pc = spc + 4;
+          decInHandler = 0;
+          return;
+        }
         /* TaskLocal init VWT retry (touchlog165, research-tasklocal-
          * fault §4.2): fault in libswift_Concurrency init at +0x1F914
          * loading [x2-8] with x2=0 (pattern meta generic arg), lr =
