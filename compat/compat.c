@@ -2322,7 +2322,7 @@ notWalker:
       uint64_t slr = hStrip(lr);
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
       int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
-      if (!pcMapped && !lrMapped) {
+      if (!pcMapped) { /* touchlog262: pop even if lr mapped (stack garbage) */
         /* touchlog261: wild-pc FP-pop before die (STRNULL epilogue
          * corruption chain, seg238-240): walk fp to first app
          * frame with validated restores; else DIELOG below. */
@@ -2372,16 +2372,20 @@ notWalker:
           }
         }
 
-        int _fd = decLogFd();
-        if (_fd >= 0) {
-          char _b[256];
-          int _n = snprintf(_b, sizeof(_b),
-                            "DIELOG reason=wild pc=%p lr=%p skip=%d\n",
-                            (void *)pc, (void *)lr, (int)skipCount);
-          if (_n > 0)
-            (void)write(_fd, _b, (size_t)_n);
+        if (!lrMapped) {
+          int _fd = decLogFd();
+          if (_fd >= 0) {
+            char _b[256];
+            int _n = snprintf(_b, sizeof(_b),
+                              "DIELOG reason=wild pc=%p lr=%p skip=%d\n",
+                              (void *)pc, (void *)lr, (int)skipCount);
+            if (_n > 0)
+              (void)write(_fd, _b, (size_t)_n);
+          }
+          goto die; /* wild jump both ends: clean death, no log spam */
         }
-        goto die; /* wild jump both ends: clean death, no log spam */
+        /* lr mapped but pc wild: pop failed above; fall through to
+         * generic resume below (lr may still be a valid return). */
       }
       if (pcMapped && lrMapped) {
         const struct imgRange *ipc = imgLookup(spc);
