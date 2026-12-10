@@ -365,6 +365,10 @@ BIN_PATCHES = [
     (0x1018E508C, bytes.fromhex("002427d4")),
     (0x1018E513C, bytes.fromhex("002427d4")),
     (0x1018E5150, bytes.fromhex("002427d4")),
+    # touchlog393: tail probes (ldrsw offset / ret / post-return mov)
+    (0x1018E51C0, bytes.fromhex("002427d4")),
+    (0x1018E51F8, bytes.fromhex("002427d4")),
+    (0x10190E94C, bytes.fromhex("002427d4")),
 ]
 
 def patch_macho(path, force_weak, overlays):

@@ -1030,7 +1030,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       int isEntry9 = (off9 == 0x190e558ULL || off9 == 0x18e508cULL);
       int isBlr9 = (off9 == 0x190e608ULL || off9 == 0x190e61cULL ||
                     off9 == 0x18e513cULL || off9 == 0x18e5150ULL);
-      if (isEntry9 || isBlr9) {
+      int isLdrsw9 = (off9 == 0x18e51c0ULL); /* ldrsw x8,[x0,#0x24] */
+      int isRet9 = (off9 == 0x18e51f8ULL);   /* ret */
+      int isMov9 = (off9 == 0x190e94cULL);   /* mov x0,x23 */
+      if (isEntry9 || isBlr9 || isLdrsw9 || isRet9 || isMov9) {
         uint64_t *xr9 = uc9->uc_mcontext->__ss.__x;
         static volatile sig_atomic_t pr392Left = 80;
         if (pr392Left > 0) {
@@ -1074,6 +1077,40 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           *(uint64_t *)(nsp9) = xr9[28];
           *(uint64_t *)(nsp9 + 8) = xr9[27];
           uc9->uc_mcontext->__ss.__sp = nsp9;
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (isLdrsw9) {
+          /* log [x0+0x24] offset value + B1 dest x20 */
+          int fd9b = decLogFd();
+          if (fd9b >= 0 && xr9[0] && pageMapped((const void *)(xr9[0] + 0x28))) {
+            char buf9b[256];
+            int n9b = snprintf(buf9b, sizeof(buf9b),
+                "PROBE393 ldrsw meta=%p k=%llx [+0x24]=%llx x20dest=%p off=%lld tgt=%p\n",
+                (void *)xr9[0], *(const uint64_t *)xr9[0],
+                (unsigned long long)*(const uint32_t *)(xr9[0] + 0x24)),
+                (void *)xr9[20],
+                (long long)(int32_t)*(const uint32_t *)(xr9[0] + 0x24)),
+                (void *)(xr9[20] + (int64_t)(int32_t)*(const uint32_t *)(xr9[0] + 0x24))));
+            if (n9b > 0)
+              (void)write(fd9b, buf9b, (size_t)n9b);
+          }
+          xr9[8] = (uint64_t)(int64_t)(int32_t)*(const uint32_t *)(xr9[0] + 0x24);
+          uc9->uc_mcontext->__ss.__pc = pc9 + 4;
+        } else if (isRet9) {
+          int fd9c = decLogFd();
+          if (fd9c >= 0) {
+            char buf9c[256];
+            int n9c = snprintf(buf9c, sizeof(buf9c),
+                "PROBE393 ret lr=%llx fp=%llx sp=%llx\n",
+                (unsigned long long)uc9->uc_mcontext->__ss.__lr,
+                (unsigned long long)uc9->uc_mcontext->__ss.__fp,
+                (unsigned long long)uc9->uc_mcontext->__ss.__sp);
+            if (n9c > 0)
+              (void)write(fd9c, buf9c, (size_t)n9c);
+          }
+          uc9->uc_mcontext->__ss.__pc =
+              (uint64_t)strip_pac((void *)uc9->uc_mcontext->__ss.__lr);
+        } else if (isMov9) {
+          xr9[0] = xr9[23];
           uc9->uc_mcontext->__ss.__pc = pc9 + 4;
         } else {
           /* emulate blr x8 */
