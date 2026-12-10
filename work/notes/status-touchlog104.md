@@ -2504,3 +2504,22 @@ Device currently: touchlog104 installed.
   Body getter calls all happen <2s (pre-attach).
 - DSC patching infeasible in-process (kr=2/4).
 - Next: hvrows one-shot -> body box/DRV word live read.
+
+## touchlog511-516 addendum
+- 511 FTPATCH REMOVED (deadlock: field-record resolution
+  re-enters init under runtime lock; Frida main-thread
+  walk: platform lock wait <- layoutFromFieldRecord341
+  <- compat_logInitBefore <- initClassMetadata2).
+- 512 R5 hybridize off: neutral. 513 SharedKey tier ->
+  515 moved before guardExact (GUARDLJ pre-emption).
+- 514 ABORTPOP canonical x19-x26 restore (seg462 garbage
+  was pair-swapped map).
+- 516 dict-cluster tiers (0x19bb700 null-dest skip,
+  0x22bb8 thunk pop): SELFLOOPDIE gone, winctx nz=9,
+  hitTest x8. ABORTPOP462 x25 now sane stack ptr.
+- lazy.log: DRV stack= captured: body <- witness thunk
+  <- SwiftUI stub <- func_18a79f4f4+276 (normal eval).
+  Bogus DRV word0=0x3b lives in AG storage (S layout).
+- Window reliable-ish (Frida nwin=1 captures); content
+  still blank (subs=0). Next: S pattern fieldTypes
+  offline layout fix in patch.py (subagent).
