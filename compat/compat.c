@@ -2623,6 +2623,55 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* touchlog490/491 RETSKIP REMOVED in 492: resuming
      * bridgeObjectRetain mid-function goes wild (seg490/491 shorter
      * than 489). Generic tiers + DRV body guard (489) reach further. */
+    /* touchlog498: SwiftUI fo 0x467e0 guard (swiftuifaults.md A):
+     * ldrb w8,[x19,#0x1a8] with x19=0 after weakload NULL cbz.
+     * Skip insn with w8=0. */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcG = hStrip(pc);
+      const struct imgRange *swG = imgLookup(spcG);
+      if (swG && strstr(swG->name, "SwiftUI") &&
+          (spcG - swG->base) == 0x467e0ULL) {
+        static volatile sig_atomic_t g467Left = 32;
+        if (g467Left > 0) {
+          g467Left--;
+          uc->uc_mcontext->__ss.__x[8] = 0;
+          uc->uc_mcontext->__ss.__pc = swG->base + 0x467e4ULL;
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+      }
+    }
+    /* touchlog498: SwiftUI fo 0xaeacec redirect (swiftuifaults.md C):
+     * ldr x20,[x20,#0x20] garbage x20 inside func fo 0xaeacd0.
+     * Emulate miss at caller fo 0xae41f8: PC=fo 0xae4224, x0=0,
+     * sp=fp-0x30 (caller bl-site sp). */
+    if (sig == SIGSEGV && uctx && pc != 0) {
+      uint64_t spcC = hStrip(pc);
+      const struct imgRange *swC = imgLookup(spcC);
+      if (swC && strstr(swC->name, "SwiftUI") &&
+          (spcC - swC->base) == 0xaeacecULL) {
+        static volatile sig_atomic_t aeCLeft = 32;
+        if (aeCLeft > 0) {
+          uint64_t fpC = uc->uc_mcontext->__ss.__fp;
+          if (fpC && (fpC & 0xf) == 0 &&
+              pageMapped((const void *)(fpC - 0x30))) {
+            aeCLeft--;
+            int _fdC = decLogFd();
+            if (_fdC >= 0) {
+              const char *_mC = "AEC498\n";
+              (void)write(_fdC, _mC, strlen(_mC));
+            }
+            uc->uc_mcontext->__ss.__x[0] = 0;
+            uc->uc_mcontext->__ss.__pc = swC->base + 0xae4224ULL;
+            uc->uc_mcontext->__ss.__sp = fpC - 0x30;
+            decInHandler = 0;
+            decNest = 0;
+            return;
+          }
+        }
+      }
+    }
     /* touchlog496: SwiftUI brk#1 trap pop (fo 0x102a90 cold landing
      * when first-lookup thunk returns NULL; resume-at-lr loops to
      * pairbudget death seg495). Pop outlined-121 frame, x0=Any meta. */
@@ -2642,18 +2691,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (lrImgB) {
               brk1Left--;
               uint64_t *xrB = uc->uc_mcontext->__ss.__x;
-              /* touchlog497: canonical slot map (121 prologue):
-               * x19@fp-0x10 x20@fp-8 x21@fp-0x20 x22@fp-0x18
-               * x23@fp-0x30 x24@fp-0x28 x25@fp-0x40 x26@fp-0x38 */
-              xrB[19] = *(const uint64_t *)(fpB - 0x10);
-              xrB[20] = *(const uint64_t *)(fpB - 0x08);
-              xrB[21] = *(const uint64_t *)(fpB - 0x20);
-              xrB[22] = *(const uint64_t *)(fpB - 0x18);
-              xrB[23] = *(const uint64_t *)(fpB - 0x30);
-              xrB[24] = *(const uint64_t *)(fpB - 0x28);
-              xrB[25] = *(const uint64_t *)(fpB - 0x40);
-              xrB[26] = *(const uint64_t *)(fpB - 0x38);
-              xrB[0] = (uint64_t)anyMetadata();
+              /* touchlog498: 787 clean-return redirect (swiftuifaults.md
+               * B): x0=0, PC=fo 0x102938 (787 returns 0; 121 cbz handles).
+               * No frame pop, no reg restore (787 frame untouched). */
+              xrB[0] = 0;
+              (void)fpB;
               int _fdB = decLogFd();
               if (_fdB >= 0) {
                 char _bB[256];
@@ -2663,10 +2705,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 if (_nB > 0)
                   (void)write(_fdB, _bB, (size_t)_nB);
               }
-              uc->uc_mcontext->__ss.__pc = lrB;
-              uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fpB;
-              uc->uc_mcontext->__ss.__sp = fpB + 0x10;
-              uc->uc_mcontext->__ss.__lr = lrB;
+              uc->uc_mcontext->__ss.__pc = swB->base + 0x102938ULL;
               decInHandler = 0;
               decNest = 0;
               return;
@@ -11487,7 +11526,7 @@ static const void *optPattern(void) {
   return pat;
 }
 
-enum { IT_DESC = 1, IT_META = 2, IT_LIST = 3 };
+enum { IT_DESC = 1, IT_META = 2, IT_LIST = 3, IT_MARKER = 4, IT_LABEL = 5 }; /* touchlog498 tuple ops */
 struct item {
   int tag;
   const void *p;
@@ -11520,6 +11559,50 @@ static const void *item_meta(struct item *it) {
     return it->p;
   if (it->tag == IT_DESC)
     return call_accessor(it->p, NULL, 0);
+  return NULL;
+}
+
+/* touchlog498: guarded swift_getTupleTypeMetadata (tuplefix.md SS1):
+ * (req x0, countFlags x1 [count&0xffff, bit16=labels], elements x2
+ * plain TypeMetadata* array, labels x3=NULL, ctx x4=NULL). */
+typedef const void *(*tupleMetaFn498)(uintptr_t, uintptr_t,
+                                      const void *const *, const char *,
+                                      const void *);
+static const void *guarded_tuple_meta498(const void *const *elems, int ne,
+                                         const char *s) {
+  static tupleMetaFn498 real_tupleFn498;
+  if (!real_tupleFn498) {
+    real_tupleFn498 = (tupleMetaFn498)dlsym(RTLD_NEXT,
+                                            "swift_getTupleTypeMetadata");
+    if (!real_tupleFn498)
+      real_tupleFn498 = (tupleMetaFn498)dlsym(
+          RTLD_NEXT, "_swift_getTupleTypeMetadata");
+    if (!real_tupleFn498)
+      return NULL;
+  }
+  uintptr_t reqs498[2] = {0xff, 0};
+  for (int ri498 = 0; ri498 < 2; ri498++) {
+    sigjmp_buf _jb498;
+    sigjmp_buf *_prev498 = decJmpPtr;
+    const void *tm498 = NULL;
+    decPadPush(&_jb498);
+    if (sigsetjmp(_jb498, 1) == 0) {
+      onceGuardDepth = onceTokDepth;
+      decGuardDepth++;
+      tm498 = real_tupleFn498(reqs498[ri498], (uintptr_t)ne, elems, NULL,
+                              NULL);
+      decPadPop(); /* touchlog244 */
+    } else {
+      decPadPop(); /* touchlog244 */
+    }
+    if (tm498 && metaUsable(tm498)) {
+      tm498 = patchTupleVWT(s, tm498);
+      return tm498;
+    }
+    if (tm498)
+      DECLOG("dec-tuple unusable req=%llx meta=%p",
+             (unsigned long long)reqs498[ri498], tm498);
+  }
   return NULL;
 }
 
@@ -11731,6 +11814,43 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       i += 5;
       continue;
     }
+    if (op == '_') { /* touchlog498: FirstElementMarker push-only */
+      if (sp >= 64)
+        return NULL;
+      stack[sp].tag = IT_MARKER;
+      stack[sp].p = NULL;
+      sp++;
+      i++;
+      continue;
+    }
+    if (op >= '1' && op <= '9') { /* touchlog498: plain identifier -> LABEL */
+      size_t len498 = 0;
+      size_t j498 = i;
+      while (j498 < n && s[j498] >= '0' && s[j498] <= '9') {
+        len498 = len498 * 10 + (size_t)(s[j498] - '0');
+        if (len498 > 255)
+          return NULL;
+        j498++;
+      }
+      if (len498 == 0 || j498 + len498 > n)
+        return NULL;
+      if (sp >= 64)
+        return NULL;
+      stack[sp].tag = IT_LABEL;
+      stack[sp].p = NULL;
+      sp++;
+      i = j498 + len498;
+      continue;
+    }
+    if (op == 'd') { /* touchlog498: VariadicMarker skip-push as LABEL */
+      if (sp >= 64)
+        return NULL;
+      stack[sp].tag = IT_LABEL;
+      stack[sp].p = NULL;
+      sp++;
+      i++;
+      continue;
+    }
     if (op == 'y') { /* EmptyList: generic-arg list terminator */
       if (sp >= 64)
         return NULL;
@@ -11795,6 +11915,57 @@ static const void *resolve_record_direct(const char *s, size_t n) {
       /* sp already decremented past base; push result */
       stack[sp].tag = IT_META;
       stack[sp].p = meta;
+      sp++;
+      i++;
+      continue;
+    }
+    if (op == 't') { /* touchlog498: Tuple -- pop-to-marker (tuplefix.md S2.4) */
+      const void *elems498[64];
+      int ne498 = 0;
+      if (sp > 0 && stack[sp - 1].tag == IT_LIST) {
+        sp--;
+        const void *tm498 = guarded_tuple_meta498(NULL, 0, s);
+        if (!tm498)
+          return NULL;
+        stack[sp].tag = IT_META;
+        stack[sp].p = tm498;
+        sp++;
+        i++;
+        continue;
+      }
+      while (sp > 0 && stack[sp - 1].tag != IT_MARKER) {
+        if (stack[sp - 1].tag == IT_LIST)
+          return NULL;
+        sp--;
+        if (stack[sp].tag == IT_LABEL)
+          continue;
+        const void *m498 = item_meta(&stack[sp]);
+        if (!m498 || ne498 >= 63)
+          return NULL;
+        elems498[ne498++] = strip_pac(m498);
+      }
+      if (sp < 2)
+        return NULL;
+      sp--; /* pop MARKER */
+      while (sp > 0 && stack[sp - 1].tag == IT_LABEL)
+        sp--;
+      if (sp == 0)
+        return NULL;
+      sp--;
+      if (stack[sp].tag == IT_LIST || stack[sp].tag == IT_MARKER)
+        return NULL;
+      const void *first498 = item_meta(&stack[sp]);
+      if (!first498)
+        return NULL;
+      const void *ordered498[64];
+      ordered498[0] = strip_pac(first498);
+      for (int k498 = 0; k498 < ne498; k498++)
+        ordered498[1 + k498] = elems498[ne498 - 1 - k498];
+      const void *tm498 = guarded_tuple_meta498(ordered498, ne498 + 1, s);
+      if (!tm498)
+        return NULL;
+      stack[sp].tag = IT_META;
+      stack[sp].p = tm498;
       sp++;
       i++;
       continue;
