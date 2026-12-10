@@ -654,6 +654,63 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         pf351 = fp351;
         fp351 = nxt351;
       }
+      /* touchlog440: stack-scan fallback (FP chain broken, e.g.
+       * Combine box frames): resume at first app-TEXT word in stack. */
+      {
+        uint64_t sp440 = uc->uc_mcontext->__ss.__sp;
+        for (uint64_t a440 = sp440 & ~7ULL; a440 < sp440 + 0x600ULL; a440 += 8) {
+          if (!pageMapped((void *)a440))
+            continue;
+          uint64_t w440 = hStrip(*(const uint64_t *)a440);
+          const struct imgRange *ri440 = w440 ? imgLookup(w440) : NULL;
+          if (ri440 && strstr(ri440->name, "OpenCode.app/OpenCode") &&
+              !strstr(ri440->name, ".dylib") &&
+              (w440 - ri440->base) < 0x4000000ULL &&
+              pageMapped((const void *)w440)) {
+            static uint64_t ssKeys440[16];
+            static volatile int ssCounts440[16];
+            static volatile sig_atomic_t ssNext440;
+            int s440 = -1;
+            for (int i = 0; i < 16; i++) {
+              if (ssKeys440[i] == w440) { s440 = i; break; }
+              if (s440 < 0 && ssKeys440[i] == 0)
+                s440 = i;
+            }
+            if (s440 < 0)
+              s440 = (int)((ssNext440++) & 15);
+            if (ssKeys440[s440] != w440) {
+              ssKeys440[s440] = w440;
+              ssCounts440[s440] = 0;
+            }
+            if (++ssCounts440[s440] > 40)
+              goto die;
+            {
+              static volatile sig_atomic_t ssLeft440 = 24;
+              if (ssLeft440 > 0) {
+                ssLeft440--;
+                int _fd440 = decLogFd();
+                if (_fd440 >= 0) {
+                  char _b440[192];
+                  int _n440 = snprintf(_b440, sizeof(_b440),
+                      "STACKSCAN440 tgt=%llx slot=%llx cnt=%d\n",
+                      (unsigned long long)w440, (unsigned long long)a440,
+                      ssCounts440[s440]);
+                  if (_n440 > 0)
+                    (void)write(_fd440, _b440, (size_t)_n440);
+                }
+              }
+            }
+            uc->uc_mcontext->__ss.__pc = w440;
+            uc->uc_mcontext->__ss.__sp = a440 + 8;
+            uc->uc_mcontext->__ss.__lr = w440;
+            uc->uc_mcontext->__ss.__x[0] = 0;
+            uc->uc_mcontext->__ss.__x[1] = 0;
+            decInHandler = 0;
+            decNest = 0;
+            return;
+          }
+        }
+      }
     }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
