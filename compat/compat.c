@@ -12274,7 +12274,11 @@ static const void *resolve_record_direct(const char *s, size_t n) {
          * from resolved args (DRV arg = overlay singleton). */
         if (!meta && real_genericMetaFn) {
           Dl_info di536;
-          if (dladdr(stack[sp].p, &di536) && di536.dli_fname &&
+          char nm536[64];
+          nm536[0] = 0;
+          gmDescName(stack[sp].p, nm536, sizeof(nm536));
+          if (strstr(nm536, "ModifiedContent") &&
+              dladdr(stack[sp].p, &di536) && di536.dli_fname &&
               !strncmp(di536.dli_fname, "/System/", 8)) {
             sigjmp_buf _jb536;
             sigjmp_buf *_prev536 = decJmpPtr;
