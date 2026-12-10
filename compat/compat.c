@@ -7092,7 +7092,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
               (void)write(_fdR2, _bR2, (size_t)_nR2);
           }
         }
-        struct MetaResp rre295 = {anyMetadata(), 1};
+        struct MetaResp rre295 = {anyMetadata(), 0}; /* touchlog296: Complete (Incomplete loops core await forever) */
         return rre295;
       }
       int slot295 = gmFlyENext++ & 31;
@@ -7231,7 +7231,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         (void)write(_fdR, _mR, strlen(_mR));
       }
     }
-    struct MetaResp rre = {anyMetadata(), 1};
+    struct MetaResp rre = {anyMetadata(), 0}; /* touchlog296 */
     return rre;
   }
   sigjmp_buf _jb;
@@ -7306,7 +7306,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * state=Incomplete so accessors defer, not Any+Complete. */
     int gmIdx1 = gmFlyPush(desc, args); /* touchlog293 */
     if (gmIdx1 == -2) {
-      struct MetaResp rre1 = {anyMetadata(), 1};
+      struct MetaResp rre1 = {anyMetadata(), 0}; /* touchlog296 */
       return rre1;
     }
     sigjmp_buf _jb4;
@@ -7334,7 +7334,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
      * dependency graph settles. */
     int gmIdx2 = gmFlyPush(desc, args); /* touchlog293 */
     if (gmIdx2 == -2) {
-      struct MetaResp rre2 = {anyMetadata(), 1};
+      struct MetaResp rre2 = {anyMetadata(), 0}; /* touchlog296 */
       return rre2;
     }
     for (int attempt = 0; attempt < 2 && r.meta && !metaUsable(r.meta);
