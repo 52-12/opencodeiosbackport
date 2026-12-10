@@ -10758,7 +10758,7 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
         }
         if (am && metaLoose(am)) {
           am = patchTupleVWT(cand, am);
-          struct MetaResp rr = {hybridize(am, decKindWord), 0};
+          struct MetaResp rr = {am, 0};
           return rr;
         }
       }
