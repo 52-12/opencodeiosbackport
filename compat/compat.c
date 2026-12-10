@@ -4029,6 +4029,103 @@ static int isOwnedMeta(const void *m) {
       return 1;
   return 0;
 }
+/* touchlog394: manual-init layout stash. Completers continuing after
+ * manual init overwrite VWT size (288->120 seg393) -> undersized
+ * stack buffers in generic copy helpers -> saved-x30 smash.
+ * Restore stashed layout post-completer / at checkState-owned. */
+struct ManLay394 { const void *canon; uint64_t size; uint64_t stride; uint32_t flags; uint32_t extra; int isClass; };
+static struct ManLay394 manLay394[80];
+static int manLay394N;
+static void stashManLay(const void *canon, uint64_t size, uint64_t stride,
+                        uint32_t flags, uint32_t extra, int isClass) {
+  if (!canon)
+    return;
+  for (int i = 0; i < manLay394N; i++) {
+    if (manLay394[i].canon == canon) {
+      manLay394[i].size = size; manLay394[i].stride = stride;
+      manLay394[i].flags = flags; manLay394[i].extra = extra;
+      manLay394[i].isClass = isClass;
+      return;
+    }
+  }
+  if (manLay394N < 80) {
+    manLay394[manLay394N].canon = canon;
+    manLay394[manLay394N].size = size;
+    manLay394[manLay394N].stride = stride;
+    manLay394[manLay394N].flags = flags;
+    manLay394[manLay394N].extra = extra;
+    manLay394[manLay394N].isClass = isClass;
+    manLay394N++;
+  }
+}
+static void restoreManLay(const void *canon) {
+  if (!canon)
+    return;
+  for (int i = 0; i < manLay394N; i++) {
+    if (manLay394[i].canon != canon)
+      continue;
+    struct ManLay394 *L = &manLay394[i];
+    if (L->isClass) {
+      if (!pageMapped((const char *)canon + 56))
+        return;
+      uint32_t curSz = *(const uint32_t *)((const char *)canon + 48);
+      uint16_t curAl = *(const uint16_t *)((const char *)canon + 52);
+      if (curSz == (uint32_t)L->size && curAl == (uint16_t)L->stride)
+        return;
+      *(uint32_t *)((char *)canon + 48) = (uint32_t)L->size;
+      *(uint16_t *)((char *)canon + 52) = (uint16_t)L->stride;
+      {
+        static volatile sig_atomic_t vrLeft = 40;
+        if (vrLeft > 0) {
+          vrLeft--;
+          int fdV = decLogFd();
+          if (fdV >= 0) {
+            char bufV[224];
+            int nV = snprintf(bufV, sizeof(bufV),
+                "MANLAYRESTORE-C canon=%p sz %x->%llx al %x->%llx\n", canon,
+                curSz, (unsigned long long)L->size, curAl,
+                (unsigned long long)L->stride);
+            if (nV > 0)
+              (void)write(fdV, bufV, (size_t)nV);
+          }
+        }
+      }
+      return;
+    }
+    if (!pageMapped((const char *)canon - 8))
+      return;
+    const void *vwt = strip_pac(*(void *const *)((const char *)canon - 8));
+    if (!vwt || !pageMapped(vwt) || !pageMapped((const char *)vwt + 0x58))
+      return;
+    uint64_t curSz = *(const uint64_t *)((const char *)vwt + 0x40);
+    uint64_t curSt = *(const uint64_t *)((const char *)vwt + 0x48);
+    uint32_t curFl = *(const uint32_t *)((const char *)vwt + 0x50);
+    if (curSz == L->size && curSt == L->stride && curFl == L->flags)
+      return;
+    *(uint64_t *)((char *)vwt + 0x40) = L->size;
+    *(uint64_t *)((char *)vwt + 0x48) = L->stride;
+    *(uint32_t *)((char *)vwt + 0x50) = L->flags;
+    *(uint32_t *)((char *)vwt + 0x54) = L->extra;
+    {
+      static volatile sig_atomic_t vrLeft2 = 40;
+      if (vrLeft2 > 0) {
+        vrLeft2--;
+        int fdV = decLogFd();
+        if (fdV >= 0) {
+          char bufV[256];
+          int nV = snprintf(bufV, sizeof(bufV),
+              "MANLAYRESTORE canon=%p sz %llx->%llx st %llx->%llx fl %x->%x\n",
+              canon, (unsigned long long)curSz, (unsigned long long)L->size,
+              (unsigned long long)curSt, (unsigned long long)L->stride,
+              curFl, L->flags);
+          if (nV > 0)
+            (void)write(fdV, bufV, (size_t)nV);
+        }
+      }
+    }
+    return;
+  }
+}
 /* touchlog200: fabricated Key/Value metas for allocate() null-arg
  * faults (completer canon generic args zero). Struct kind 0x200,
  * VWT clone of Any with correct size/stride, signed slot. */
@@ -7897,6 +7994,7 @@ static int compat_tryManualClassInit(unsigned id, void *self, uintptr_t flags,
   *(uint32_t *)(canon + 44) = 16;
   *(uint32_t *)(canon + 48) = (uint32_t)offset;
   *(uint16_t *)(canon + 52) = (uint16_t)(maxAlign - 1);
+  stashManLay(canon, offset, maxAlign - 1, 0, 0, 1); /* touchlog394 */
   int fd = decLogFd();
   if (fd >= 0) {
     char buf[256];
@@ -8024,6 +8122,7 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
     if (d385 && pageMapped(d385))
       *(void **)(canon + 8) = compat_signVWd((void *)d385, canon + 8, 0xae86ULL);
   }
+  stashManLay(canon, size, stride, outFlags, extra, 0); /* touchlog394 */
   {
     int _fd = decLogFd();
     if (_fd >= 0) {
@@ -8269,6 +8368,7 @@ static const void *compat_completeGenericInner(const void *desc,
       (void)write(_fd, _m, strlen(_m));
     }
   }
+  restoreManLay(canon); /* touchlog394: completer may overwrite VWT size */
   if (compDep != 0 || !metaUsable(canon)) { /* touchlog267: suspended on dependency = incomplete */
     completeCache[slot].canon = NULL;
     free(buf);
@@ -8345,6 +8445,7 @@ struct MetaResp swift_checkMetadataState(uintptr_t req, const void *meta) {
    * short-circuit to avoid builder re-entry dispatch_once traps
    * (completer -> checkState -> getGenericMetadata recursion). */
   if (isOwnedMeta(meta)) {
+    restoreManLay(meta); /* touchlog394 */
     static volatile sig_atomic_t ownLeft = 16;
     if (ownLeft > 0) {
       ownLeft--;
