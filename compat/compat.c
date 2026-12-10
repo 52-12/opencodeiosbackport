@@ -241,6 +241,14 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       (sig == SIGTRAP || sig == SIGSEGV)) {
     ucontext_t *_ucT = (ucontext_t *)uctx;
     uint64_t pcT = hStrip(_ucT->uc_mcontext->__ss.__pc);
+    /* touchlog220: pc=0 destroy call (lr=core+0x3da134) exempt. */
+    if (pcT == 0) {
+      uint64_t lrT = hStrip(_ucT->uc_mcontext->__ss.__lr);
+      const struct imgRange *imgL = imgLookup(lrT);
+      if (imgL && strstr(imgL->name, "libswiftCore") &&
+          (lrT - imgL->base) == 0x3da134ULL)
+        guardExact = 1;
+    }
     const struct imgRange *imgT = imgLookup(pcT);
     if (imgT && strstr(imgT->name, "libswiftCore")) {
       uint64_t offT = pcT - imgT->base;
@@ -255,7 +263,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x39a958ULL || offT == 0x39a990ULL ||
                     offT == 0x39a9c0ULL || offT == 0x39a9c8ULL ||
                     offT == 0x39aa04ULL || offT == 0x20f3ccULL ||
-                    offT == 0x205664ULL);
+                    offT == 0x205664ULL || offT == 0x2236fcULL ||
+                    offT == 0x223714ULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -693,6 +702,30 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           decInHandler = 0;
           return;
         }
+      }
+    }
+    /* touchlog220: pc=0 destroy call from dealloc epilogue
+     * (lr=libswiftCore+0x3da134): null destroy/ivarDestroyer slot
+     * on hybrid clones. Skip the null call (pc:=lr); destroyValue-
+     * Witness callers ignore return value. Belt-and-suspenders for
+     * clones the hybridize stamps miss (heap HYB metas). */
+    if (sig == SIGSEGV && uctx && pc == 0) {
+      uint64_t slr = hStrip(lr);
+      const struct imgRange *coreZ = imgLookup(slr);
+      if (coreZ && strstr(coreZ->name, "libswiftCore") &&
+          (slr - coreZ->base) == 0x3da134ULL) {
+        static volatile sig_atomic_t pc0Left = 24;
+        if (pc0Left > 0) {
+          pc0Left--;
+          int _fdZ = decLogFd();
+          if (_fdZ >= 0) {
+            const char *_mZ = "PC0RESCUE\n";
+            (void)write(_fdZ, _mZ, strlen(_mZ));
+          }
+        }
+        uc->uc_mcontext->__ss.__pc = slr;
+        decInHandler = 0;
+        return;
       }
     }
     /* touchlog210: malloc-corruption abort rescue. abort() from
@@ -6292,11 +6325,11 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
       }
     }
   }
-  char *buf = (char *)malloc(usable + 16);
+  char *buf = (char *)malloc(usable + 24);
   unsigned char *vwt = (unsigned char *)malloc(0x60);
   if (!buf || !vwt)
     return pat;
-  memcpy(buf + 16, pat, usable);
+  memcpy(buf + 24, pat, usable);
   memcpy(vwt, pvwt, 0x60);
   uint32_t *flags = (uint32_t *)(vwt + 0x50);
   *flags &= ~0x400000u; /* clear Incomplete */
@@ -6310,10 +6343,27 @@ static const void *hybridize(const void *pat, uint64_t kindWord) {
       *flags = (*flags & ~0xFFu) | alignfield;
     }
   }
-  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8); /* [-1] VWT, touchlog187 */
-  *(void **)(buf + 0) = NULL; /* [-2] layoutString */
-  *(uint64_t *)(buf + 16) = kindWord;
-  return buf + 16;
+  /* touchlog220: meta at buf+24: [meta-24]=layoutString NULL,
+   * [meta-16]=destroy verbatim (was NULL -> pc=0 destroy call in
+   * dealloc epilogue, GUARDLJ-abandoning recorder init), [meta-8]=
+   * signed VWT clone. Fallback destroy = template VWT destroy word. */
+  {
+    const void *dFn = NULL;
+    if (pageMapped((const char *)pat - 16))
+      dFn = strip_pac(*(void *const *)((const char *)pat - 16));
+    if (!dFn || !pageMapped(dFn))
+      dFn = strip_pac(*(void *const *)((const char *)pvwt + 8));
+    *(void **)(buf + 8) = (void *)dFn; /* [meta-16] destroy */
+  }
+  *(void **)(buf + 16) = compat_signVW(vwt, buf + 16); /* [meta-8] VWT */
+  *(void **)(buf + 0) = NULL;                          /* [meta-24] layoutString */
+  *(uint64_t *)(buf + 24) = kindWord;
+  if (usable > 0x50) {
+    const void *ivd = strip_pac(*(void *const *)(buf + 24 + 0x48));
+    if (!ivd || !pageMapped(ivd))
+      *(void **)(buf + 24 + 0x48) = (void *)patNoopDestroy;
+  }
+  return buf + 24;
 }
 
 /* touchlog211: decoder BoundGeneric stash globals defined near top. */
