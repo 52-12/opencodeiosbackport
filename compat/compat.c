@@ -2631,6 +2631,46 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     varB467 = 1;
                   }
                 }
+                /* touchlog471: sanitize AG TLS ctx chain (seg470:
+                 * slot sane but ctx60/ctx10 PAC garbage, count 0 --
+                 * stale ctx from earlier abandoned AG evals whose
+                 * pops were skipped by longjmp abandons). If broken:
+                 * count=1, array[0]=attrID, next=0. */
+                {
+                  uint64_t ka471 =
+                      riA->base + (0x1dd5d4728ULL - 0x1a9b63000ULL);
+                  uint64_t key471 = ~0ULL;
+                  if (pageMapped((const void *)ka471))
+                    key471 = *(const uint64_t *)ka471;
+                  if (key471 < 0x10000) {
+                    uint64_t tp471 = 0;
+                    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp471));
+                    uint64_t sp471 = 0;
+                    if (tp471 && pageMapped((const void *)(tp471 + key471 * 8)))
+                      sp471 = *(const uint64_t *)(tp471 + key471 * 8);
+                    uint64_t ctx471 = sp471 & ~1ULL;
+                    if (ctx471 && pageMapped((const void *)(ctx471 + 0x68))) {
+                      uint64_t c60 = *(const uint64_t *)(ctx471 + 0x60);
+                      uint64_t c68 = *(const uint64_t *)(ctx471 + 0x68);
+                      uint64_t c10 = *(const uint64_t *)(ctx471 + 0x10);
+                      int bad471 = (c68 > 64) ||
+                          (c60 && !pageMapped((const void *)c60)) ||
+                          (c10 && !pageMapped((const void *)c10));
+                      if (bad471 || c68 == 0) {
+                        static uint64_t agCtxArr471[4];
+                        uint64_t attr471 = 0x1930;
+                        uint64_t xs471 = uc->uc_mcontext->__ss.__x[25];
+                        if (xs471 && pageMapped((const void *)xs471))
+                          attr471 = *(const uint32_t *)xs471;
+                        agCtxArr471[0] = attr471;
+                        *(uint64_t *)(ctx471 + 0x60) =
+                            (uint64_t)agCtxArr471;
+                        *(uint64_t *)(ctx471 + 0x68) = 1;
+                        *(uint64_t *)(ctx471 + 0x10) = 0;
+                      }
+                    }
+                  }
+                }
                 if (x22_467 && pageMapped((const void *)(x22_467 + 0x10)))
                   uc->uc_mcontext->__ss.__x[1] =
                       *(const uint64_t *)(x22_467 + 8);
