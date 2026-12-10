@@ -327,6 +327,7 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
                                       uintptr_t numFields, void *fieldTypes,
                                       void *fieldOffsets);
 uint64_t g_takeDest401, g_takeScr401, g_takeCopy401; /* touchlog401 */
+static void restoreManLay(const void *canon); /* touchlog402 fwd */
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
   {
