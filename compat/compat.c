@@ -294,7 +294,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
    * getter leaves its NSLock held forever (ulock spin, seg180/184).
    * Exempt -> rescue tiers/generic resume returns into getter so
    * the unlock path executes. kpGetterPhase is thread-local. */
-  if (!guardExact && kpGetterPhase) {
+  if (!guardExact && kpGetterPhase &&
+      (sig == SIGSEGV || sig == SIGTRAP)) {
     /* kpGetterPhase fwd-defined at top */
     guardExact = 1;
   }
@@ -3603,6 +3604,7 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
       kpMarkBad(kp);
       kpZeroOut(out, kp); /* touchlog164: full-buffer zero (fix iii) */
     }
+    kpGetterPhase = 0; /* touchlog233: clear stale phase on abandon */
   }
   if (kpWalkLogLeft > 0) {
     kpWalkLogLeft--;
