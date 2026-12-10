@@ -363,7 +363,41 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         ljCounts[slotA] = 0;
       }
       cntA = ++ljCounts[slotA];
-      if (cntA <= 3)
+      /* touchlog242: validate landing pad before longjmp (dangling
+       * decJmpPtr -> _longjmp fault at platform+0x1930, seg202-207).
+       * Decode buf sp/lr (xor tpidrro key, mask PAC) and require
+       * mapped sp + compat-image lr; else fall through to tiers. */
+      int padOk = 0;
+      {
+        const uint64_t *bufW = (const uint64_t *)*decJmpPtr;
+        if (bufW && pageMapped(bufW) && pageMapped(bufW + 0x18)) {
+          uint64_t tpidr = 0;
+          register uint64_t rT asm("x16");
+          asm volatile("mrs %0, tpidrro_el0" : "=r"(rT));
+          tpidr = rT;
+          uint64_t key = *(const uint64_t *)(tpidr + 0x38);
+          uint64_t spd = (bufW[0x60 / 8] ^ key) & 0x0000ffffffffffffULL;
+          uint64_t lrd = (bufW[0x58 / 8] ^ key) & 0x0000ffffffffffffULL;
+          uint64_t fpd = (bufW[0x50 / 8] ^ key) & 0x0000ffffffffffffULL;
+          uint32_t savemask =
+              *(const uint32_t *)((const char *)bufW + 0xb8);
+          padOk = (savemask <= 1) && (spd & 7) == 0 && pageMapped((const void *)spd) &&
+                  pageMapped((const void *)fpd) &&
+                  imgNameContains(lrd, "libiOS16Compat");
+          if (!padOk) {
+            static volatile sig_atomic_t bpLeft = 24;
+            if (bpLeft > 0) {
+              bpLeft--;
+              int _fdB = decLogFd();
+              if (_fdB >= 0) {
+                const char *_mB = "BADPAD\n";
+                (void)write(_fdB, _mB, strlen(_mB));
+              }
+            }
+          }
+        }
+      }
+      if (padOk && cntA <= 3)
         siglongjmp(*decJmpPtr, sig);
     }
   }
