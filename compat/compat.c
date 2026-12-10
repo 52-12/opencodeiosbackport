@@ -7536,8 +7536,56 @@ static int gmDescInFlight(const void *desc) {
   }
   return 0;
 }
+struct FieldLayout341; /* touchlog505 fwd (def ~9459) */
+static int manualFieldLayout341(const void *tl, void *self, int isClass,
+                                unsigned idx, struct FieldLayout341 *o);
 void compat_logInitBefore(unsigned id, void *self, uintptr_t a1,
                           uintptr_t a2, void *a3, void *a4) {
+  /* touchlog505: patch insane fieldTypes sizes from field-record
+   * resolution before real init computes offsets (DRV copy root:
+   * real 5.7 init on 6.2 patterns uses placeholder VWT sizes ->
+   * wrong field offsets -> garbage words in copies). Only writes
+   * when current size/stride insane; DSC sane VWTs skipped. */
+  if ((id == 1 || id == 2) && self && a3 && a2 > 0 && a2 <= 1024) {
+    void **fts505 = (void **)a3;
+    for (uintptr_t i505 = 0; i505 < a2; i505++) {
+      void *tl505 = fts505[i505];
+      if (!tl505 || !pageMapped(tl505) ||
+          !pageMapped((const void *)((char *)tl505 + 0x18)))
+        continue;
+      uint64_t sz505 = *(const uint64_t *)tl505;
+      uint64_t st505 = *(const uint64_t *)((char *)tl505 + 8);
+      if (sz505 <= 0x100000 && st505 <= 0x100000 && sz505 != 0)
+        continue; /* sane: leave DSC/real VWTs alone */
+      struct FieldLayout341 o505;
+      if (!manualFieldLayout341(tl505, self, id == 1, (unsigned)i505,
+                                 &o505))
+        continue;
+      uint64_t align505 = (uint64_t)o505.alignMask + 1;
+      uint64_t stride505 = o505.size;
+      if (align505 > 1 && (align505 & (align505 - 1)) == 0)
+        stride505 = (o505.size + align505 - 1) & ~(align505 - 1);
+      *(uint64_t *)tl505 = o505.size;
+      if (st505 == 0 || st505 > 0x100000)
+        *(uint64_t *)((char *)tl505 + 8) = stride505;
+      static volatile sig_atomic_t ftLeft505 = 32;
+      if (ftLeft505 > 0) {
+        ftLeft505--;
+        int _fd505 = decLogFd();
+        if (_fd505 >= 0) {
+          char _b505[256];
+          int _n505 = snprintf(_b505, sizeof(_b505),
+              "FTPATCH505 id=%u i=%llu old=%llx/%llx new=%llx/%llx src=%d self=%p\n",
+              id, (unsigned long long)i505,
+              (unsigned long long)sz505, (unsigned long long)st505,
+              (unsigned long long)o505.size,
+              (unsigned long long)stride505, o505.src, self);
+          if (_n505 > 0)
+            (void)write(_fd505, _b505, (size_t)_n505);
+        }
+      }
+    }
+  }
   if (compat_tryManualClassInit(id, self, a1, a2, a3, a4))
     return;
   if (id == 2 && compat_tryManualStructInit(self, a1, a2, a3, a4))
