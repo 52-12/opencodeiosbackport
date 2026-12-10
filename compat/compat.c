@@ -3190,14 +3190,14 @@ notWalker:
               /* touchlog373: object dump for null-call regs */
               {
                 uint64_t *xrD2 = uc->uc_mcontext->__ss.__x;
-                int regs373[3] = {0, 19, 20};
-                for (int ri373 = 0; ri373 < 3; ri373++) {
+                int regs373[4] = {0, 19, 20, 21};
+                for (int ri373 = 0; ri373 < 4; ri373++) {
                   uint64_t ov373 = xrD2[regs373[ri373]];
                   if (!ov373 || ov373 < 0x10000ULL || !pageMapped((const void *)ov373))
                     continue;
                   char _bO[512];
                   int _pO = snprintf(_bO, sizeof(_bO), "WILDOBJ x%d=%llx:", regs373[ri373], (unsigned long long)ov373);
-                  for (int wi373 = 0; wi373 < 6 && pageMapped((const void *)(ov373 + wi373 * 8)) && _pO < 480; wi373++)
+                  for (int wi373 = 0; wi373 < 12 && pageMapped((const void *)(ov373 + wi373 * 8)) && _pO < 480; wi373++)
                     _pO += snprintf(_bO + _pO, sizeof(_bO) - _pO, " %llx", (unsigned long long)strip_pac(*(void *const *)(ov373 + wi373 * 8)));
                   (void)write(_fdD2, _bO, (size_t)_pO);
                   (void)write(_fdD2, "\n", 1);
