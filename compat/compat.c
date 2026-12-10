@@ -1820,6 +1820,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 uc->uc_mcontext->__ss.__lr = r367;
                 uc->uc_mcontext->__ss.__x[0] = 0;
                 uc->uc_mcontext->__ss.__x[1] = 0;
+                /* touchlog379: F3POP must return a meta (caller derefs
+                 * x0; null -> pc=0 wild, seg378). Any fallback. */
+                if (!uc->uc_mcontext->__ss.__x[0] && cachedAnyMeta)
+                  uc->uc_mcontext->__ss.__x[0] = (uint64_t)cachedAnyMeta;
                 {
                   static volatile sig_atomic_t f3Left = 16;
                   if (f3Left > 0) {
