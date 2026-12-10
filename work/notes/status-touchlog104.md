@@ -1523,3 +1523,25 @@ Device currently: touchlog104 installed.
 - Deep launches (1400+ lines) now die deterministically
   at KPWALK ok=-2 (kp=code ptr) + silent death.
   Box-origin subagent pending. winctx still 0.
+
+## touchlog325-337 (bogus kp + wrapper death)
+- Bogus patterns = weak boxes via slot58 from system
+  Observation (app sites all adrp-immediate, Patterns:
+  640/670/6a0/6c8/6f0/7c8/7f0 in __TEXT,__const).
+  Recovery (FP-walk adrp scan, main-exe only) finds
+  candidates sometimes; fabricate still 0 (root/leaf
+  resolve fails / KPABANDON-branch pats are metas).
+- 337 SUBSCBAIL: Dictionary scan helper 0x199c15c
+  faults (garbage storage) -> bail zeroed sret.
+  Fires, execution continues to KPWALK-2 (kp=code ptr
+  from context+0x38) then silent death in wrapper
+  release path (stale [sp] pair). Deep segs ~1450 lines.
+- Causal chain: substituted manual metas (layout
+  sizes from garbage pattern words) -> context object
+  fields at wrong offsets -> kp slot holds fnptr ->
+  walker -2 -> wrapper releases stale pair -> death.
+  True fix = correct 6.2 field layout in manual init
+  (sizes from pattern VWTs at [tl-8]+0x40, clamped)
+  and/or context-field translation in wrapper entry.
+- winctx still 0. Syslog seg331: UIWindowScene + key
+  window created in one launch (scene lifecycle runs).
