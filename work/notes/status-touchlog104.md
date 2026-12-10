@@ -1630,3 +1630,23 @@ Device currently: touchlog104 installed.
 - Dominant deaths: KPWALK-2 -> wrapper release silent;
   DSC samepc sled; pc=0 wild after SELFLOOPPOP.
   winctx probes still 0. Syslog once showed scene+key.
+
+## touchlog341-355 (layout fixed; fabrication stalled)
+- 341-348: field layout resolution (tlSanity + field-
+  record C + arg reverse-match B): MANUALINIT-S sizes
+  now sane (src=2), big 2824/2840 gone. LockIsolated
+  + State complete reliably.
+- 349: LOCKBOGUS FP-pop. 350: SCANBAIL. 351/352:
+  SELFLOOPPOP (pc==lr DSC garbage). Deep segs now
+  1400-3210 lines; deaths: KPWALK-2 wrapper release,
+  DSC samepc sled, pc=0 wild after template kp.
+- 353: candidate onceOff validation. 354: direct-meta
+  VWT validation. 355: meta-arg root/leaf fallback:
+  KPABANDON pats are metas/code, args not at fixed
+  offsets -> FABFAIL persists. Template clone remains
+  fallback; downstream wild pc=0 deaths continue.
+- winctx probes still 0 (syslog once: scene+key).
+- Next: (1) walker-entry kp sanitization (code-ptr kp
+  -> return fabricated-from-pattern kp at getAt entry
+  using thunk arg-tail root/leaf metas), (2) FP-1
+  window, (3) LazyState/first frame.
