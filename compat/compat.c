@@ -390,6 +390,37 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* kpGetterPhase fwd-defined at top */
     guardExact = 1;
   }
+  /* touchlog315: stack-probe (__chkstk_darwin) fault from garbage
+   * frame size (pattern meta size word, seg332 Frida-caught):
+   * clamp x8 to 0x800 and resume at lr (probe skipped; callee subs
+   * clamped amount itself). Silent death otherwise (probe loop). */
+  if (uctx && sig == SIGSEGV) {
+    extern void ___chkstk_darwin(void);
+    uint64_t pcC = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    uint64_t chkC = (uint64_t)(uintptr_t)&___chkstk_darwin;
+    if (pcC >= chkC && pcC < chkC + 0x40ULL) {
+      uint64_t *xrC = ((ucontext_t *)uctx)->uc_mcontext->__ss.__x;
+      static volatile sig_atomic_t chkLeft = 32;
+      if (chkLeft > 0) {
+        chkLeft--;
+        int _fdC = decLogFd();
+        if (_fdC >= 0) {
+          char _bC[192];
+          int _nC = snprintf(_bC, sizeof(_bC), "CHKSTKCLAMP x8=%llx lr=%p\n",
+                             (unsigned long long)xrC[8],
+                             (void *)((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+          if (_nC > 0)
+            (void)write(_fdC, _bC, (size_t)_nC);
+        }
+      }
+      xrC[8] = 0x800ULL;
+      ((ucontext_t *)uctx)->uc_mcontext->__ss.__pc =
+          hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__lr);
+      decInHandler = 0;
+      decNest = 0;
+      return;
+    }
+  }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
    * handler pc+4 skips turned abort-traps into fallthrough). */
