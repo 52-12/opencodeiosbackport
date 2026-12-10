@@ -414,7 +414,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         uint64_t keyS = *(const uint64_t *)(tpidrS + 0x38);
         /* touchlog245: snapshot top pad for BADPAD diag. */
         int snapTop = decPadTop;
-        uint64_t snapSpd = 0, snapLrd = 0, snapPadSp = 0;
+        uint64_t snapSpd = 0, snapLrd = 0, snapPadSp = 0, snapFpd = 0, snapRaw58 = 0, snapRaw50 = 0;
         uint32_t snapSm = 0xFFFF;
         if (decPadTop > 0) {
           const uint64_t *tb = (const uint64_t *)decPads[decPadTop - 1].buf;
@@ -422,6 +422,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
           if (tb && pageMapped(tb) && pageMapped(tb + 0x18)) {
             snapSpd = (tb[0x60 / 8] ^ keyS) & 0x0000ffffffffffffULL;
             snapLrd = (tb[0x58 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+            snapFpd = (tb[0x50 / 8] ^ keyS) & 0x0000ffffffffffffULL;
+            snapRaw58 = tb[0x58 / 8]; snapRaw50 = tb[0x50 / 8];
             snapSm = *(const uint32_t *)((const char *)tb + 0xb8);
           }
         }
@@ -453,17 +455,17 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             if (_fd2 >= 0) {
               char _b2[384];
               int _n2 = snprintf(_b2, sizeof(_b2),
-                                 "BADPAD2 top=%d faultSp=%llx padSp=%llx spd=%llx lrd=%llx sm=%u\n",
-                                 snapTop, (unsigned long long)faultSp,
-                                 (unsigned long long)snapPadSp,
+                                 "BADPAD2 top=%d spd=%llx lrd=%llx fpd=%llx r58=%llx r50=%llx sm=%u\n",
+                                 snapTop,
                                  (unsigned long long)snapSpd,
-                                 (unsigned long long)snapLrd, snapSm);
-              if (_n2 > 0)
-                (void)write(_fd2, _b2, (size_t)_n2);
-            }
+                                 (unsigned long long)snapLrd,
+                                 (unsigned long long)snapFpd,
+                                 (unsigned long long)snapRaw58,
+                                 (unsigned long long)snapRaw50, snapSm);
           }
         }
         }
+      }
       /* touchlog242: validate landing pad before longjmp (dangling
        * decJmpPtr -> _longjmp fault at platform+0x1930, seg202-207).
        * Decode buf sp/lr (xor tpidrro key, mask PAC) and require
