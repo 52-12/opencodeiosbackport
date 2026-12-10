@@ -7051,7 +7051,7 @@ static struct MetaResp gmGuardReturn(const void *desc,
         (args && pageMapped((const char *)args + 8)) ? args[1] : NULL;
     for (int i = 0; i < 16; i++)
       if (gmMemo[i].desc == desc && gmMemo[i].meta) { /* touchlog300: desc-only key */
-        struct MetaResp rm = {gmMemo[i].meta, 1};
+        struct MetaResp rm = {gmMemo[i].meta, 0}; /* touchlog301 */
         return rm;
       }
     /* stash slot index via static thread-local through depth hack:
@@ -7068,7 +7068,7 @@ static struct MetaResp gmGuardReturn(const void *desc,
         int slot = gmMemoNext++ & 15;
         gmMemo[slot].desc = desc; gmMemo[slot].a0 = ma0;
         gmMemo[slot].a1 = ma1; gmMemo[slot].meta = rp.meta;
-        rp.state = 1;
+        rp.state = 0; /* touchlog301: Complete+pattern (Incomplete loops completer) */
         return rp;
       }
       return rr297;
@@ -7111,7 +7111,7 @@ static struct MetaResp gmGuardReturn(const void *desc,
     decPadPop();
     gmGuardDepth--;
     if (rp.meta) {
-      rp.state = 1; /* Incomplete: pattern exchange */
+      rp.state = 0; /* touchlog301: Complete+pattern (Incomplete loops completer) */ /* Incomplete: pattern exchange */
       return rp;
     }
     return rr297;
