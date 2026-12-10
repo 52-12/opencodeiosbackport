@@ -5404,13 +5404,16 @@ static void gkpSlotPut(const void *pat, uint64_t ah, const void *kp, int bad) {
  * app frames; backward-scan each app return site for adrp/add/mov
  * materializing x0 (pattern arg); validate header sanity. */
 static const void *kpScanForPattern(uint64_t lr) {
-  if (!lr || lr < 512 || !pageMapped((const void *)(lr - 512)))
+  /* touchlog335: collect ALL adrp+add materialized globals in a
+   * 4KB window before lr; return closest validated pattern. */
+  if (!lr || lr < 4096 || !pageMapped((const void *)(lr - 4096)))
     return NULL;
   uint64_t pageReg[32];
   for (int i = 0; i < 32; i++)
     pageReg[i] = 0;
   const void *found = NULL;
-  for (uint64_t pc = lr - 512; pc < lr; pc += 4) {
+  uint64_t foundPc = 0;
+  for (uint64_t pc = lr - 4096; pc < lr; pc += 4) {
     uint32_t ins = *(const uint32_t *)pc;
     if ((ins & 0x9F000000u) == 0x90000000u) { /* adrp Rd, imm */
       uint32_t rd = ins & 31u;
@@ -5425,27 +5428,25 @@ static const void *kpScanForPattern(uint64_t lr) {
       uint32_t rd = ins & 31u;
       uint32_t rn = (ins >> 5) & 31u;
       uint32_t imm12 = (ins >> 10) & 0xFFFu;
-      if (pageReg[rn])
+      if (pageReg[rn]) {
         pageReg[rd] = pageReg[rn] + imm12;
-      if (rd == 0 && pageReg[0])
-        found = (const void *)pageReg[0];
-    } else if ((ins & 0xFFE0FFE0u) == 0xAA000000u) { /* mov Rd, Rn (orr) */
+        const void *cand = (const void *)pageReg[rd];
+        if (pageMapped(cand) && pageMapped((const char *)cand + 24)) {
+          uint32_t bh = *(const uint32_t *)((const char *)cand + 20);
+          if ((bh & 0x3F000000u) == 0 && (bh & 0xFFFFFFu) >= 8 &&
+              (bh & 0xFFFFFFu) <= 0x10000u && pc >= foundPc) {
+            found = cand;
+            foundPc = pc;
+          }
+        }
+      }
+    } else if ((ins & 0xFFE0FFE0u) == 0xAA000000u) { /* mov Rd, Rn */
       uint32_t rd = ins & 31u;
       uint32_t rn = (ins >> 16) & 31u;
-      if (pageReg[rn]) {
+      if (pageReg[rn])
         pageReg[rd] = pageReg[rn];
-        if (rd == 0)
-          found = (const void *)pageReg[0];
-      }
     }
   }
-  if (!found || !pageMapped(found) ||
-      !pageMapped((const char *)found + 24))
-    return NULL;
-  uint32_t bh = *(const uint32_t *)((const char *)found + 20);
-  if ((bh & 0x3F000000u) != 0 || (bh & 0xFFFFFFu) < 8 ||
-      (bh & 0xFFFFFFu) > 0x10000u)
-    return NULL;
   return found;
 }
 static const void *kpRecoverStaticPattern(uint64_t lr) {
