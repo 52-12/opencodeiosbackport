@@ -4047,33 +4047,44 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
     return r;
   }
   r = real_singletonMetaFn(req, desc);
-  if (r.meta && desc && pageMapped((const char *)desc + 12)) {
-    /* touchlog179: exact nominal-name token match. Correct sizes
-     * (swift-dependencies 1.17.1 DependencyValues.swift): CacheKey
-     * 56B, CachedValue 64B (existential 40 + UUID? 24). The plural
-     * CachedValues class meta is log-only here. Log before any
-     * mapped-VWT gating so pattern metas still discriminate. */
+  if (desc && pageMapped((const char *)desc + 12)) {
+    /* touchlog180: substring scan (descriptor names may be mangled
+     * "$s12Dependencies...CachedValuesC11CachedValueV..."; anchored
+     * token match in 179 never fired). Correct sizes
+     * (swift-dependencies 1.17.1): CacheKey 56B, CachedValue 64B
+     * (existential 40 + UUID? 24). Plural CachedValues: log-only.
+     * Log whenever matched, even if r.meta is NULL/unmapped. */
     char tokCV[48];
     tokCV[0] = 0;
+    uint64_t targetCV = 0;
+    int watchCV = 0;
     int32_t relCV = *(const int32_t *)((const char *)desc + 8);
     const char *nmCV = (const char *)desc + 8 + relCV;
     if (relCV > -0x10000 && relCV < 0x100000 && pageMapped(nmCV)) {
-      int ti = 0;
-      while (ti < 47 && pageMapped(nmCV + ti) &&
-             ((nmCV[ti] >= 'A' && nmCV[ti] <= 'Z') ||
-              (nmCV[ti] >= 'a' && nmCV[ti] <= 'z') ||
-              (nmCV[ti] >= '0' && nmCV[ti] <= '9') || nmCV[ti] == '_')) {
-        tokCV[ti] = nmCV[ti];
-        ti++;
+      int seenKey = 0, seenVal = 0, seenVals = 0;
+      for (int i = 0; i < 200 && pageMapped(nmCV + i) && nmCV[i]; i++) {
+        if (!seenKey && !strncmp(nmCV + i, "CacheKey", 8))
+          seenKey = 1;
+        if (!strncmp(nmCV + i, "CachedValue", 11)) {
+          if (nmCV[i + 11] == 's')
+            seenVals = 1;
+          else
+            seenVal = 1;
+        }
       }
-      tokCV[ti] = 0;
+      if (seenKey) {
+        targetCV = 56;
+        watchCV = 1;
+        snprintf(tokCV, sizeof(tokCV), "CacheKey");
+      } else if (seenVal) {
+        targetCV = 64;
+        watchCV = 1;
+        snprintf(tokCV, sizeof(tokCV), "CachedValue");
+      } else if (seenVals) {
+        watchCV = 1;
+        snprintf(tokCV, sizeof(tokCV), "CachedValues");
+      }
     }
-    uint64_t targetCV = 0;
-    if (!strcmp(tokCV, "CacheKey"))
-      targetCV = 56;
-    else if (!strcmp(tokCV, "CachedValue"))
-      targetCV = 64;
-    int watchCV = targetCV != 0 || !strcmp(tokCV, "CachedValues");
     if (watchCV) {
       const void *vwtCV = NULL;
       uint64_t szCV = 0, stCV = 0;
@@ -4138,6 +4149,40 @@ struct MetaResp swift_getSingletonMetadata(uintptr_t req, const void *desc) {
     }
   }
   return r;
+}
+/* swift_beginAccess logging interposer (touchlog180 discriminator):
+ * func7464/BEDAC exclusivity accesses pass &storageField; logging
+ * pointer + *pointer for the first calls shows whether the
+ * CachedValues storage field holds the empty-singleton core pointer
+ * or garbage at access time. Hot path: bounded log, then direct
+ * real call. 5.7 signature: void (void *ptr, void *buffer,
+ * uintptr_t flags, void *pc). */
+typedef void (*beginAccessFn)(void *, void *, uintptr_t, void *);
+static beginAccessFn real_beginAccessFn;
+__attribute__((constructor)) static void init_beginAccess(void) {
+  real_beginAccessFn =
+      (beginAccessFn)dlsym(RTLD_NEXT, "swift_beginAccess");
+  if (!real_beginAccessFn)
+    real_beginAccessFn =
+        (beginAccessFn)dlsym(RTLD_NEXT, "_swift_beginAccess");
+}
+void swift_beginAccess(void *ptr, void *buffer, uintptr_t flags, void *pc) {
+  static volatile sig_atomic_t baLeft = 32;
+  if (baLeft > 0 && ptr && pageMapped(ptr)) {
+    baLeft--;
+    int fdBA = decLogFd();
+    if (fdBA >= 0) {
+      char bufBA[256];
+      int nBA = snprintf(bufBA, sizeof(bufBA),
+                         "BEGINACCESS ptr=%p word0=%llx flags=%llx pc=%p\n",
+                         ptr, (unsigned long long)*(const uint64_t *)ptr,
+                         (unsigned long long)flags, pc);
+      if (nBA > 0)
+        (void)write(fdBA, bufBA, (size_t)nBA);
+    }
+  }
+  if (real_beginAccessFn)
+    real_beginAccessFn(ptr, buffer, flags, pc);
 }
 struct MetaResp swift_getGenericMetadata(uintptr_t req,
                                          const void *const *args,
