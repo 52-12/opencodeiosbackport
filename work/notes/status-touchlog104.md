@@ -1545,3 +1545,23 @@ Device currently: touchlog104 installed.
   and/or context-field translation in wrapper entry.
 - winctx still 0. Syslog seg331: UIWindowScene + key
   window created in one launch (scene lifecycle runs).
+
+## touchlog325-339 (bogus kp / walker / lock)
+- Heap bogus patterns = weak boxes via slot58 from
+  system Observation (all 49 app sites adrp-immediate).
+  Recovery FP-walk+4KB scan finds main-exe candidates
+  sometimes; fabricate(root/leaf) still 0 (KPABANDON
+  branch patterns are metas, not patterns).
+- Walker ok=0 path now reached (recovered pattern):
+  valSz=1 garbage DSC valM -> bogus lock call at
+  plat+0x23bc (x0=0x10) -> LOCKBOGUS skip -> fault
+  at DSC lr 0x1a47e637c (SwiftUI) samepc sled die.
+- Root cause shifting to manual-meta LAYOUT:
+  substituted canons written by 6.2 completers at
+  6.2 offsets, read by 5.9 DSC SwiftUI/Observation
+  at 5.9 offsets (registrar box lock field garbage).
+  Next: compare manual layout field offsets vs real
+  builder output for one type (dump fieldOffsets from
+  real init vs manual for same desc) and fix manual
+  layout computation (field sizes from canonical VWTs).
+- Deep segs 1400-2950 lines; winctx still 0.
