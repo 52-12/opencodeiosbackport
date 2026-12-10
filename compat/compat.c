@@ -64,12 +64,19 @@ static inline void decPadPush(sigjmp_buf *jb) {
   }
   decJmpPtr = jb;
 }
+static __thread volatile sig_atomic_t decInHandler; /* touchlog237 TLS */
+static __thread int decNest;                        /* nested-handler depth */
 static inline void decPadPop(void) {
   if (decPadTop > 0) {
     decPadTop--;
     decJmpPtr = decPads[decPadTop].prevJmp;
     decGuardDepth = decPads[decPadTop].prevDepth;
   }
+  /* touchlog312: abandon longjmp bypasses handler epilogue; landing
+   * pops must clear stale decInHandler or later faults take the
+   * nested path and _exit(42) silently (seg317/319). */
+  decInHandler = 0;
+  decNest = 0;
 }
 /* touchlog270: identity pop -- handler tier-resumes may have truncated
  * the pad stack below ours; blind pop then corrupts an ancestor pad
@@ -78,8 +85,7 @@ static inline void decPadPopBuf(sigjmp_buf *jb) {
   if (decPadTop > 0 && decPads[decPadTop - 1].buf == jb)
     decPadPop();
 }
-static __thread volatile sig_atomic_t decInHandler; /* touchlog237 TLS */
-static __thread int decNest;                        /* nested-handler depth */
+
 /* swift_once token tracking for abandoned-lock reset (see reset fn). */
 static __thread void *onceTokStack[32];
 static __thread int onceTokDepth;
@@ -694,6 +700,17 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog237: nested fault while handling â minimal resume
    * (pc:=lr) instead of silent _exit(42) (seg196 silent death).
    * Outer handler keeps decInHandler=1; depth-capped. */
+  /* touchlog312: stale decInHandler (abandon longjmp skipped
+   * epilogue; landing site missed pop): decNest==0 and pc outside
+   * compat handler code -> fresh fault, fall through to tiers. */
+  if (decInHandler && decNest == 0 && uctx) {
+    uint64_t pcS = hStrip(((ucontext_t *)uctx)->uc_mcontext->__ss.__pc);
+    const struct imgRange *imgS = pcS ? imgLookup(pcS) : NULL;
+    if (!imgS || !strstr(imgS->name, "libiOS16Compat")) {
+      decInHandler = 0;
+      decNest = 0;
+    }
+  }
   if (decInHandler) {
     if (++decNest <= 8 && uctx) {
       ucontext_t *_ucN = (ucontext_t *)uctx;
