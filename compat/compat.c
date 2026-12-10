@@ -2323,6 +2323,55 @@ notWalker:
       int pcMapped = spc >= 0x100000000ULL && pageMapped((const void *)spc);
       int lrMapped = slr >= 0x100000000ULL && pageMapped((const void *)slr);
       if (!pcMapped && !lrMapped) {
+        /* touchlog261: wild-pc FP-pop before die (STRNULL epilogue
+         * corruption chain, seg238-240): walk fp to first app
+         * frame with validated restores; else DIELOG below. */
+        {
+          uint64_t fW = uc->uc_mcontext->__ss.__fp;
+          uint64_t pfW = 0;
+          int triesW = 0;
+          while (fW && triesW++ < 48 && pageMapped((void *)fW) &&
+                 pageMapped((void *)(fW + 8))) {
+            uint64_t nextW = *(const uint64_t *)fW;
+            uint64_t rW = hStrip(*(const uint64_t *)(fW + 8));
+            const struct imgRange *riW = rW ? imgLookup(rW) : NULL;
+            if (riW && strstr(riW->name, "OpenCode.app/OpenCode")) {
+              uint64_t c19W = 0, c20W = 0;
+              int haveW = 0;
+              if (pfW && pageMapped((void *)(pfW - 0x10))) {
+                c19W = *(const uint64_t *)(pfW - 8);
+                c20W = *(const uint64_t *)(pfW - 0x10);
+                haveW = 1;
+              }
+              if (haveW &&
+                  ((c20W >= 0x10000ULL && !pageMapped((const void *)c20W)) ||
+                   (c19W >= 0x10000ULL && !pageMapped((const void *)c19W)))) {
+                if (!nextW || nextW <= fW)
+                  break;
+                pfW = fW;
+                fW = nextW;
+                continue;
+              }
+              uc->uc_mcontext->__ss.__pc = rW;
+              uc->uc_mcontext->__ss.__sp = fW + 16;
+              uc->uc_mcontext->__ss.__fp = nextW;
+              uc->uc_mcontext->__ss.__lr = rW;
+              uc->uc_mcontext->__ss.__x[0] = 0;
+              uc->uc_mcontext->__ss.__x[1] = 0xFF;
+              if (haveW) {
+                uc->uc_mcontext->__ss.__x[19] = c19W;
+                uc->uc_mcontext->__ss.__x[20] = c20W;
+              }
+              decInHandler = 0;
+              return;
+            }
+            if (!nextW || nextW <= fW)
+              break;
+            pfW = fW;
+            fW = nextW;
+          }
+        }
+
         int _fd = decLogFd();
         if (_fd >= 0) {
           char _b[256];
