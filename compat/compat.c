@@ -11278,14 +11278,56 @@ const void *swift_getWitnessTable(const void *conf, const void *type,
   sigjmp_buf *_prev = decJmpPtr;
   decPadPush(&_jb);
   int faulted = 0;
+  /* touchlog457: plain conformances (numPacks==0 && numCond==0):
+   * force args=NULL (callers like B@190e64c leave x2 unset garbage;
+   * 5.7 instantiation then miscomputes trailing offsets and can
+   * return the descriptor itself as the table). */
+  const void *const *args457 = args;
+  uint32_t cflags457 = 0xffffffffu;
+  if (conf && pageMapped((const char *)conf + 16)) {
+    cflags457 = *(const uint32_t *)((const char *)conf + 12);
+    if (((cflags457 >> 24) == 0) && (((cflags457 >> 8) & 0xFFu) == 0))
+      args457 = NULL;
+  }
   if (sigsetjmp(_jb, 1) == 0) {
     onceGuardDepth = onceTokDepth;
     decGuardDepth++;
-    v = real_witnessTableFn ? real_witnessTableFn(conf, type, args) : NULL;
+    v = real_witnessTableFn ? real_witnessTableFn(conf, type, args457) : NULL;
     decPadPop(); /* touchlog244 */
   } else {
     faulted = 1;
     decPadPop(); /* touchlog244 */
+  }
+  /* touchlog457: descriptor-as-table / bad-slot detection. Legit
+   * tables: slot0==conf(descriptor), slots1+ are methods (code) or
+   * associated-type metas (data) — only flag slot0==conf impossible
+   * case v==conf, and RootCore slot patching per combinebox.md §4. */
+  if (v && conf) {
+    int isRoot457 = 0;
+    {
+      Dl_info di457;
+      if (dladdr(conf, &di457) && di457.dli_fbase &&
+          (uint64_t)((uintptr_t)conf - (uintptr_t)di457.dli_fbase) == 0x1BB4AD4ULL)
+        isRoot457 = 1;
+    }
+    if (v == conf) {
+      static volatile sig_atomic_t wtBad457Left = 16;
+      if (wtBad457Left > 0) {
+        wtBad457Left--;
+        int fd457 = decLogFd();
+        if (fd457 >= 0) {
+          char buf457[256];
+          int n457 = snprintf(buf457, sizeof(buf457),
+              "WTBAD457 v==conf conf=%p type=%p root=%d\n", conf, type, isRoot457);
+          if (n457 > 0)
+            (void)write(fd457, buf457, (size_t)n457);
+        }
+      }
+      if (!isRoot457)
+        return (const void *)&sentinelWT[0];
+      /* RootCore: fall through with v==conf; B6FIX-style slot rescue
+       * at populate blr handles method validity there. */
+    }
   }
   if (!v) {
     static volatile sig_atomic_t wtNullLeft = 40;
