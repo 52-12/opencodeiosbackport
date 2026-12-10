@@ -2785,16 +2785,52 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     uc->uc_mcontext->__ss.__pc = riA->base + 0x4C60ULL;
                     uc->uc_mcontext->__ss.__x[28] = 0;
                   }
+                  /* touchlog477: evaluate SetOutputValue pf conditions */
                   {
+                    uint64_t graph477 = 0, shared477 = 0, nodeSt477 = ~0ULL;
+                    uint64_t g88_477 = ~0ULL, expMeta477 = ~0ULL;
+                    uint64_t attr477 = 0x1930;
+                    uint64_t xs477 = uc->uc_mcontext->__ss.__x[25];
+                    if (xs477 && pageMapped((const void *)xs477))
+                      attr477 = *(const uint32_t *)xs477;
+                    if (this467 && pageMapped((const void *)this467))
+                      graph477 = *(const uint64_t *)this467;
+                    uint64_t sg477 =
+                        riA->base + (0x1dd5d46c0ULL - 0x1a9b63000ULL);
+                    if (pageMapped((const void *)sg477))
+                      shared477 = *(const uint64_t *)sg477;
+                    if (shared477 &&
+                        pageMapped((const void *)(shared477 + attr477 + 4)))
+                      nodeSt477 =
+                          *(const uint32_t *)(shared477 + attr477);
+                    if (graph477 && pageMapped((const void *)(graph477 + 0x88)))
+                      g88_477 = *(const uint32_t *)(graph477 + 0x88);
+                    if (graph477 && nodeSt477 != ~0ULL &&
+                        pageMapped((const void *)(graph477 + 0x60))) {
+                      uint64_t tbl477 = *(const uint64_t *)(graph477 + 0x60);
+                      uint64_t nid477 = (nodeSt477 >> 8) & 0xffffffULL;
+                      if (tbl477 &&
+                          pageMapped((const void *)(tbl477 + nid477 * 8))) {
+                        uint64_t ty477 =
+                            *(const uint64_t *)(tbl477 + nid477 * 8);
+                        if (ty477 && pageMapped((const void *)(ty477 + 8)))
+                          expMeta477 = *(const uint64_t *)(ty477 + 8);
+                      }
+                    }
                     int _fd472 = decLogFd();
                     if (_fd472 >= 0) {
-                      char _b472[320];
+                      char _b472[640];
                       int _n472 = snprintf(_b472, sizeof(_b472),
-                          "AG472 meta=%llx vwtRaw=%llx vwt=%llx sz=%llx varC=%d\n",
+                          "AG472 meta=%llx vwtRaw=%llx vwt=%llx sz=%llx varC=%d attr=%llx nodeSt477=%llx g88=%llx expMeta=%llx eq=%d\n",
                           (unsigned long long)meta472,
                           (unsigned long long)vwtRaw472,
                           (unsigned long long)vwt472,
-                          (unsigned long long)sz472, varC472);
+                          (unsigned long long)sz472, varC472,
+                          (unsigned long long)attr477,
+                          (unsigned long long)nodeSt477,
+                          (unsigned long long)g88_477,
+                          (unsigned long long)expMeta477,
+                          expMeta477 == meta472);
                       if (_n472 > 0)
                         (void)write(_fd472, _b472, (size_t)_n472);
                     }
