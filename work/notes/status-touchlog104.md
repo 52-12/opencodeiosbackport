@@ -1358,3 +1358,16 @@ Device currently: touchlog104 installed.
   abandoned completer frames -> ulock_diag recursive-lock
   sled. Token reset doesn't unlock it. Open problem.
 - winctx still 0; KPABANDON/SceneWindow unreached.
+
+## touchlog287-288 (neg memo/cap/PLATSLED regs)
+- 287: call_accessor negative memo (desc,acc,a0,a1,nargs
+  ring32), per-pc abandon cap made real (cntA<=3 gates
+  pad-walk + legacy landing), core+0x3b4ae8
+  (UnicodeScalarView Ma) guardExact-exempt.
+- 288: PLATSLED log x0/x1/lockword: x0=0x103 diag code,
+  x1=0 (lock ptr NOT in x0 at stub brk). Seg292/293
+  deep deaths both PLATSLED off=608c lr=plat+0x898.
+- Root: metadata-cache os_unfair_lock held across
+  completer abandons -> ulock_diag recursive-lock sled.
+  Unlock-resume design pending (platform disasm subagent:<br>  wrapper plat+0x780 + stub cluster plat+0x6068 from
+  libsystem_platform_7000.bin). winctx still 0.
