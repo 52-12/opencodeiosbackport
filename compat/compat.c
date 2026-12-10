@@ -10678,6 +10678,29 @@ static const void *confScan(const void *type, const void *proto,
   *outKind = 0;
   const void *candA = confTypeDescOf(type, 0);
   const void *candB = confTypeDescOf(type, 1);
+  /* touchlog411: cand extraction diagnostics */
+  {
+    static volatile sig_atomic_t ceLeft = 8;
+    if (ceLeft > 0) {
+      ceLeft--;
+      int fdE = decLogFd();
+      if (fdE >= 0) {
+        uint64_t r8 = (type && pageMapped((const char *)type + 72))
+            ? *(const uint64_t *)((const char *)type + 8) : 0xffffffffffffffffULL;
+        uint64_t r64 = (type && pageMapped((const char *)type + 72))
+            ? *(const uint64_t *)((const char *)type + 64) : 0xffffffffffffffffULL;
+        char bufE[320];
+        int nE = snprintf(bufE, sizeof(bufE),
+            "CONFCAND411 type=%p proto=%p candA=%p candB=%p raw8=%llx raw64=%llx pm8=%d pm64=%d\n",
+            type, proto, candA, candB,
+            (unsigned long long)r8, (unsigned long long)r64,
+            (type && pageMapped((const void *)(uintptr_t)(r8 & 0x0000ffffffffffffULL))) ? 1 : 0,
+            (type && pageMapped((const void *)(uintptr_t)(r64 & 0x0000ffffffffffffULL))) ? 1 : 0);
+        if (nE > 0)
+          (void)write(fdE, bufE, (size_t)nE);
+      }
+    }
+  }
   if (!candA && !candB)
     return NULL;
   uint64_t wantProto = confStrip(proto);
