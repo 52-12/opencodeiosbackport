@@ -575,6 +575,36 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         const struct imgRange *ri351 = r351 ? imgLookup(r351) : NULL;
         if (ri351 && strstr(ri351->name, "OpenCode.app/OpenCode") &&
             pageMapped((const void *)r351)) {
+          /* touchlog418: per-target pop budget (seg417 GMREENTER loop:
+           * pop -> retry GM -> fault -> pop ... evaded pair budget
+           * because tiers return before it). */
+          {
+            static uint64_t slKeys418[16];
+            static volatile int slCounts418[16];
+            static volatile sig_atomic_t slNext418;
+            int s418 = -1;
+            for (int i = 0; i < 16; i++) {
+              if (slKeys418[i] == r351) { s418 = i; break; }
+              if (s418 < 0 && slKeys418[i] == 0) s418 = i;
+            }
+            if (s418 < 0) s418 = (int)((slNext418++) & 15);
+            if (slKeys418[s418] != r351) {
+              slKeys418[s418] = r351;
+              slCounts418[s418] = 0;
+            }
+            if (++slCounts418[s418] > 40) {
+              int _fdD418 = decLogFd();
+              if (_fdD418 >= 0) {
+                char _bD418[192];
+                int _nD418 = snprintf(_bD418, sizeof(_bD418),
+                    "SELFLOOPDIE418 target=%llx count=%d\n",
+                    (unsigned long long)r351, slCounts418[s418]);
+                if (_nD418 > 0)
+                  (void)write(_fdD418, _bD418, (size_t)_nD418);
+              }
+              goto die;
+            }
+          }
           uint64_t c19_351 = 0, c20_351 = 0;
           int have351 = 0;
           if (pf351 && pageMapped((void *)(pf351 - 0x10))) {
