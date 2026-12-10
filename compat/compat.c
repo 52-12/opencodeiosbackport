@@ -67,6 +67,8 @@ extern int mincore(const void *, size_t, unsigned char *);
 static bool pageMapped(const void *p); /* defined below; used by handler */
 static const void *strip_pac(const void *p); /* defined below */
 static void *compat_signVW(void *p, void *slot); /* defined below */
+static const void *confTypeDescOf(const void *meta, int slot); /* below */
+static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
  * handler (dladdr takes the dyld lock and can fault/deadlock in signal
  * context -> handler re-entry _exit(42), the silent-death suspect).
@@ -3492,9 +3494,114 @@ const void *swift_getTypeByMangledNameInContext(const char *s, size_t n,
                 }
               }
             }
-            /* touchlog195: flat meta args (decoder precedent);
-             * paired+NULL-witness form misreads Value=NULL. */
-            const void *dargs[2] = {ckMeta, cvMeta};
+            /* touchlog196: find CacheKey:Hashable witness via
+             * conformance scan (mirrors confScan record decode);
+             * builder expects (meta,witness) pairs -- NULL witness
+             * (188) and flat form (195) both trap dispatch_once
+             * recursion inside dsGen. */
+            const void *hashWit = NULL;
+            {
+              typedef const void *(*getWTfn)(const void *, const void *,
+                                             const void *const *);
+              static getWTfn dsGetWT;
+              if (!dsGetWT) {
+                dsGetWT = (getWTfn)dlsym(RTLD_NEXT, "swift_getWitnessTable");
+                if (!dsGetWT)
+                  dsGetWT = (getWTfn)dlsym(RTLD_NEXT, "_swift_getWitnessTable");
+              }
+              const void *candA2 = confTypeDescOf(ckMeta, 0);
+              const void *candB2 = confTypeDescOf(ckMeta, 1);
+              uint32_t nimg2 = _dyld_image_count();
+              for (uint32_t img2 = 0; img2 < nimg2 && !hashWit; img2++) {
+                const struct mach_header *mh2 =
+                    (const struct mach_header *)_dyld_get_image_header(img2);
+                if (!mh2)
+                  continue;
+                uint64_t sz2 = 0;
+                const void *sec2 =
+                    getsectiondata(mh2, "__TEXT", "__swift5_proto", &sz2);
+                if (!sec2 || sz2 < 4)
+                  continue;
+                const int32_t *recs2 = (const int32_t *)sec2;
+                size_t nrec2 = (size_t)(sz2 / 4);
+                for (size_t j2 = 0; j2 < nrec2; j2++) {
+                  int32_t raw2 = recs2[j2];
+                  if (!raw2)
+                    continue;
+                  const char *desc2 = (const char *)&recs2[j2] + raw2;
+                  if (!pageMapped(desc2) || !pageMapped(desc2 + 16))
+                    continue;
+                  int32_t praw2 = *(const int32_t *)desc2;
+                  if (!praw2)
+                    continue;
+                  const char *paddr2 = desc2 + (praw2 & ~1);
+                  const void *pp2 = NULL;
+                  if (praw2 & 1) {
+                    if (!pageMapped(paddr2))
+                      continue;
+                    pp2 = (const void *)confStrip(*(void *const *)paddr2);
+                  } else {
+                    pp2 = paddr2;
+                  }
+                  uint32_t flags2 = *(const uint32_t *)(desc2 + 12);
+                  uint32_t tkind2 = (flags2 >> 3) & 7u;
+                  int32_t raw42 = *(const int32_t *)(desc2 + 4);
+                  const void *cand2 = NULL;
+                  if (tkind2 == 0) {
+                    cand2 = (const void *)(desc2 + 4 + raw42);
+                  } else if (tkind2 == 1) {
+                    const void *var2 = (const void *)(desc2 + 4 + raw42);
+                    if (!pageMapped(var2))
+                      continue;
+                    cand2 = (const void *)confStrip(*(void *const *)var2);
+                  } else {
+                    continue;
+                  }
+                  cand2 = (const void *)confStrip(cand2);
+                  if (cand2 != candA2 && cand2 != candB2)
+                    continue;
+                  const void *proto2 = (const void *)confStrip(pp2);
+                  char nm8[24], nm16[24];
+                  nm8[0] = nm16[0] = 0;
+                  for (int offi = 0; offi < 2; offi++) {
+                    int32_t nrel = *(const int32_t *)((const char *)proto2 + (offi ? 16 : 8));
+                    const char *nstr = (const char *)proto2 + (offi ? 16 : 8) + nrel;
+                    char *dst = offi ? nm16 : nm8;
+                    int di = 0;
+                    if (nrel > -0x1000000 && nrel < 0x1000000) {
+                      for (; di < 23; di++) {
+                        if (!pageMapped(nstr + di) || !nstr[di])
+                          break;
+                        dst[di] = nstr[di];
+                      }
+                    }
+                    dst[di] = 0;
+                  }
+                  {
+                    static volatile sig_atomic_t confLeft = 12;
+                    if (confLeft > 0) {
+                      confLeft--;
+                      int fdC2 = decLogFd();
+                      if (fdC2 >= 0) {
+                        char bufC2[320];
+                        int nC2 = snprintf(bufC2, sizeof(bufC2),
+                                           "CONFCK desc=%p proto=%p n8=%s "
+                                           "n16=%s tkind=%u\n",
+                                           desc2, proto2, nm8, nm16,
+                                           (unsigned)tkind2);
+                        if (nC2 > 0)
+                          (void)write(fdC2, bufC2, (size_t)nC2);
+                      }
+                    }
+                  }
+                  if (!strcmp(nm8, "Hashable") || !strcmp(nm16, "Hashable")) {
+                    if (dsGetWT)
+                      hashWit = dsGetWT(desc2, ckMeta, NULL);
+                  }
+                }
+              }
+            }
+            const void *dargs[4] = {ckMeta, hashWit, cvMeta, NULL};
             struct DSResp dr = dsGen(0, dargs, dsDesc);
             decGuardDepth--;
             decJmpPtr = _prevDS;
