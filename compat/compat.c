@@ -69,6 +69,13 @@ static const void *strip_pac(const void *p); /* defined below */
 static void *compat_signVW(void *p, void *slot); /* defined below */
 static void *compat_signVWd(void *p, void *slot, uint64_t disc); /* below */
 static unsigned char *dsVWTClone(void); /* defined below */
+static const void *fakeKeyMeta(void); /* defined below */
+static const void *fakeValueMeta(void); /* defined below */
+static uintptr_t safeGetEnumTagSinglePayload(const void *v, unsigned empty,
+                                             const void *t); /* below */
+static void safeStoreEnumTagSinglePayload(void *v, unsigned tag,
+                                          unsigned empty,
+                                          const void *t); /* below */
 static const void *confTypeDescOf(const void *meta, int slot); /* below */
 static uint64_t confStrip(const void *p); /* defined below */
 /* Precomputed image ranges for async-signal-safe lookup in the fatal
@@ -237,7 +244,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x36fb20ULL || offT == 0x36fb74ULL ||
                     offT == 0x36fb3cULL || offT == 0x36fb8cULL ||
                     (offT >= 0x3e0a6cULL && offT <= 0x3e0a88ULL) ||
-                    offT == 0x3e0f1cULL || offT == 0x3eceacULL);
+                    offT == 0x3e0f1cULL || offT == 0x3eceacULL ||
+                    offT == 0x36fafcULL || offT == 0x36fb50ULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -835,6 +843,43 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 (uint64_t)dpc.dli_fbase + 0x3ed214ULL;
             decInHandler = 0;
             return;
+          }
+        }
+        /* touchlog200: allocate() null Key/Value meta substitution.
+         * Loads at +0x36fafc (ldr [x20,#-8]!, x20=Key meta) and
+         * +0x36fb50 (ldr [x19,#-8]!, x19=Value meta) fault with
+         * meta==0 when completer canon generic args are zero.
+         * Substitute fabricated metas (signed VWTs, strides 56/64)
+         * and retry the load in place. */
+        if (sig == SIGSEGV) {
+          uint64_t woffF = spc0 - (uint64_t)dpc.dli_fbase;
+          uint64_t *xrF = uc->uc_mcontext->__ss.__x;
+          const void *fakeF = NULL;
+          if (woffF == 0x36fafcULL && xrF[20] == 0)
+            fakeF = fakeKeyMeta();
+          else if (woffF == 0x36fb50ULL && xrF[19] == 0)
+            fakeF = fakeValueMeta();
+          if (fakeF) {
+            static volatile sig_atomic_t fakeLeft = 24;
+            if (fakeLeft > 0) {
+              fakeLeft--;
+              int _fdF = decLogFd();
+              if (_fdF >= 0) {
+                char _bF[224];
+                int _nF = snprintf(_bF, sizeof(_bF),
+                                   "ALLOCNULLRESCUE off=%llx fake=%llx\n",
+                                   (unsigned long long)woffF,
+                                   (unsigned long long)(uintptr_t)fakeF);
+                if (_nF > 0)
+                  (void)write(_fdF, _bF, (size_t)_nF);
+              }
+            }
+            if (woffF == 0x36fafcULL)
+              xrF[20] = (uint64_t)fakeF;
+            else
+              xrF[19] = (uint64_t)fakeF;
+            decInHandler = 0;
+            return; /* pc unchanged: retry load */
           }
         }
         /* touchlog187: _DictionaryStorage.allocate auth rescues.
@@ -1786,6 +1831,52 @@ static void *dsCopyVWT(void *dest, const void *src, const void *self) {
   (void)self;
   memcpy(dest, src, 56);
   return dest;
+}
+/* touchlog200: fabricated Key/Value metas for allocate() null-arg
+ * faults (completer canon generic args zero). Struct kind 0x200,
+ * VWT clone of Any with correct size/stride, signed slot. */
+static const void *fakeKVmeta(uint64_t sz) {
+  unsigned char *buf = (unsigned char *)calloc(1, 0x60);
+  unsigned char *vwt = (unsigned char *)malloc(0x60);
+  const void *anyM = anyMetadata();
+  const void *av =
+      (anyM && pageMapped((const char *)anyM - 8))
+          ? strip_pac(*(void *const *)((const char *)anyM - 8))
+          : NULL;
+  if (!buf || !vwt || !av || !pageMapped(av) ||
+      !pageMapped((const char *)av + 0x58)) {
+    free(buf);
+    free(vwt);
+    return NULL;
+  }
+  unsigned char *meta = buf + 16;
+  memcpy(vwt, av, 0x60);
+  *(void **)(vwt + 0x08) = (void *)dsDestroyVWT;
+  *(void **)(vwt + 0x10) = (void *)dsCopyVWT;
+  *(void **)(vwt + 0x18) = (void *)dsCopyVWT;
+  *(void **)(vwt + 0x20) = (void *)dsCopyVWT;
+  *(void **)(vwt + 0x28) = (void *)dsCopyVWT;
+  *(void **)(vwt + 0x30) = (void *)safeGetEnumTagSinglePayload;
+  *(void **)(vwt + 0x38) = (void *)safeStoreEnumTagSinglePayload;
+  *(uint64_t *)(vwt + 0x40) = sz;
+  *(uint64_t *)(vwt + 0x48) = sz;
+  *(uint32_t *)(vwt + 0x50) = 0x30007u;
+  *(uint32_t *)(vwt + 0x54) = 0;
+  *(void **)(buf + 8) = compat_signVW(vwt, buf + 8);
+  *(uint64_t *)(meta + 0) = 0x200ULL;
+  return meta;
+}
+static const void *fakeKeyMeta(void) {
+  static const void *m;
+  if (!m)
+    m = fakeKVmeta(56);
+  return m;
+}
+static const void *fakeValueMeta(void) {
+  static const void *m;
+  if (!m)
+    m = fakeKVmeta(64);
+  return m;
 }
 /* touchlog199: fabricated DS VWT clone (Any template, size/stride
  * 56) for allocate() fb20 substitution when DS archetype pattern
