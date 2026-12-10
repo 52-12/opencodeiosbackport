@@ -2623,6 +2623,49 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     /* touchlog490/491 RETSKIP REMOVED in 492: resuming
      * bridgeObjectRetain mid-function goes wild (seg490/491 shorter
      * than 489). Generic tiers + DRV body guard (489) reach further. */
+    /* touchlog496: SwiftUI brk#1 trap pop (fo 0x102a90 cold landing
+     * when first-lookup thunk returns NULL; resume-at-lr loops to
+     * pairbudget death seg495). Pop outlined-121 frame, x0=Any meta. */
+    if (sig == SIGTRAP && uctx && pc != 0) {
+      uint64_t spcB = hStrip(pc);
+      const struct imgRange *swB = imgLookup(spcB);
+      if (swB && strstr(swB->name, "SwiftUI") &&
+          (spcB - swB->base) == 0x102a90ULL) {
+        static volatile sig_atomic_t brk1Left = 16;
+        if (brk1Left > 0) {
+          uint64_t fpB = uc->uc_mcontext->__ss.__fp;
+          if (fpB && pageMapped((const void *)fpB) &&
+              pageMapped((const void *)(fpB + 8)) &&
+              pageMapped((const void *)(fpB - 0x50))) {
+            uint64_t lrB = hStrip(*(const uint64_t *)(fpB + 8));
+            const struct imgRange *lrImgB = lrB ? imgLookup(lrB) : NULL;
+            if (lrImgB) {
+              brk1Left--;
+              uint64_t *xrB = uc->uc_mcontext->__ss.__x;
+              for (int riB = 0; riB < 10; riB++)
+                xrB[19 + riB] = *(const uint64_t *)(fpB - 8 - riB * 8);
+              xrB[0] = (uint64_t)anyMetadata();
+              int _fdB = decLogFd();
+              if (_fdB >= 0) {
+                char _bB[256];
+                int _nB = snprintf(_bB, sizeof(_bB),
+                    "BRK1POP496 lr=%llx left=%d\n",
+                    (unsigned long long)lrB, (int)brk1Left);
+                if (_nB > 0)
+                  (void)write(_fdB, _bB, (size_t)_nB);
+              }
+              uc->uc_mcontext->__ss.__pc = lrB;
+              uc->uc_mcontext->__ss.__fp = *(const uint64_t *)fpB;
+              uc->uc_mcontext->__ss.__sp = fpB + 0x10;
+              uc->uc_mcontext->__ss.__lr = lrB;
+              decInHandler = 0;
+              decNest = 0;
+              return;
+            }
+          }
+        }
+      }
+    }
     /* touchlog493: swift_getTupleTypeMetadata garbage-args pop.
      * Faults inside tuple instantiation (core 0x3e45a8..0x3e5300)
      * with PAC-garbage element args -> marching pc-step storm ->
@@ -10760,6 +10803,21 @@ struct MetaResp swift_getGenericMetadata(uintptr_t req,
           am = patchTupleVWT(cand, am);
           struct MetaResp rr = {am, 0};
           return rr;
+        }
+        {
+          static volatile sig_atomic_t tupFbLeft = 16;
+          if (tupFbLeft > 0) {
+            tupFbLeft--;
+            int _fdF = decLogFd();
+            if (_fdF >= 0) {
+              char _bF[256];
+              int _nF = snprintf(_bF, sizeof(_bF),
+                  "TUPFB495 am=%p asLen=%zu cand=%p\n", am,
+                  (size_t)anA, cand);
+              if (_nF > 0)
+                (void)write(_fdF, _bF, (size_t)_nF);
+            }
+          }
         }
       }
       break; /* record found but unresolved: don't probe further */
