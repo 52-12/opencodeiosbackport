@@ -338,6 +338,20 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       (void)write(_fdH, &_mH, 1);
     }
   }
+  /* touchlog417: total-entry budget (probe tiers return before the
+   * per-pair budget at ~1491; seg416 wedge spun 128k faults/s in
+   * worker threads evading it). Die diagnosably instead. */
+  {
+    static volatile long totalEnt417;
+    if (++totalEnt417 > 200000) {
+      int _fdL = decLogFd();
+      if (_fdL >= 0) {
+        const char *_mL = "\nDIELOG reason=loopbudget417\n";
+        (void)write(_fdL, _mL, strlen(_mL));
+      }
+      _exit(128 + (sig > 0 && sig < 32 ? sig : 11));
+    }
+  }
   /* touchlog179 (guard audit #7/#4a): exact-site libswiftCore
    * rescues (ANYINIT/BRKHELP/F3TOP below) are ucontext-only and
    * stack-safe under an active guard -- abandoning via GUARDLJ
