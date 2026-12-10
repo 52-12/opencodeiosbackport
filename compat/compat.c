@@ -4471,6 +4471,54 @@ void *fp1ProbeMain446(void *unused) {
     struct timespec ts446 = {0, 250000000L};
     nanosleep(&ts446, NULL);
   }
+  /* touchlog448: instance-level delegate inspection via msgSend */
+  {
+    typedef void *(*msgSendFn)(void *, void *, ...);
+    msgSendFn msgSend = (msgSendFn)dlsym(RTLD_DEFAULT, "objc_msgSend");
+    selFn selReg2 = (selFn)dlsym(RTLD_DEFAULT, "sel_registerName");
+    getClassFn getClass2 = (getClassFn)dlsym(RTLD_DEFAULT, "objc_getClass");
+    classNameFn className2 = (classNameFn)dlsym(RTLD_DEFAULT, "class_getName");
+    superFn objClass2 = (superFn)dlsym(RTLD_DEFAULT, "object_getClass");
+    if (msgSend && selReg2 && getClass2 && className2 && objClass2) {
+      sigjmp_buf _jb448;
+      decPadPush(&_jb448);
+      if (sigsetjmp(_jb448, 1) == 0) {
+        void *uiAppCls = getClass2("UIApplication");
+        void *app448 = uiAppCls ? msgSend(uiAppCls, selReg2("sharedApplication")) : NULL;
+        void *del448 = app448 ? msgSend(app448, selReg2("delegate")) : NULL;
+        const char *delNm = del448 ? className2(objClass2(del448)) : "?";
+        void *selCfg448 = selReg2("application:configurationForConnectingScene:options:");
+        int resp448 = 0;
+        if (del448 && selCfg448) {
+          typedef int (*respObjFn)(void *, void *);
+          respObjFn respObj = (respObjFn)dlsym(RTLD_DEFAULT, "object_respondsToSelector");
+          resp448 = respObj ? respObj(del448, selCfg448) : -1;
+        }
+        const char *cfgDelNm = "?";
+        void *cfg448 = NULL;
+        if (del448 && resp448 > 0) {
+          cfg448 = msgSend(del448, selCfg448, app448, NULL, NULL);
+          if (cfg448) {
+            void *dc448 = msgSend(cfg448, selReg2("delegateClass"));
+            cfgDelNm = dc448 ? className2(dc448) : "(null)";
+          }
+        }
+        int fd448 = decLogFd();
+        if (fd448 >= 0) {
+          char buf448[384];
+          int n448 = snprintf(buf448, sizeof(buf448),
+              "FP1INST448 app=%p delegate=%p delClass=%s respCfg=%d cfg=%p cfgDelegateClass=%s\n",
+              app448, del448, delNm ? delNm : "?", resp448, cfg448,
+              cfgDelNm ? cfgDelNm : "?");
+          if (n448 > 0)
+            (void)write(fd448, buf448, (size_t)n448);
+        }
+        decPadPop();
+      } else {
+        decPadPop();
+      }
+    }
+  }
   return NULL;
 }
 
