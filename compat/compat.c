@@ -76,6 +76,8 @@ static uintptr_t safeGetEnumTagSinglePayload(const void *v, unsigned empty,
 static void safeStoreEnumTagSinglePayload(void *v, unsigned tag,
                                           unsigned empty,
                                           const void *t); /* below */
+static int hybridizeAllocEnabled; /* touchlog213 gate */
+static const void *hybridize(const void *pat, uint64_t kindWord); /* below */
 static const void *decStashArgs[16]; /* touchlog211: decoder stash */
 static int decStashN;
 static const void *decStashDesc;
@@ -675,7 +677,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t spcA = hStrip(pc);
       const struct imgRange *kernA = imgLookup(spcA);
       if (kernA && strstr(kernA->name, "libsystem_kernel") &&
-          (spcA - kernA->base) == 0x7200ULL) {
+          ((spcA - kernA->base) == 0x7200ULL ||
+           (spcA - kernA->base) == 0xebc4ULL)) {
         uint64_t fA = uc->uc_mcontext->__ss.__fp;
         int triesA = 0;
         uint64_t fbPcA = 0, fbNextA = 0, fbFA = 0;
@@ -2627,6 +2630,20 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
           if (n > 0)
             (void)write(fd, buf, (size_t)n);
         }
+      }
+      /* touchlog213: hybridize pattern meta for allocation use
+       * (writable heap isa + signed cloned VWT, template size/
+       * stride correction) instead of feeding RO pattern to
+       * allocObject (heap-corruption cascade source). */
+      {
+        uint64_t kw = 0x200;
+        if (pageMapped((const char *)meta + 0x10))
+          kw = ((*(const uint32_t *)((const char *)meta + 8)) >> 21) & 0x7FFu;
+        hybridizeAllocEnabled = 1;
+        const void *hm = hybridize(meta, kw);
+        hybridizeAllocEnabled = 0;
+        if (hm && hm != meta && metaUsable(hm))
+          meta = hm;
       }
     }
   }
@@ -6037,7 +6054,9 @@ static FILE *decLogFile(void) {
 extern size_t malloc_usable_size(void *);
 static const void *hybridize(const void *pat, uint64_t kindWord) {
   (void)kindWord;
-  return pat; /* A/B touchlog160: hybridize disabled (abort-chain suspect) */
+  if (!hybridizeAllocEnabled)
+    return pat; /* touchlog160 disabled globally; touchlog213 enables
+                 * only around allocObject PATMETA substitution */
   if (!pat || !pageMapped(pat))
     return pat;
   uint64_t w0 = *(const uint64_t *)pat;
