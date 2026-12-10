@@ -336,6 +336,9 @@ uint64_t g_stateMeta425; /* touchlog425: last State meta from 190e608 probe */
 uint64_t g_174Dest427, g_174Scr427, g_174Copy427; /* touchlog427 */
 uint64_t g_c2Dest439, g_c2Scr439, g_c2Copy439; /* touchlog439 */
 static void restoreManLay(const void *canon); /* touchlog402 fwd */
+/* touchlog478: runtime-patched AG precondition_failure entry */
+static uint64_t gPfAddr478;
+static uint32_t gPfOrig478;
 static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
   /* touchlog321: entry marker (decides handler-ran vs never). */
   {
@@ -357,6 +360,42 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         (void)write(_fdL, _mL, strlen(_mL));
       }
       _exit(128 + (sig > 0 && sig < 32 ? sig : 11));
+    }
+  }
+  /* touchlog478: AG pf-entry brk trap -- log pf#2 caller/thread, skip
+   * pacibsp (pf is noreturn; abort handles the rest). */
+  if (sig == SIGTRAP && uctx && gPfAddr478) {
+    ucontext_t *_ucP = (ucontext_t *)uctx;
+    uint64_t pcP = hStrip(_ucP->uc_mcontext->__ss.__pc);
+    if (pcP == gPfAddr478) {
+      static volatile sig_atomic_t pfTrapLeft = 16;
+      uint64_t *xrP = _ucP->uc_mcontext->__ss.__x;
+      int _fdP = decLogFd();
+      if (_fdP >= 0) {
+        char _bP[320];
+        int _nP = snprintf(_bP, sizeof(_bP),
+            "PFK478 lr=%llx x0=%llx x1=%llx x2=%llx self=%llx left=%d\n",
+            (unsigned long long)hStrip(xrP[30]),
+            (unsigned long long)xrP[0], (unsigned long long)xrP[1],
+            (unsigned long long)xrP[2],
+            (unsigned long long)(uintptr_t)pthread_self(),
+            (int)pfTrapLeft);
+        if (_nP > 0)
+          (void)write(_fdP, _bP, (size_t)_nP);
+      }
+      if (pfTrapLeft-- > 0) {
+        _ucP->uc_mcontext->__ss.__pc = gPfAddr478 + 4;
+      } else {
+        /* restore original insn, execute it */
+        if (pageMapped((const void *)gPfAddr478))
+          *(volatile uint32_t *)gPfAddr478 = gPfOrig478;
+        __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
+        _ucP->uc_mcontext->__ss.__pc = gPfAddr478;
+        gPfAddr478 = 0;
+      }
+      decInHandler = 0;
+      decNest = 0;
+      return;
     }
   }
   /* touchlog179 (guard audit #7/#4a): exact-site libswiftCore
@@ -2912,6 +2951,35 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                       (unsigned long)((uintptr_t)old475.sa_flags));
                   if (_n475 > 0)
                     (void)write(_fd475, _b475, (size_t)_n475);
+                }
+              }
+              /* touchlog478: brk-patch AG pf entry (once) */
+              if (!gPfAddr478) {
+                uint64_t pfA478 = riA->base + 0x2bd98ULL;
+                if (pageMapped((const void *)pfA478)) {
+                  gPfOrig478 = *(const uint32_t *)(const void *)pfA478;
+                  vm_address_t pg478 =
+                      (vm_address_t)(pfA478 & ~0x3FFFULL);
+                  kern_return_t kr478 = mach_vm_protect(
+                      mach_task_self(), pg478, 0x4000, FALSE,
+                      VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
+                  int ok478 = 0;
+                  if (kr478 == KERN_SUCCESS) {
+                    *(volatile uint32_t *)(void *)pfA478 = 0xD4208E80U;
+                    __asm__ volatile("ic ialluis; dsb sy; isb" ::: "memory");
+                    gPfAddr478 = pfA478;
+                    ok478 = 1;
+                  }
+                  int _fd478 = decLogFd();
+                  if (_fd478 >= 0) {
+                    char _b478[256];
+                    int _n478 = snprintf(_b478, sizeof(_b478),
+                        "PFPATCH478 kr=%d ok=%d orig=%x addr=%llx\n",
+                        (int)kr478, ok478, gPfOrig478,
+                        (unsigned long long)pfA478);
+                    if (_n478 > 0)
+                      (void)write(_fd478, _b478, (size_t)_n478);
+                  }
                 }
               }
               decInHandler = 0;
