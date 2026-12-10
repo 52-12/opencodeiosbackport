@@ -3081,8 +3081,22 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * island bl). B frame = nextA; slots: x19@fp-8 x20@fp-0x10
            * x22@fp-0x18 x23@fp-0x20 x24@fp-0x28 x25@fp-0x30 (subset
            * prologue, x21/x26-x28 untouched by B). */
-          if (0 && riA && strstr(riA->name, "SwiftUI") &&
-              (rA - riA->base) == 0x1d1014ULL) { /* touchlog523: SEPOST disabled (misfire suspect) */
+          if (riA && strstr(riA->name, "SwiftUI") &&
+              (rA - riA->base) == 0x1d1014ULL) {
+            /* touchlog524: require sendEvent-chain successor frame
+             * (SwiftUI+0x13216c at [nextA+8]) -- init-time B-frame
+             * aborts must not misfire (seg517-523 regression suspect). */
+            uint64_t succ524 = 0;
+            int succOk524 = 0;
+            if (nextA && pageMapped((const void *)(nextA + 8))) {
+              succ524 = hStrip(*(const uint64_t *)(nextA + 8));
+              const struct imgRange *riS524 = succ524 ? imgLookup(succ524) : NULL;
+              succOk524 = riS524 && strstr(riS524->name, "SwiftUI") &&
+                          (succ524 - riS524->base) == 0x13216cULL;
+            }
+            if (!succOk524) {
+              /* fall through walk (no SEPOST) */
+            } else {
             uint64_t bfp517 = nextA;
             if (bfp517 && pageMapped((const void *)bfp517) &&
                 pageMapped((const void *)(bfp517 + 8)) &&
@@ -3117,6 +3131,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                 return;
               }
             }
+            } /* touchlog524: close succOk else */
           }
           if (riA && strstr(riA->name, "AttributeGraph") &&
               ((rA - riA->base) == 0x4CCCULL ||
