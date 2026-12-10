@@ -1279,3 +1279,20 @@ Device currently: touchlog104 installed.
 - seg236: PATMETA10, INITB ComposerAutocompleteState (27f) +
   SharedLocation — view-model layer reached; died after.
   winctx still 0. Resampling.
+
+## touchlog258-260 (helper rescue; kp-unmapped -2)
+- seg232 loop root: isCanonicalStaticallySpecializedGeneric-
+  Metadata helper loads on garbage x0 (stale TierG-pop word);
+  handler pc+4 skips -> A/B 2-cycle -> pairbudget.
+- 258: HELPERBADRESCUE (helper sites f1c/fd8/ffc/1060, x0
+  unmapped -> x0=1 canonical lie pc:=lr) + GEN278 substitute-
+  retry at 39f278 + BRKHELP2 gates (+3e1030/+3ed354).
+- seg235: real view construction (AppView/WindowRoot INITB,
+  DebugReplaceableView._erasing fault on cloned meta VWT).
+- 259: RELLEAK at swift_release 3d89ac/3d89c0 (x0 unmapped
+  -> pc:=lr leak). seg236: view-model INITBs reached
+  (ComposerAutocompleteState/SharedLocation). seg237 deep
+  died KP-garbage -> real-walker crash chain.
+- 260: KP garbage/unmapped/bad-size/isa -> -2 zeroed result
+  (no real-walker fallback). seg238-240 mid deaths PATMETA10
+  STRNULL -> wild-pc; RCA subagent running.
