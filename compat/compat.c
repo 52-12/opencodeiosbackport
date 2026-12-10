@@ -517,6 +517,59 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       }
     }
   }
+    /* touchlog351: self-loop fetch/data fault (pc==lr, DSC
+     * garbage from destroy-tail wrappers, seg377): FP-pop to
+     * first app frame with mapped saved-lr; generic pc:=lr
+     * would loop samepc to death. */
+    if (spc == slr) {
+      uint64_t fp351 = uc->uc_mcontext->__ss.__fp;
+      uint64_t pf351 = 0;
+      int hops351 = 0;
+      while (fp351 && hops351++ < 12 && pageMapped((void *)fp351) &&
+             pageMapped((void *)(fp351 + 8))) {
+        uint64_t nxt351 = *(const uint64_t *)fp351;
+        uint64_t r351 = hStrip(*(const uint64_t *)(fp351 + 8));
+        const struct imgRange *ri351 = r351 ? imgLookup(r351) : NULL;
+        if (ri351 && strstr(ri351->name, "OpenCode.app/OpenCode") &&
+            pageMapped((const void *)r351)) {
+          uint64_t c19_351 = 0, c20_351 = 0;
+          int have351 = 0;
+          if (pf351 && pageMapped((void *)(pf351 - 0x10))) {
+            c19_351 = *(const uint64_t *)(pf351 - 8);
+            c20_351 = *(const uint64_t *)(pf351 - 0x10);
+            have351 = 1;
+          }
+          uc->uc_mcontext->__ss.__pc = r351;
+          uc->uc_mcontext->__ss.__sp = fp351 + 16;
+          uc->uc_mcontext->__ss.__fp = nxt351;
+          uc->uc_mcontext->__ss.__lr = r351;
+          uc->uc_mcontext->__ss.__x[0] = 0;
+          uc->uc_mcontext->__ss.__x[1] = 0xFF;
+          if (have351) {
+            uc->uc_mcontext->__ss.__x[19] = c19_351;
+            uc->uc_mcontext->__ss.__x[20] = c20_351;
+          }
+          {
+            static volatile sig_atomic_t slLeft = 16;
+            if (slLeft > 0) {
+              slLeft--;
+              int _fdSL = decLogFd();
+              if (_fdSL >= 0) {
+                const char *_mSL = "SELFLOOPPOP\n";
+                (void)write(_fdSL, _mSL, strlen(_mSL));
+              }
+            }
+          }
+          decInHandler = 0;
+          decNest = 0;
+          return;
+        }
+        if (!nxt351 || nxt351 <= fp351)
+          break;
+        pf351 = fp351;
+        fp351 = nxt351;
+      }
+    }
   /* touchlog286: libsystem_platform diag-brk sled + _longjmp-region
    * faults die immediately (seg285: 301-cycle silent retry loop;
    * handler pc+4 skips turned abort-traps into fallthrough). */
@@ -3249,59 +3302,6 @@ notWalker:
             fQ3 = nextQ3;
           }
           goto die;
-        }
-        /* touchlog351: self-loop fetch/data fault (pc==lr, DSC
-         * garbage from destroy-tail wrappers, seg377): FP-pop to
-         * first app frame with mapped saved-lr; generic pc:=lr
-         * would loop samepc to death. */
-        if (spc == slr) {
-          uint64_t fp351 = uc->uc_mcontext->__ss.__fp;
-          uint64_t pf351 = 0;
-          int hops351 = 0;
-          while (fp351 && hops351++ < 12 && pageMapped((void *)fp351) &&
-                 pageMapped((void *)(fp351 + 8))) {
-            uint64_t nxt351 = *(const uint64_t *)fp351;
-            uint64_t r351 = hStrip(*(const uint64_t *)(fp351 + 8));
-            const struct imgRange *ri351 = r351 ? imgLookup(r351) : NULL;
-            if (ri351 && strstr(ri351->name, "OpenCode.app/OpenCode") &&
-                pageMapped((const void *)r351)) {
-              uint64_t c19_351 = 0, c20_351 = 0;
-              int have351 = 0;
-              if (pf351 && pageMapped((void *)(pf351 - 0x10))) {
-                c19_351 = *(const uint64_t *)(pf351 - 8);
-                c20_351 = *(const uint64_t *)(pf351 - 0x10);
-                have351 = 1;
-              }
-              uc->uc_mcontext->__ss.__pc = r351;
-              uc->uc_mcontext->__ss.__sp = fp351 + 16;
-              uc->uc_mcontext->__ss.__fp = nxt351;
-              uc->uc_mcontext->__ss.__lr = r351;
-              uc->uc_mcontext->__ss.__x[0] = 0;
-              uc->uc_mcontext->__ss.__x[1] = 0xFF;
-              if (have351) {
-                uc->uc_mcontext->__ss.__x[19] = c19_351;
-                uc->uc_mcontext->__ss.__x[20] = c20_351;
-              }
-              {
-                static volatile sig_atomic_t slLeft = 16;
-                if (slLeft > 0) {
-                  slLeft--;
-                  int _fdSL = decLogFd();
-                  if (_fdSL >= 0) {
-                    const char *_mSL = "SELFLOOPPOP\n";
-                    (void)write(_fdSL, _mSL, strlen(_mSL));
-                  }
-                }
-              }
-              decInHandler = 0;
-              decNest = 0;
-              return;
-            }
-            if (!nxt351 || nxt351 <= fp351)
-              break;
-            pf351 = fp351;
-            fp351 = nxt351;
-          }
         }
         /* Fault inside a callee (different image or wild pc): resume
          * at return address with null result. Use stripped lr (raw lr
