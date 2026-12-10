@@ -250,6 +250,13 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       if (imgL)
         guardExact = 1;
     }
+    /* touchlog229 (census): BEDAC entry brk pattern (sig5,
+     * pc&0xfff==0xdac, x0==1, lr==pc-0x77c) exempt so probe can
+     * emulate resize entry instead of abandoning mid-resize. */
+    if (sig == SIGTRAP && (pcT & 0xFFFULL) == 0xdacULL &&
+        _ucT->uc_mcontext->__ss.__x[0] == 1 &&
+        hStrip(_ucT->uc_mcontext->__ss.__lr) == pcT - 0x77cULL)
+      guardExact = 1;
     const struct imgRange *imgT = imgLookup(pcT);
     if (imgT && strstr(imgT->name, "libswiftCore")) {
       uint64_t offT = pcT - imgT->base;
@@ -266,7 +273,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     offT == 0x39a9c0ULL || offT == 0x39a9c8ULL ||
                     offT == 0x39aa04ULL || offT == 0x20f3ccULL ||
                     offT == 0x205664ULL || offT == 0x2236fcULL ||
-                    offT == 0x223714ULL);
+                    offT == 0x223714ULL || offT == 0x3da11cULL ||
+                    offT == 0x3f2258ULL);
     }
   }
   if (decGuardDepth > 0 && decJmpPtr && !guardExact) {
@@ -386,8 +394,11 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     ucontext_t *uc1 = (ucontext_t *)uctx;
     uint64_t pc1 = hStrip(uc1->uc_mcontext->__ss.__pc);
     const struct imgRange *pcImg1 = imgLookup(pc1);
-    if (pcImg1 && strstr(pcImg1->name, "OpenCode.app/OpenCode") &&
-        pc1 - pcImg1->base == 0x19bedacULL) {
+    uint64_t bedacLr = hStrip(uc1->uc_mcontext->__ss.__lr);
+    if (pcImg1 && strstr(pcImg1->name, "OpenCode.app/OpenCode") && ((pc1 - pcImg1->base == 0x19bedacULL) ||
+        ((pc1 & 0xFFFULL) == 0xdacULL &&
+         uc1->uc_mcontext->__ss.__x[0] == 1 &&
+         bedacLr == pc1 - 0x77cULL))) {
       uint64_t *xr1 = uc1->uc_mcontext->__ss.__x;
       static volatile sig_atomic_t bedacLeft = 10;
       if (bedacLeft > 0) {
@@ -714,7 +725,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
       uint64_t spcT = hStrip(pc);
       const struct imgRange *coreT = imgLookup(spcT);
       if (coreT && strstr(coreT->name, "libswiftCore") &&
-          (spcT - coreT->base) == 0x3f2274ULL) {
+          (spcT - coreT->base) == 0x3f2274ULL ||
+          (spcT - coreT->base) == 0x3f2258ULL) {
         static volatile sig_atomic_t asgLeft = 24;
         if (asgLeft > 0) {
           asgLeft--;
@@ -888,6 +900,23 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                     pageMapped((const void *)(destA + wi)))
                   *(volatile uint64_t *)(destA + wi) =
                       *(volatile uint64_t *)(srcA + wi);
+              }
+              /* touchlog229: sanitise copied dynMeta word (dest+0x18):
+               * poisoned source meta -> Any so downstream dynamicCast/
+               * destroy see a usable meta instead of garbage. */
+              if (pageMapped((const void *)(destA + 0x18))) {
+                uint64_t dm = *(const uint64_t *)(destA + 0x18);
+                uint64_t dmS = hStrip(dm);
+                int dmOk = 0;
+                if (dmS && pageMapped((const void *)dmS) &&
+                    pageMapped((const void *)(dmS - 8))) {
+                  uint64_t dv = hStrip(*(const uint64_t *)(dmS - 8));
+                  dmOk = dv && pageMapped((const void *)dv) &&
+                         pageMapped((const void *)(dv + 0x58));
+                }
+                if (!dmOk && cachedAnyMeta)
+                  *(volatile uint64_t *)(destA + 0x18) =
+                      (uint64_t)cachedAnyMeta;
               }
               xrA[0] = destA;
               uc->uc_mcontext->__ss.__pc =
@@ -1383,7 +1412,6 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
             uint64_t mx = uc->uc_mcontext->__ss.__x[9];
             if (cachedAnyMeta && (!mx || !pageMapped((const void *)(mx - 8)))) {
               uc->uc_mcontext->__ss.__x[9] = (uint64_t)cachedAnyMeta;
-              uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
               decInHandler = 0;
               return;
             }
@@ -1628,7 +1656,13 @@ notWalker:
                 (void)write(_fd, _b, (size_t)_n);
             }
           }
-          uc->uc_mcontext->__ss.__x[2] = (uint64_t)cachedAnyMeta;
+          /* touchlog229: prefer real Value meta (decoder stash) over Any. */
+          uc->uc_mcontext->__ss.__x[2] =
+              (decStashN >= 1 && decStashArgs[0] &&
+               pageMapped(decStashArgs[0]) &&
+               pageMapped((const char *)decStashArgs[0] - 8))
+                  ? (uint64_t)(uintptr_t)decStashArgs[0]
+                  : (uint64_t)cachedAnyMeta;
           decInHandler = 0;
           return;
         }
@@ -1714,9 +1748,46 @@ notWalker:
               }
               /* touchlog165 §4.3: at the TaskLocal-init site the
                * allocated object is in x20 — store it, not NULL, so
-               * the singleton/global holds a valid object. */
-              uc->uc_mcontext->__ss.__x[0] =
-                  (lrOffW == 0x194087cULL) ? uc->uc_mcontext->__ss.__x[20] : 0;
+               * the singleton/global holds a valid object.
+               * touchlog229: extend to DependencyValues (199da28) and
+               * UUID (199dbb0) init stores; ZERO the defaultValue
+               * field (obj+[meta+0x58]) so abandoned copies read
+               * zeros instead of heap residue. */
+              {
+                int tlInit = (lrOffW == 0x194087cULL ||
+                              lrOffW == 0x199da28ULL ||
+                              lrOffW == 0x199dbb0ULL);
+                uc->uc_mcontext->__ss.__x[0] =
+                    tlInit ? uc->uc_mcontext->__ss.__x[20] : 0;
+                if (tlInit) {
+                  uint64_t objT = uc->uc_mcontext->__ss.__x[20];
+                  if (objT && pageMapped((const void *)objT) &&
+                      pageMapped((const void *)(objT + 0x10))) {
+                    uint64_t isaT = hStrip(
+                        *(const uint64_t *)(objT + 0));
+                    uint32_t voffT = 0x10;
+                    uint64_t vszT = 8;
+                    if (isaT && pageMapped((const void *)(isaT + 0x60))) {
+                      uint32_t cand = (uint32_t)*(const uint64_t *)(
+                          (const char *)isaT + 0x58);
+                      if (cand <= 0x40)
+                        voffT = cand;
+                      const void *vwtT = pageMapped(
+                                             (const void *)(isaT - 8))
+                                             ? (const void *)hStrip(
+                                                   *(const uint64_t *)(
+                                                       (const char *)isaT - 8))
+                                             : NULL;
+                      if (vwtT && pageMapped((const char *)vwtT + 0x48)) {
+                        vszT = *(const uint64_t *)((const char *)vwtT + 0x40);
+                        if (vszT > 64)
+                          vszT = 64;
+                      }
+                    }
+                    memset((void *)(objT + voffT), 0, (size_t)vszT);
+                  }
+                }
+              }
               uc->uc_mcontext->__ss.__sp = fpW + 0x10;
               uc->uc_mcontext->__ss.__fp = prevW;
               uc->uc_mcontext->__ss.__pc = slrW;
