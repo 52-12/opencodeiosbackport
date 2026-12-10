@@ -1094,7 +1094,8 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
     const struct imgRange *pcImg9 = imgLookup(pc9);
     if (pcImg9 && strstr(pcImg9->name, "OpenCode.app/OpenCode")) {
       uint64_t off9 = pc9 - pcImg9->base;
-      int isEntry9 = (off9 == 0x190e558ULL || off9 == 0x18e508cULL);
+      int isEntry9 = (off9 == 0x190e558ULL || off9 == 0x18e508cULL ||
+                      off9 == 0x18f57d0ULL); /* touchlog424: C2 entry */
       int isBlr9 = (off9 == 0x190e608ULL || off9 == 0x190e61cULL ||
                     off9 == 0x18e513cULL || off9 == 0x18e5150ULL);
       int isLdrsw9 = (off9 == 0x18e51c0ULL); /* ldrsw x8,[x0,#0x24] */
@@ -1148,6 +1149,19 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * size -> undersized buffers -> smash) */
           restoreManLay((const void *)xr9[2]);
           restoreManLay((const void *)xr9[20]);
+          /* touchlog424: C2 generic-ctx metas + pair metas */
+          if (off9 == 0x18f57d0ULL) {
+            restoreManLay((const void *)xr9[0]);
+            restoreManLay((const void *)xr9[3]);
+            if (xr9[2] && pageMapped((const void *)(xr9[2] + 0x28))) {
+              for (int gi424 = 0; gi424 < 4; gi424++)
+                restoreManLay(*(const void *const *)(xr9[2] + 0x10 + gi424 * 8));
+            }
+            if (xr9[1] && pageMapped((const void *)(xr9[1] + 8))) {
+              restoreManLay(*(const void *const *)xr9[1]);
+              restoreManLay(*(const void *const *)(xr9[1] + 8));
+            }
+          }
           /* touchlog400/407: shadow lr/fp + x19-x28 keyed by entry sp
            * (overwrite same-sp stale entry) */
           {
@@ -8415,6 +8429,17 @@ static int compat_tryManualStructInit(void *self, uintptr_t flags,
   uint32_t *foffs = (uint32_t *)fieldOffsets;
   if (!pageMapped(fts) || !pageMapped(foffs))
     return 0;
+  /* touchlog424: restore field metas' VWT layouts before reads
+   * (SKD completer passes [A_VWT+0x40, ...] as fieldTypes). */
+  {
+    const void *const *fts424 = (const void *const *)fieldTypes;
+    uintptr_t nf424 = numFields < 8 ? numFields : 8;
+    for (uintptr_t i424 = 0; i424 < nf424; i424++) {
+      const void *tl424 = fts424[i424];
+      if (tl424 && pageMapped(tl424))
+        restoreManLay((const char *)tl424 - 0x48);
+    }
+  }
   uint64_t size = 0;
   uint32_t alignMask = 0;
   uint32_t outFlags = 0;
