@@ -1640,7 +1640,7 @@ static void *compat_signVW(void *p, void *slot) {
   register uint64_t vv asm("x8") = (uint64_t)p;
   register uint64_t mm asm("x9") =
       (uint64_t)slot | (0x2e3fULL << 48);
-  asm volatile(".inst 0xDAC10928" : "+r"(vv) : "r"(mm) : "x8", "x9", "memory");
+  asm volatile(".inst 0xDAC10928" : "+r"(vv) : "r"(mm) : "memory");
   return (void *)vv;
 #else
   (void)slot;
