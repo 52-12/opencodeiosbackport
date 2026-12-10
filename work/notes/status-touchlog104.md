@@ -2523,3 +2523,18 @@ Device currently: touchlog104 installed.
 - Window reliable-ish (Frida nwin=1 captures); content
   still blank (subs=0). Next: S pattern fieldTypes
   offline layout fix in patch.py (subagent).
+
+## touchlog511-518 addendum
+- 511 FTPATCH removed (deadlock under init lock).
+- 512 R5 hybridize-OFF neutral (kept off).
+- 513/515 SharedKey null-x25 tier (pre-guardExact).
+- 514 ABORTPOP canonical restore. 516 dict tiers:
+  SELFLOOPDIE gone in 516 (winctx nz=9, hitTest x8).
+- 517 SEPOST sendEvent tier (unreached variance).
+- 518 R4 LazyState plain-box revert: launch died
+  pre-window SELFLOOPDIE (variance-inconclusive).
+- Window: Frida nwin=1 in most captures; content
+  subs=0 (DRV garbage -> EmptyView). DRV bogus
+  stack: body<-witness<-SwiftUI+394760/315732/231472.
+- S-layout offline subagent running (patch.py table).
+- Variance dominates single launches (window ~50%).
