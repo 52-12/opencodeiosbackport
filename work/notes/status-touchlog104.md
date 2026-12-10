@@ -879,6 +879,15 @@ Device currently: touchlog104 installed.
   Loop exits cleanly in 204; death moves to UTF-8 decode sled
   core+0x20f3cc (corrupted String storage ptr, samepc DIELOG).
 - 205: STRRESCUE (index=count -> loop exit @20f3c0).
+- 198-205 results: manual DS meta works (allocate auth passes);
+  completer null-arg chain rescued (HELPERNULL/F3NULL 199,
+  ALLOCNULL fabricated metas 200); DS allocate fully clean.
+  BridgeStorage copy loop (201-204: epilogue rescues + saved-slot
+  counter=1 exit) and UTF-8 decode sled (205: STRRESCUE exit)
+  both from heap corruption by undersized allocations of OTHER
+  dict/array types (Any-fallback strides 32). Death in 205 at
+  String sled core+0x205664 on packed-garbage storage.
+- 206: allocObject/task_alloc pad floor 128 -> 4096.
 - Runner: green every touchlog (~1 min, 16.5 SDK downloaded);
   SwiftUI overlay still device-only.
 

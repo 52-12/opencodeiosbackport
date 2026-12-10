@@ -2438,7 +2438,9 @@ void *swift_task_alloc(size_t size) {
   /* Overallocate small buffers: 6.2 code writes 6.2-layout values (e.g.
    * 16-byte URL) into buffers sized from 5.7 VWT size (8), overflowing
    * into adjacent arena allocations -> malloc corruption downstream. */
-  size_t asize = size <= 64 ? 128 : size + 64;
+  /* touchlog206: raise pad floor 128->4096 (undersized allocs from
+   * Any-fallback strides overflow into adjacent chunks). */
+  size_t asize = size < 4096 ? 4096 : size + 512;
   void *r = real_taskAllocFn ? real_taskAllocFn(asize) : NULL;
   allocLogLine("task_alloc", NULL, size, 0, r);
   return r;
@@ -2486,7 +2488,7 @@ void *swift_allocObject(const void *meta, size_t size, size_t alignMask) {
     if (vwt && pageMapped((const char *)vwt + 0x50))
       alignMask = *(const uint32_t *)((const char *)vwt + 0x50) & 0xFF;
   }
-  size_t asize = size < 128 ? 128 : size + 64;
+  size_t asize = size < 4096 ? 4096 : size + 512; /* touchlog206 */
   void *r = real_allocObjFn ? real_allocObjFn(meta, asize, alignMask) : NULL;
   const void *bm = boxMetaAddr();
   if (bm && meta == bm) {
