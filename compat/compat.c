@@ -19,7 +19,11 @@
 #include <mach/mach.h>
 #include <mach/thread_status.h>
 #include <mach/vm_map.h> /* touchlog478: mach_vm_protect */
-#include <sys/mman.h>    /* touchlog479: mprotect */
+/* touchlog479: manual mprotect decl (sys/mman.h mincore conflicts) */
+extern int mprotect(void *, size_t, int);
+#define PROT_READ478 1
+#define PROT_WRITE478 2
+#define PROT_EXEC478 4
 #include <os/log.h>
 #ifdef COMPAT_HAVE_SDK_DECLS
 /* Runner SDKs (iOS 18+) declare mincore/dispatch_* in headers pulled
@@ -2973,7 +2977,7 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
                       mach_task_self(), pg478, 0x4000, FALSE,
                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE);
                   int mpr478 = mprotect((void *)pg478, 0x4000,
-                      PROT_READ | PROT_WRITE | PROT_EXEC);
+                      PROT_READ478 | PROT_WRITE478 | PROT_EXEC478);
                   if (kr478 != KERN_SUCCESS)
                     kr478 = kr2_478;
                   (void)mpr478;
