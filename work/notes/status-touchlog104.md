@@ -1443,3 +1443,23 @@ Device currently: touchlog104 installed.
   app completer path (0x192d028) + handler audit.
 - winctx still 0 (syslog seg331 showed UIWindowScene
   + key window created during a launch!).
+
+## touchlog312-321 (silent death resolved-ish)
+- 312: decPadPop clears decInHandler/decNest + stale-
+  check. 313: NESTRES (0 hits). 314: ALLOCEXIT/GMRET:
+  death after allocObject returns (app completer).
+- 315/316: CHKSTKCLAMP (never fired; PAC compare fix).
+- 317/318: exit+kill interposers -- never fired,
+  dyld regression (tiny deaths); removed 319/320.
+- 321: entry marker '!' + CHKSTKMISS disc + State
+  VWT size clamp in manual struct (fsz from pattern
+  VWT+0x40) + flag hygiene. RESULT: LockIsolated
+  completes (MANUALINIT size=88), RELEASE-ALLOC fires,
+  KPABANDON x2 (getKeyPath abandons survive via
+  template clone), PATMETA 34-40. New death: pc=0
+  null-call wild die downstream of template-clone kp
+  use (wrong root/leaf in isa+0x80/88). Next:
+  fabrication-lite = clone template kp + cloned isa
+  with patched root/leaf from pattern decode.
+- Syslog seg331: UIWindowScene created + key window
+  (scene lifecycle advanced; winctx probes still 0).
