@@ -2152,3 +2152,12 @@ Device currently: touchlog104 installed.
   C2-entry probe also 0). Death remains Combine garbage
   blr post-populate (pc==lr heap ptr, FP chain broken).
 - Next: stack-scan rescue for broken-FP garbage calls.
+
+## touchlog439-441 addendum
+- 439 R3 C2REDIR never fired (C2 unreached in samples).
+- 440 STACKSCAN440 stack-scan rescue (broken-FP garbage
+  calls): fired x10 seg440, death SIGILL pc==lr.
+- 441 SELFLOOPPOP +SIGILL/SIGTRAP. Seg441 died earlier
+  (samepc budget, DSC dispatch loop @1a4adf5d4).
+- Segs 439-441: 1484-2086 lines, high variance.
+  winctx still 0. Next: dispatch samepc loop root.
