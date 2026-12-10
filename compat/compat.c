@@ -1692,6 +1692,27 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
            * instead of dying. */
           {
             uint64_t woffD = spc0 - (uint64_t)dpc.dli_fbase;
+            /* touchlog259: swift_release garbage-object leak-return
+             * (seg235 chain). x0 unmapped -> pc:=lr, x0=0. */
+            if (woffD == 0x3d89acULL || woffD == 0x3d89c0ULL) {
+              uint64_t x0L = hStrip(uc->uc_mcontext->__ss.__x[0]);
+              if (x0L && !pageMapped((const void *)x0L)) {
+                static volatile sig_atomic_t rlLeft = 24;
+                if (rlLeft > 0) {
+                  rlLeft--;
+                  int _fdL = decLogFd();
+                  if (_fdL >= 0) {
+                    const char *_mL = "RELLEAK\n";
+                    (void)write(_fdL, _mL, strlen(_mL));
+                  }
+                }
+                uc->uc_mcontext->__ss.__x[0] = 0;
+                uc->uc_mcontext->__ss.__pc = hStrip(lr);
+                uc->uc_mcontext->__ss.__lr = hStrip(lr);
+                decInHandler = 0;
+                return;
+              }
+            }
             if (woffD == 0x3da11cULL) {
               uint64_t x16 = uc->uc_mcontext->__ss.__x[16];
               if (!x16 || x16 < 0x10000ULL ||
