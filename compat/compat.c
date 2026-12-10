@@ -574,10 +574,10 @@ static void decSigHandler(int sig, siginfo_t *info, void *uctx) {
         slCond442 = 1;
       } else if (sig == SIGSEGV && info &&
                  (uint64_t)(uintptr_t)info->si_addr > 0x1000000000000ULL) {
-        const struct imgRange *ip442 = pc442 ? imgLookup(pc442) : NULL;
-        const struct imgRange *il442 = lr442 ? imgLookup(lr442) : NULL;
-        if (ip442 && il442 && ip442 == il442 &&
-            (pc442 > lr442 ? pc442 - lr442 : lr442 - pc442) < 0x2000ULL)
+        /* touchlog444: huge fault addr = garbage deref loop; image
+         * equality check missed DSC sub-ranges. Accept on pc/lr
+         * proximity alone. */
+        if ((pc442 > lr442 ? pc442 - lr442 : lr442 - pc442) < 0x2000ULL)
           slCond442 = 1;
       }
     }
