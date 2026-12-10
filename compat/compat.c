@@ -99,9 +99,7 @@ static void compat_resetOnceTokens(void);
 #include <fcntl.h>
 static int decLogFd(void) {
   static int fd = -1;
-  static int tried;
-  if (fd < 0 && !tried) {
-    tried = 1;
+  if (fd < 0) { /* touchlog331: retry (dropped tried-once latch) */
     char p[512];
     const char *td = getenv("TMPDIR");
     if (td) {
@@ -3132,8 +3130,10 @@ die: {
     if (_n > 0)
       (void)write(_fd, _b, (size_t)_n);
   }
+  decInHandler = 0; /* touchlog331 */
   signal(sig, SIG_DFL);
   raise(sig);
+  _exit(128 + sig); /* touchlog331: blocked raise must not refault */
 }
 }
 /* Abandoned dispatch_once gate reset (research-once-metadata-62.md A.5):
@@ -3236,7 +3236,7 @@ __attribute__((constructor)) static void init_decGuard(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_sigaction = decSigHandler;
-  sa.sa_flags = SA_SIGINFO;
+  sa.sa_flags = SA_SIGINFO | SA_NODEFER; /* touchlog331: handler self-faults take nested path (logged) instead of kernel kill */
   sigemptyset(&sa.sa_mask);
   sigaction(SIGSEGV, &sa, NULL);
   sigaction(SIGBUS, &sa, NULL);
@@ -4763,14 +4763,19 @@ static void kpZeroOut(void *out, const void *kp) {
   if (!out || !kp || !pageMapped(kp) || !pageMapped((const char *)kp + 8))
     return;
   const void *isa = (const void *)kpStrip(*(void *const *)kp);
-  if (!isa || !pageMapped((const char *)isa + 0x90))
+  if (!isa || !pageMapped((const char *)isa + 0x90)) {
+    if (pageMapped(out) && pageMapped((char *)out + 255))
+      memset(out, 0, 256); /* touchlog331 */
     return;
+  }
   const void *vm =
       (const void *)kpStrip(*(void *const *)((const char *)isa + 0x88));
   size_t sz = 0;
   if (vm && kpMetaSize(vm, &sz) && sz > 0 && sz <= 0x1000 &&
       pageMapped(out) && pageMapped((char *)out + sz - 1))
     memset(out, 0, sz);
+  else if (pageMapped(out) && pageMapped((char *)out + 255))
+    memset(out, 0, 256); /* touchlog331: bounded fallback zero */
 }
 /* Guarded walk entry for trampoline: sigsetjmp-guarded attempt. */
 int compat_tryWalk(void *out, void *root, const void *kp) {
@@ -4843,6 +4848,8 @@ int compat_tryWalk(void *out, void *root, const void *kp) {
     }
     kpGetterPhase = 0; /* touchlog233: clear stale phase on abandon */
   }
+  if (ok == -2 && sjv == 0)
+    kpZeroOut(out, kp); /* touchlog331: full zero on entry -2 */
   if (kpWalkLogLeft > 0) {
     kpWalkLogLeft--;
     int fd = decLogFd();
