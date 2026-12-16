@@ -28,12 +28,13 @@ def encode(ver):
 def patch_thin(buf, off, size, enc, label):
     """Patch one thin Mach-O slice starting at off; return #fields patched."""
     magic_le, = struct.unpack_from('<I', buf, off)
-    # Files are little-endian on disk for arm64/x86_64 executables:
-    # MH_MAGIC_64 bytes FE ED FA CF read as LE uint32 = 0xCFFAEDFE.
-    if magic_le == 0xCFFAEDFE:      # 64-bit
+    # Arm64/x86_64 executables store the magic little-endian:
+    # MH_MAGIC_64 (0xfeedfacf) appears as bytes CF FA ED FE, which
+    # unpack '<I' reads back as 0xFEEDFACF (likewise 0xFEEDFACE/32-bit).
+    if magic_le == 0xFEEDFACF:      # 64-bit
         hdr = 32
         is64 = True
-    elif magic_le == 0xCEFAEDFE:    # 32-bit
+    elif magic_le == 0xFEEDFACE:    # 32-bit
         hdr = 28
         is64 = False
     else:
