@@ -25,6 +25,10 @@ on:
 jobs:
   compat:
     name: Build libiOS16Compat.dylib
+    # Probe-only dispatches skip compat: macos-15 runners are scarce and a
+    # second job in the same run queued ~10m (run 49703817151 probe job
+    # then got cancelled at 15m before any step ran / any runner assigned).
+    if: ${{ !inputs.probe_ipa }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -97,8 +101,18 @@ jobs:
     name: Native probe IPA (iOS 16.1)
     if: ${{ inputs.probe_ipa }}
     runs-on: macos-15
+    # Fail fast with logs instead of hanging to the platform cancel.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version || true
 
       - name: Build probe IPA
         run: |
