@@ -17,6 +17,10 @@ on:
         description: "Probe official-source buildability on this runner (Xcode/SDK versions, Project.swift platform)"
         type: boolean
         default: false
+      probe_ipa:
+        description: "Build native iOS 16.1 SwiftUI probe IPA (artifact: probe161)"
+        type: boolean
+        default: false
 
 jobs:
   compat:
@@ -88,6 +92,32 @@ jobs:
           name: source-probe
           path: "probe.log"
           if-no-files-found: ignore
+
+  probe:
+    name: Native probe IPA (iOS 16.1)
+    if: ${{ inputs.probe_ipa }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download iPhoneOS 16.5 SDK (Theos mirror)
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk"
+          curl -fL https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz -o "$RUNNER_TEMP/sdk.tar.xz"
+          tar -xf "$RUNNER_TEMP/sdk.tar.xz" -C "$RUNNER_TEMP/sdk"
+          echo "IPHONEOS_SDK=$RUNNER_TEMP/sdk/iPhoneOS16.5.sdk" >> "$GITHUB_ENV"
+
+      - name: Build probe IPA
+        run: |
+          chmod +x probeapp/build-probe.sh
+          bash probeapp/build-probe.sh
+
+      - name: Upload probe IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe161
+          path: probeapp/Probe.ipa
+          if-no-files-found: error
 
   swiftdump:
     name: SwiftDump
